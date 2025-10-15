@@ -21,6 +21,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "../ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuItem,
+  DropdownMenuContent,
+} from "@/components/ui/dropdown-menu";
 
 interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
@@ -33,6 +39,8 @@ export function DataTable<TData, TValue>({
 }: DataTableProps<TData, TValue>) {
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 25 });
   const [sorting, setSorting] = useState<SortingState>([]);
+
+  const pageOptions = [10, 25, 50, 75, 100];
 
   const table = useReactTable({
     data,
@@ -101,6 +109,33 @@ export function DataTable<TData, TValue>({
         </Table>
       </div>
       <div className="flex items-center justify-end space-x-2 py-4">
+        {/* Toggle to change number of results on page */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant={"outline"}>Show...</Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            {pageOptions.map((pageSize) => (
+              <DropdownMenuItem asChild className="w-full" key={pageSize}>
+                <Button
+                  variant={"ghost"}
+                  onClick={() => {
+                    setPagination({
+                      pageIndex: pagination.pageIndex,
+                      pageSize: pageSize,
+                    });
+                  }}
+                >
+                  {pageSize} results
+                </Button>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <p>
+          {table.getState().pagination.pageIndex + 1} of
+          {" " + table.getPageCount()}
+        </p>
         <Button
           variant="outline"
           size="sm"

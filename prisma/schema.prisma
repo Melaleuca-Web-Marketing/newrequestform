@@ -40,13 +40,15 @@ enum OffSaleMessage {
 }
 
 model WorkRequest {
-  id               Int               @id
+  id               Int               @id @default(autoincrement())
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
   requesterName    String?
   requesterEmail   String?
   dueDate          DateTime?
   notes            String?
+  adoRequest       String?
+  userStory        String?
   workRequestItems WorkRequestItem[]
 
   // Due date is indexed to make searching for requests based on due date is smoother

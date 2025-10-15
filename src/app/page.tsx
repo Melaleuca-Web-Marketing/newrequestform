@@ -1,8 +1,14 @@
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { Plus } from "lucide-react";
+import { DataTable } from "@/components/dashboard/data-table";
+import { columns } from "@/components/dashboard/columns";
+import prisma from "../../lib/prisma";
+import { formatDate } from "@/lib/dateUtils";
+import { WorkRequest } from "@prisma/client";
 
-export default function Home() {
+export default async function Home() {
+  const workRequests = await prisma.workRequest.findMany();
   return (
     <main>
       <div className="flex justify-between px-4">
@@ -16,6 +22,9 @@ export default function Home() {
             New Work Request
           </Link>
         </Button>
+      </div>
+      <div className="px-4 mt-4">
+        <DataTable columns={columns} data={workRequests} />
       </div>
     </main>
   );

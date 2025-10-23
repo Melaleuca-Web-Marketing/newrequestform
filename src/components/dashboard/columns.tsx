@@ -10,11 +10,35 @@ import { Settings, ArrowUpDown } from "lucide-react";
 export const columns: ColumnDef<WorkRequest>[] = [
   {
     accessorKey: "id",
-    header: "ID",
+    header: ({ column }) => {
+      // Group allows the sort button to stay hidden until hovered. Using opacity-0 instead of hidden to make the hover target include the sort button area.
+      return (
+        <Button
+          variant="ghost"
+          onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+          className="group"
+        >
+          ID
+          <ArrowUpDown className="ml-2 h-4 w-4 opacity-0 group-hover:opacity-100" />
+        </Button>
+      );
+    },
   },
   {
     accessorKey: "requesterName",
-    header: "Requester",
+    header: ({ column }) => {
+      // Group allows the sort button to stay hidden until hovered. Using opacity-0 instead of hidden to make the hover target include the sort button area.
+      return (
+        <Button
+          variant="ghost"
+          onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
+          className="group"
+        >
+          Requester
+          <ArrowUpDown className="ml-2 h-4 w-4 opacity-0 group-hover:opacity-100" />
+        </Button>
+      );
+    },
   },
   {
     accessorKey: "requesterEmail",

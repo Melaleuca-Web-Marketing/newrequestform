@@ -1,0 +1,299 @@
+import Image from "next/image";
+import { Stamp, OffSaleMessage } from "@prisma/client";
+import { Card } from "../ui/card";
+import { Switch } from "../ui/switch";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import { Button } from "../ui/button";
+import { Plus } from "lucide-react";
+import {
+  Select,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+  SelectValue,
+} from "../ui/select";
+import { useForm, SubmitHandler } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMemo } from "react";
+import { OpenStockSKUFormSchema, OpenStockSKUFormData } from "./OpenStockTypes";
+import { toTitleCase } from "@/lib/textUtils";
+
+type OpenStockFormParams = {
+  workRequestId: number;
+};
+export default function OpenStockSKUForm({
+  workRequestId,
+}: OpenStockFormParams) {
+  // Map country codes to Culture enum values
+  const countryCultureMap = {
+    US: "enUS",
+    CA: "enCA",
+    MX: "esMX",
+  } as const;
+  const countries = useMemo(
+    () => [
+      { name: "United States", code: "US", imgSrc: "/enus.png" },
+      { name: "Canada", code: "CA", imgSrc: "/enca.png" },
+      { name: "Mexico", code: "MX", imgSrc: "/esmx.png" },
+    ],
+    []
+  );
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+    setValue,
+    watch,
+  } = useForm<OpenStockSKUFormData>({
+    resolver: zodResolver(OpenStockSKUFormSchema),
+    defaultValues: {
+      cultures: [],
+      skuNumber: "",
+      productName: "",
+      stamp: undefined,
+      offSaleMessage: undefined,
+      shortDescription: "",
+      longDescription: "",
+    },
+  });
+
+  const onSubmit: SubmitHandler<OpenStockSKUFormData> = (data) => {
+    // Handle form submission
+    fetch("/api/requests/openstock", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+
+      body: JSON.stringify({ data, workRequestNumber: workRequestId }),
+    });
+    console.log(data);
+  };
+
+  return (
+    <form onSubmit={handleSubmit(onSubmit)}>
+      <Card className="px-4 py-4">
+        {/* SKU Country section*/}
+        <Card className="gap-0 px-4">
+          <h3 className="text-lg font-bold">Cultures</h3>
+          <p>Toggle the markets where this SKU should be available.</p>
+          <div className="grid grid-cols-3 mt-4 gap-4">
+            {countries.map((country) => {
+              const selectedCultures = watch("cultures") || [];
+              const cultureValue =
+                countryCultureMap[
+                  country.code as keyof typeof countryCultureMap
+                ];
+              const checked = selectedCultures.includes(cultureValue);
+              return (
+                <Card
+                  key={country.code}
+                  className="flex xl:flex-row px-4 gap-2 justify-between items-center w-full"
+                >
+                  <Image
+                    src={country.imgSrc}
+                    alt={country.name}
+                    width={50}
+                    height={50}
+                  ></Image>
+                  <div className="grow">
+                    <p>{country.name}</p>
+                    <p>{country.code}</p>
+                  </div>
+                  <Switch
+                    checked={checked}
+                    onCheckedChange={(isChecked) => {
+                      const updated = isChecked
+                        ? [...selectedCultures, cultureValue]
+                        : selectedCultures.filter((c) => c !== cultureValue);
+                      setValue("cultures", updated, { shouldValidate: true });
+                    }}
+                  />
+                </Card>
+              );
+            })}
+          </div>
+          {errors.cultures && (
+            <span className="text-red-500 text-xs">
+              {errors.cultures.message}
+            </span>
+          )}
+        </Card>
+
+        {/* Two column layout div*/}
+        <div className="grid grid-cols-2 gap-4">
+          {/* SKU Number */}
+          <Card className="gap-0 px-4 py-4 h-full flex flex-col justify-between">
+            <div>
+              <h3 className="text-lg font-bold">SKU Number</h3>
+              <p className="text-sm">
+                Enter the numeric base SKU (digits only).
+              </p>
+            </div>
+            <Input
+              placeholder="e.g., 60113"
+              className="mt-4"
+              {...register("skuNumber", { required: "SKU Number is required" })}
+            />
+            {errors.skuNumber && (
+              <span className="text-red-500 text-xs">
+                {errors.skuNumber.message}
+              </span>
+            )}
+          </Card>
+          {/* Product Name */}
+
+          <Card className="gap-0 px-4 py-4 h-full flex flex-col justify-between">
+            <div>
+              <h3 className="text-lg font-bold">Product Name</h3>
+              <p className="text-sm">
+                Shown as the PDP title for en-US; translations can override per
+                culture.
+              </p>
+            </div>
+            <Input
+              placeholder="e.g., Product Name"
+              className="mt-4"
+              {...register("productName", {
+                required: "Product Name is required",
+              })}
+            />
+            {errors.productName && (
+              <span className="text-red-500 text-xs">
+                {errors.productName.message}
+              </span>
+            )}
+          </Card>
+          {/* Stamp */}
+          <Card className="gap-0 px-4 py-4 h-full flex flex-col justify-between">
+            <div>
+              <h3 className="text-lg font-bold">Stamp</h3>
+              <p className="text-sm">
+                Optional badge shown near the title (e.g., New, Limited Time).
+              </p>
+            </div>
+            <Select
+              value={watch("stamp") || ""}
+              onValueChange={(value) =>
+                setValue("stamp", value as Stamp, { shouldValidate: true })
+              }
+            >
+              <SelectTrigger className="w-full mt-4">
+                <SelectValue placeholder="Select a stamp" />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.values(Stamp).map((stamp) => (
+                  <SelectItem key={stamp} value={stamp}>
+                    {toTitleCase(stamp)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {errors.stamp && (
+              <span className="text-red-500 text-xs">
+                {errors.stamp.message}
+              </span>
+            )}
+          </Card>
+          {/* Off-sale messaging */}
+          <Card className="gap-0 px-4 py-4 h-full flex flex-col justify-between">
+            <div>
+              <h3 className="text-lg font-bold">Off-Sale Messaging</h3>
+              <p className="text-sm">
+                Message if product is not available (e.g., Sold Out, Temporarily
+                Unavailable).
+              </p>
+            </div>
+            <Select
+              value={watch("offSaleMessage") || ""}
+              onValueChange={(value) =>
+                setValue("offSaleMessage", value as OffSaleMessage, {
+                  shouldValidate: true,
+                })
+              }
+            >
+              <SelectTrigger className="w-full mt-4">
+                <SelectValue placeholder="Select a message" />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.values(OffSaleMessage).map((msg) => (
+                  <SelectItem key={msg} value={msg}>
+                    {toTitleCase(msg)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {errors.offSaleMessage && (
+              <span className="text-red-500 text-xs">
+                {errors.offSaleMessage.message}
+              </span>
+            )}
+          </Card>
+        </div>
+
+        {/* Short Description */}
+        <Card className="gap-0 p-4">
+          <div>
+            <h3 className="text-lg font-bold">Short Description</h3>
+            <p className="text-sm">
+              Paragraph that shows above the long description.
+            </p>
+          </div>
+          <Textarea
+            className="mt-4 min-h-24"
+            placeholder="Restore, replenish, and rejuvenate your skin's moisture."
+            {...register("shortDescription", {
+              required: "Short Description is required",
+            })}
+          />
+          {errors.shortDescription && (
+            <span className="text-red-500 text-xs">
+              {errors.shortDescription.message}
+            </span>
+          )}
+        </Card>
+
+        {/*Long Description*/}
+        <Card className="gap-0 p-4">
+          <div>
+            <h3 className="text-lg font-bold">Long Description</h3>
+            <p className="text-sm">
+              Rich text body (bold, italic, lists, links allowed).
+            </p>
+          </div>
+          <Textarea
+            className="mt-4 min-h-24"
+            placeholder="Restore, replenish, and rejuvenate your skin's moisture."
+            {...register("longDescription", {
+              required: "Long Description is required",
+            })}
+          />
+          {errors.longDescription && (
+            <span className="text-red-500 text-xs">
+              {errors.longDescription.message}
+            </span>
+          )}
+          <Card className="gap-0 p-4 mt-4">
+            <div>
+              <h3 className="text-lg font-bold">Product Detail Page (PDP)</h3>
+              <p className="text-sm">
+                Flag if a new PDP is needed for this SKU and include the Work
+                Request #
+              </p>
+            </div>
+          </Card>
+        </Card>
+        <div className="sticky bottom-2 w-full py-6 bg-gray-600 rounded-2xl px-4 flex justify-end gap-4">
+          <Button type="button">
+            <Plus />
+            Add another SKU
+          </Button>
+          <Button type="submit" onClick={() => console.log("clicked")}>
+            Save
+          </Button>
+        </div>
+      </Card>
+    </form>
+  );
+}

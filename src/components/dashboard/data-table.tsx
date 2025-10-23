@@ -121,7 +121,7 @@ export function DataTable<TData, TValue>({
                   variant={"ghost"}
                   onClick={() => {
                     setPagination({
-                      pageIndex: pagination.pageIndex,
+                      pageIndex: 0,
                       pageSize: pageSize,
                     });
                   }}
@@ -133,6 +133,9 @@ export function DataTable<TData, TValue>({
           </DropdownMenuContent>
         </DropdownMenu>
         <p>
+          {/* Display both the total number of results and the page number that the user is looking at*/}
+          {table.getPrePaginationRowModel().rows.length} results
+          <br />
           {table.getState().pagination.pageIndex + 1} of
           {" " + table.getPageCount()}
         </p>

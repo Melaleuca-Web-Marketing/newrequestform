@@ -4,12 +4,47 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { WorkRequest } from "@prisma/client";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuItem,
+  DropdownMenuContent,
+} from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
+import { Plus, Ticket, Box, Mail, Percent } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { formatDate } from "@/lib/dateUtils";
 
 export default function WorkRequestPage() {
+  const router = useRouter();
+
   const { id } = useParams<{ id: string }>();
   const [data, setData] = useState<WorkRequest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const requestItems = [
+    {
+      title: "Open Stock SKU Request",
+      icon: <Box />,
+      destination: "/workItems/openStock/new?requestId=" + id,
+    },
+    {
+      title: "Coupon Request",
+      icon: <Ticket />,
+      destination: "/workRequest/new/coupon",
+    },
+    {
+      title: "Email Request",
+      icon: <Mail />,
+      destination: "/workRequest/new/email",
+    },
+    {
+      title: "Upload Incremental Promo",
+      icon: <Percent />,
+      destination: "/workRequest/new/upload",
+    },
+  ];
 
   useEffect(() => {
     if (!id) return;
@@ -35,8 +70,37 @@ export default function WorkRequestPage() {
   if (!data) return <p className="text-center">No work request found.</p>;
 
   return (
-    <main>
-      <div className="px-4 max-w-350 mx-auto">
+    <main className="px-4 max-w-350 mx-auto">
+      <div className="mb-4 flex justify-between">
+        <h1 className="text-3xl font-bold">Manage Request #{data.id}</h1>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button>
+              <Plus />
+              Add...
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {requestItems.map((item) => (
+              <DropdownMenuItem asChild key={item.title}>
+                <Button
+                  variant={"ghost"}
+                  className="w-full justify-start"
+                  onClick={() => {
+                    // Navigate to the destination
+                    router.push(item.destination);
+                  }}
+                >
+                  {item.icon}
+                  {item.title}
+                </Button>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      <div className="max-w-350 mx-auto">
         <Card className="px-6">
           <h2 className="font-bold text-2xl">Request Details</h2>
           <div className="grid grid-cols-3 gap-4">
@@ -44,11 +108,11 @@ export default function WorkRequestPage() {
             <DataCard title="Email" content={data.requesterEmail ?? ""} />
             <DataCard
               title="Due Date"
-              content={data.dueDate?.toString() ?? ""}
+              content={formatDate(data.dueDate?.toString() || "")}
             />
             <DataCard
               title="Created"
-              content={data.createdAt?.toString() ?? ""}
+              content={formatDate(data.createdAt?.toString() || "")}
             />
             <DataCard
               title="ADO Work Request #"

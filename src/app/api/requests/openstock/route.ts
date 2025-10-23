@@ -1,0 +1,53 @@
+import prisma from "../../../../../lib/prisma";
+import { NextResponse } from "next/server";
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+
+    // Create OpenStockCultureContext records for each selected culture
+    const cultureContext = (body.data.cultures || []).map((culture: string) => {
+      return {
+        culture,
+        productName: body.data.productName,
+        shortDescription: body.data.shortDescription,
+        longDescription: body.data.longDescription,
+        savingsAmount: "0", // Set default or get from body if available
+        onSaleDate: null,
+        offSaleDate: null,
+      };
+    });
+
+    const newOpenStock = await prisma.openStock.create({
+      data: {
+        sku: body.data.skuNumber,
+        stamp: body.data.stamp,
+        offSaleMessage: body.data.offSaleMessage,
+        isPdpRequested: false,
+        pdpWorkRequest: "",
+        status: "NEW",
+        notes: body.data.notes || "",
+        content: {
+          create: cultureContext,
+        },
+        workRequestItem: {
+          create: {
+            workRequestId: body.workRequestNumber,
+          },
+        },
+      },
+      include: {
+        content: true,
+        workRequestItem: true,
+      },
+    });
+
+    return NextResponse.json(
+      { message: "OpenStock request created", openStock: newOpenStock },
+      { status: 200 }
+    );
+  } catch (error) {
+    console.log(error);
+    return new Response(JSON.stringify({ message: error }), { status: 500 });
+  }
+}

@@ -30,6 +30,7 @@ enum Culture {
 }
 
 enum Stamp {
+  NONE
   NEW
   LIMITED_TIME
 }

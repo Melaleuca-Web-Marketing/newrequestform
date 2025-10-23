@@ -4,8 +4,6 @@ import { Plus } from "lucide-react";
 import { DataTable } from "@/components/dashboard/data-table";
 import { columns } from "@/components/dashboard/columns";
 import prisma from "../../lib/prisma";
-import { formatDate } from "@/lib/dateUtils";
-import { WorkRequest } from "@prisma/client";
 
 export default async function Home() {
   const workRequests = await prisma.workRequest.findMany();

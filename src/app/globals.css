@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
@@ -43,6 +42,7 @@
   --radius-xl: calc(var(--radius) + 4px);
 
   --color-primaryCol: #30862d;
+  --font-productStore: Roboto, "Times New Roman", sans-serif;
 }
 
 :root {

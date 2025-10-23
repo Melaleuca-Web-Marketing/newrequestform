@@ -24,7 +24,7 @@ export async function POST(request: Request) {
         stamp: body.data.stamp,
         offSaleMessage: body.data.offSaleMessage,
         isPdpRequested: false,
-        pdpWorkRequest: "",
+        pdpWorkRequest: body.data.pdpWorkRequest || null,
         status: "NEW",
         notes: body.data.notes || "",
         content: {

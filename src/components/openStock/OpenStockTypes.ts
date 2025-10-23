@@ -12,5 +12,24 @@ export const OpenStockSKUFormSchema = z.object({
   offSaleMessage: z.nativeEnum(OffSaleMessage).optional(),
   shortDescription: z.string().min(1, "Short description is required"),
   longDescription: z.string().min(1, "Long description is required"),
+  pdpWorkRequest: z
+    .string()
+    .min(1, "PDP Work Request # is required")
+    .optional(),
+  savingsAmountenUS: z.string().optional(),
+  savingsAmountesMX: z.string().optional(),
+  savingsAmountenCA: z.string().optional(),
+  onSaleDateenUS: z.string().optional(),
+  onSaleDateenCA: z.string().optional(),
+  onSaleDateesMX: z.string().optional(),
+  offSaleDateenUS: z.string().optional(),
+  offSaleDateenCA: z.string().optional(),
+  offSaleDateesMX: z.string().optional(),
+  unitOfMeasureValueenUS: z.string().optional(),
+  unitOfMeasureValueenCA: z.string().optional(),
+  unitOfMeasureValueesMX: z.string().optional(),
+  unitOfMeasureTitleensUS: z.string().optional(),
+  unitOfMeasureTitleenCA: z.string().optional(),
+  unitOfMeasureTitleesMX: z.string().optional(),
 });
 export type OpenStockSKUFormData = z.infer<typeof OpenStockSKUFormSchema>;

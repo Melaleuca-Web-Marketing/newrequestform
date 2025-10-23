@@ -69,7 +69,6 @@ model OpenStock {
   content               OpenStockCultureContext[]
   stamp                 Stamp?
   offSaleMessage        OffSaleMessage?
-  isPdpRequested        Boolean                   @default(false)
   pdpWorkRequest        String?
   status                SubmissionStatus          @default(NEW)
   statusChangedAt       DateTime?

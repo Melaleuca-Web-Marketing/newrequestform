@@ -13,11 +13,12 @@ import {
   SelectItem,
   SelectValue,
 } from "../ui/select";
-import { useForm, SubmitHandler } from "react-hook-form";
+import { useForm, SubmitHandler, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMemo } from "react";
 import { OpenStockSKUFormSchema, OpenStockSKUFormData } from "./OpenStockTypes";
 import { toTitleCase } from "@/lib/textUtils";
+import { DatePicker } from "@/components/ui/datepicker";
 
 type OpenStockFormParams = {
   workRequestId: number;
@@ -33,9 +34,27 @@ export default function OpenStockSKUForm({
   } as const;
   const countries = useMemo(
     () => [
-      { name: "United States", code: "US", imgSrc: "/enus.png" },
-      { name: "Canada", code: "CA", imgSrc: "/enca.png" },
-      { name: "Mexico", code: "MX", imgSrc: "/esmx.png" },
+      {
+        name: "United States",
+        code: "US",
+        imgSrc: "/enus.png",
+        cultureCode: "enUS",
+        currency: "USD",
+      },
+      {
+        name: "Canada",
+        code: "CA",
+        imgSrc: "/enca.png",
+        cultureCode: "enCA",
+        currency: "CAD",
+      },
+      {
+        name: "Mexico",
+        code: "MX",
+        imgSrc: "/esmx.png",
+        cultureCode: "esMX",
+        currency: "MXN",
+      },
     ],
     []
   );
@@ -43,6 +62,7 @@ export default function OpenStockSKUForm({
     register,
     handleSubmit,
     formState: { errors },
+    control,
     setValue,
     watch,
   } = useForm<OpenStockSKUFormData>({
@@ -57,6 +77,8 @@ export default function OpenStockSKUForm({
       longDescription: "",
     },
   });
+
+  const cultures = watch("cultures") || [];
 
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = (data) => {
     // Handle form submission
@@ -282,8 +304,119 @@ export default function OpenStockSKUForm({
                 Request #
               </p>
             </div>
+            <Input
+              placeholder="PDP Work Request #"
+              className="mt-4"
+              {...register("pdpWorkRequest", {
+                required: "Product Name is required",
+              })}
+            />
           </Card>
         </Card>
+        <div className="w-full flex flex-row gap-4">
+          <Card className="gap-0 p-4 w-full">
+            <div>
+              <h3 className="text-lg font-bold">Savings Amount</h3>
+              <p className="text-sm">
+                Enter a currency amount (e.g., 5.00), not a percentage.
+              </p>
+            </div>
+            {cultures.map((culture) => {
+              const fieldName =
+                `savingsAmount${culture}` as keyof OpenStockSKUFormData;
+              return (
+                <Card key={culture} className="gap-0 px-4 py-2 mt-4">
+                  <div className="flex items-center mt-2">
+                    <img
+                      src={
+                        countries.find((c) => c.cultureCode === culture)?.imgSrc
+                      }
+                      alt={culture}
+                      className="inline mr-2"
+                      height={50}
+                      width={50}
+                    />
+                    <Input
+                      placeholder={`Savings Amount for ${culture} (${
+                        countries.find((c) => c.cultureCode === culture)
+                          ?.currency
+                      })`}
+                      {...register(fieldName)}
+                    />
+                  </div>
+                </Card>
+              );
+            })}
+          </Card>
+          {/* Off-sale messaging dates */}
+          <Card className="gap-0 p-4 w-full">
+            <div>
+              <h3 className="text-lg font-bold">Sale Dates</h3>
+              <p className="text-sm">Set the on/off sale window per market.</p>
+            </div>
+            {cultures.map((culture) => {
+              const onSaleField =
+                `onSaleDate${culture}` as keyof OpenStockSKUFormData;
+              const offSaleField =
+                `offSaleDate${culture}` as keyof OpenStockSKUFormData;
+              return (
+                <Card key={culture} className="gap-0 px-4 py-2 mt-4">
+                  <div className="flex items-center mt-2">
+                    <img
+                      src={
+                        countries.find((c) => c.cultureCode === culture)?.imgSrc
+                      }
+                      alt={culture}
+                      className="inline mr-2"
+                      height={50}
+                      width={50}
+                    />
+                    <div className="flex flex-col w-full">
+                      <label>On Sale Date:</label>
+                      <Controller
+                        control={control}
+                        name={onSaleField as any}
+                        render={({ field }) => {
+                          const dateValue = field.value
+                            ? new Date(field.value)
+                            : undefined;
+                          return (
+                            <div className="mb-2">
+                              <DatePicker
+                                date={dateValue}
+                                setDate={(d) =>
+                                  field.onChange(d ? d.toLocaleString() : "")
+                                }
+                              />
+                            </div>
+                          );
+                        }}
+                      />
+                      <label>Off Sale Date:</label>
+                      <Controller
+                        control={control}
+                        name={offSaleField as any}
+                        render={({ field }) => {
+                          const dateValue = field.value
+                            ? new Date(field.value)
+                            : undefined;
+                          return (
+                            <DatePicker
+                              date={dateValue}
+                              setDate={(d) =>
+                                field.onChange(d ? d.toLocaleString() : "")
+                              }
+                            />
+                          );
+                        }}
+                      />
+                    </div>
+                  </div>
+                </Card>
+              );
+            })}
+          </Card>
+        </div>
         <div className="sticky bottom-2 w-full py-6 bg-gray-600 rounded-2xl px-4 flex justify-end gap-4">
           <Button type="button">
             <Plus />

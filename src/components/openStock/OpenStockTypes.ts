@@ -28,7 +28,7 @@ export const OpenStockSKUFormSchema = z.object({
   unitOfMeasureValueenUS: z.string().optional(),
   unitOfMeasureValueenCA: z.string().optional(),
   unitOfMeasureValueesMX: z.string().optional(),
-  unitOfMeasureTitleensUS: z.string().optional(),
+  unitOfMeasureTitleenUS: z.string().optional(),
   unitOfMeasureTitleenCA: z.string().optional(),
   unitOfMeasureTitleesMX: z.string().optional(),
 });

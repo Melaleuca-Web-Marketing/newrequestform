@@ -23,6 +23,19 @@ import { DatePicker } from "@/components/ui/datepicker";
 type OpenStockFormParams = {
   workRequestId: number;
 };
+const UNIT_OF_MEASURE_TITLES = [
+  "product(s)",
+  "g",
+  "oz",
+  "fl oz",
+  "ml",
+  "kg",
+  "softgels",
+  "capsules",
+  "tablets",
+  "chewables",
+  "servings",
+] as const;
 export default function OpenStockSKUForm({
   workRequestId,
 }: OpenStockFormParams) {
@@ -82,6 +95,7 @@ export default function OpenStockSKUForm({
 
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = (data) => {
     // Handle form submission
+    console.log(data);
     fetch("/api/requests/openstock", {
       method: "POST",
       headers: {
@@ -313,6 +327,78 @@ export default function OpenStockSKUForm({
             />
           </Card>
         </Card>
+        {/* Unit of Measure fields */}
+        <Card className="gap-0 p-4 mt-4">
+          <div>
+            <h3 className="text-lg font-bold">Unit of Measure</h3>
+            <p className="text-sm mb-4">
+              Product size information (e.g., 2 products, 8 fl oz, 237 ml).
+            </p>
+          </div>
+          <div className="flex flex-col gap-4">
+            {cultures.map((culture) => {
+              const unitOfMeasureValueField =
+                `unitOfMeasureValue${culture}` as keyof OpenStockSKUFormData;
+              const unitOfMeasureTitleField =
+                `unitOfMeasureTitle${culture}` as keyof OpenStockSKUFormData;
+
+              console.log(unitOfMeasureTitleField);
+              return (
+                <Card
+                  className="gap-0 p-4 w-full flex-row items-center justify-between"
+                  key={culture}
+                >
+                  <div className="flex items-center justify-start">
+                    <img
+                      src={
+                        countries.find((c) => c.cultureCode === culture)?.imgSrc
+                      }
+                      width={40}
+                      height={40}
+                    />
+                    <p className="pl-4">
+                      {countries.find((c) => c.cultureCode === culture)?.name}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-row items-center">
+                    <Input
+                      className="w-48 mr-4"
+                      placeholder="Value"
+                      {...register(unitOfMeasureValueField)}
+                    />
+                    <Controller
+                      control={control}
+                      name={unitOfMeasureTitleField}
+                      defaultValue={""}
+                      render={({ field }) => (
+                        <Select
+                          value={(field.value ?? "") as string}
+                          onValueChange={(v) => {
+                            field.onChange(v);
+                            console.log(field);
+                          }}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder="Select a title" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {UNIT_OF_MEASURE_TITLES.map((msg) => (
+                              <SelectItem key={msg} value={msg}>
+                                {msg}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    />
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </Card>
+        {/* Flex wrapper for side-by-side elements */}
         <div className="w-full flex flex-row gap-4">
           <Card className="gap-0 p-4 w-full">
             <div>
@@ -322,7 +408,7 @@ export default function OpenStockSKUForm({
               </p>
             </div>
             {cultures.map((culture) => {
-              const fieldName =
+              const savingsAmountField =
                 `savingsAmount${culture}` as keyof OpenStockSKUFormData;
               return (
                 <Card key={culture} className="gap-0 px-4 py-2 mt-4">
@@ -333,15 +419,15 @@ export default function OpenStockSKUForm({
                       }
                       alt={culture}
                       className="inline mr-2"
-                      height={50}
-                      width={50}
+                      height={40}
+                      width={40}
                     />
                     <Input
                       placeholder={`Savings Amount for ${culture} (${
                         countries.find((c) => c.cultureCode === culture)
                           ?.currency
                       })`}
-                      {...register(fieldName)}
+                      {...register(savingsAmountField)}
                     />
                   </div>
                 </Card>
@@ -368,8 +454,8 @@ export default function OpenStockSKUForm({
                       }
                       alt={culture}
                       className="inline mr-2"
-                      height={50}
-                      width={50}
+                      height={40}
+                      width={40}
                     />
                     <div className="flex flex-col w-full">
                       <label>On Sale Date:</label>
@@ -422,9 +508,7 @@ export default function OpenStockSKUForm({
             <Plus />
             Add another SKU
           </Button>
-          <Button type="submit" onClick={() => console.log("clicked")}>
-            Save
-          </Button>
+          <Button type="submit">Save</Button>
         </div>
       </Card>
     </form>

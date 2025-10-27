@@ -95,6 +95,8 @@ model OpenStockCultureContext {
   savingsAmount    Decimal
   onSaleDate       DateTime?
   offSaleDate      DateTime?
+  unitOfMeasureTitle String?
+  unitOfMeasureValue String?
   sku              OpenStock? @relation(fields: [skuId], references: [id])
   skuId            Int
 
@@ -133,6 +135,8 @@ model OpenStockCultureContextHistory {
   savingsAmount    Decimal
   onSaleDate       DateTime?
   offSaleDate      DateTime?
+  unitOfMeasureTitle String?
+  unitOfMeasureValue String?
   sku              OpenStockHistory? @relation(fields: [skuId], references: [id])
   skuId            Int
 

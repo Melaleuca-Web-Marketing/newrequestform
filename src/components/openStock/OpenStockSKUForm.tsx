@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { useState } from "react";
 import { Stamp, OffSaleMessage } from "@prisma/client";
 import { Card } from "../ui/card";
 import { Switch } from "../ui/switch";
@@ -92,6 +93,7 @@ export default function OpenStockSKUForm({
   });
 
   const cultures = watch("cultures") || [];
+  const [recommendedProducts, setRecommendedProducts] = useState<string[]>([]);
 
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = (data) => {
     // Handle form submission
@@ -102,7 +104,10 @@ export default function OpenStockSKUForm({
         "Content-Type": "application/json",
       },
 
-      body: JSON.stringify({ data, workRequestNumber: workRequestId }),
+      body: JSON.stringify({
+        data,
+        workRequestNumber: workRequestId,
+      }),
     });
     console.log(data);
   };
@@ -342,17 +347,18 @@ export default function OpenStockSKUForm({
               const unitOfMeasureTitleField =
                 `unitOfMeasureTitle${culture}` as keyof OpenStockSKUFormData;
 
-              console.log(unitOfMeasureTitleField);
               return (
                 <Card
                   className="gap-0 p-4 w-full flex-row items-center justify-between"
                   key={culture}
                 >
                   <div className="flex items-center justify-start">
-                    <img
+                    <Image
                       src={
-                        countries.find((c) => c.cultureCode === culture)?.imgSrc
+                        countries.find((c) => c.cultureCode === culture)
+                          ?.imgSrc ?? ""
                       }
+                      alt={culture}
                       width={40}
                       height={40}
                     />
@@ -413,9 +419,10 @@ export default function OpenStockSKUForm({
               return (
                 <Card key={culture} className="gap-0 px-4 py-2 mt-4">
                   <div className="flex items-center mt-2">
-                    <img
+                    <Image
                       src={
-                        countries.find((c) => c.cultureCode === culture)?.imgSrc
+                        countries.find((c) => c.cultureCode === culture)
+                          ?.imgSrc ?? ""
                       }
                       alt={culture}
                       className="inline mr-2"
@@ -448,9 +455,10 @@ export default function OpenStockSKUForm({
               return (
                 <Card key={culture} className="gap-0 px-4 py-2 mt-4">
                   <div className="flex items-center mt-2">
-                    <img
+                    <Image
                       src={
-                        countries.find((c) => c.cultureCode === culture)?.imgSrc
+                        countries.find((c) => c.cultureCode === culture)
+                          ?.imgSrc ?? ""
                       }
                       alt={culture}
                       className="inline mr-2"
@@ -461,10 +469,10 @@ export default function OpenStockSKUForm({
                       <label>On Sale Date:</label>
                       <Controller
                         control={control}
-                        name={onSaleField as any}
+                        name={onSaleField}
                         render={({ field }) => {
                           const dateValue = field.value
-                            ? new Date(field.value)
+                            ? new Date(field.value as string)
                             : undefined;
                           return (
                             <div className="mb-2">
@@ -481,10 +489,10 @@ export default function OpenStockSKUForm({
                       <label>Off Sale Date:</label>
                       <Controller
                         control={control}
-                        name={offSaleField as any}
+                        name={offSaleField}
                         render={({ field }) => {
                           const dateValue = field.value
-                            ? new Date(field.value)
+                            ? new Date(field.value as string)
                             : undefined;
                           return (
                             <DatePicker
@@ -503,6 +511,62 @@ export default function OpenStockSKUForm({
             })}
           </Card>
         </div>
+        <Card className="gap-0 p-4">
+          <div>
+            <h3 className="text-lg font-bold">Recommended Products</h3>
+            <p className="text-sm">
+              Add SKUs to recommend with this product. Type a SKU and press
+              Enter, or paste a comma/space separated list to add multiple at
+              once.
+            </p>
+          </div>
+
+          <Card className="gap-0 py-4 px-4">
+            <Controller
+              control={control}
+              name={"recommendedProducts" as keyof OpenStockSKUFormData}
+              render={({ field }) => (
+                <Input
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                    }
+                  }}
+                  onKeyUp={(e) => {
+                    e.preventDefault();
+                    if (e.key === "Enter") {
+                      setRecommendedProducts((prev) => [
+                        ...new Set([
+                          ...prev,
+                          typeof field.value === "string" ? field.value : "",
+                        ]),
+                      ]);
+                      // Clear the controlled field after adding
+                      field.onChange("");
+                    }
+                  }}
+                  onChange={(e) => {
+                    field.onChange(e.target.value);
+                  }}
+                  value={field.value ?? ""}
+                  placeholder="e.g. 119, 6601..."
+                ></Input>
+              )}
+            ></Controller>
+          </Card>
+
+          <div>
+            {recommendedProducts.map((val) => (
+              <p key={val}>{val}</p>
+            ))}
+          </div>
+
+          {errors.recommendedProducts && (
+            <span className="text-red-500 text-xs">
+              {errors.recommendedProducts.message}
+            </span>
+          )}
+        </Card>
         <div className="sticky bottom-2 w-full py-6 bg-gray-600 rounded-2xl px-4 flex justify-end gap-4">
           <Button type="button">
             <Plus />

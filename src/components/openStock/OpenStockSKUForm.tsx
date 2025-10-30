@@ -16,27 +16,15 @@ import {
 } from "../ui/select";
 import { useForm, SubmitHandler, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMemo } from "react";
 import { OpenStockSKUFormSchema, OpenStockSKUFormData } from "./OpenStockTypes";
 import { toTitleCase } from "@/lib/textUtils";
 import { DatePicker } from "@/components/ui/datepicker";
+import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
+import TextInputCard from "./TextInputCard";
 
 type OpenStockFormParams = {
   workRequestId: number;
 };
-const UNIT_OF_MEASURE_TITLES = [
-  "product(s)",
-  "g",
-  "oz",
-  "fl oz",
-  "ml",
-  "kg",
-  "softgels",
-  "capsules",
-  "tablets",
-  "chewables",
-  "servings",
-] as const;
 export default function OpenStockSKUForm({
   workRequestId,
 }: OpenStockFormParams) {
@@ -46,32 +34,7 @@ export default function OpenStockSKUForm({
     CA: "enCA",
     MX: "esMX",
   } as const;
-  const countries = useMemo(
-    () => [
-      {
-        name: "United States",
-        code: "US",
-        imgSrc: "/enus.png",
-        cultureCode: "enUS",
-        currency: "USD",
-      },
-      {
-        name: "Canada",
-        code: "CA",
-        imgSrc: "/enca.png",
-        cultureCode: "enCA",
-        currency: "CAD",
-      },
-      {
-        name: "Mexico",
-        code: "MX",
-        imgSrc: "/esmx.png",
-        cultureCode: "esMX",
-        currency: "MXN",
-      },
-    ],
-    []
-  );
+
   const {
     register,
     handleSubmit,
@@ -94,10 +57,10 @@ export default function OpenStockSKUForm({
 
   const cultures = watch("cultures") || [];
   const [recommendedProducts, setRecommendedProducts] = useState<string[]>([]);
+  const [accessories, setAccessories] = useState<string[]>([]);
 
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = (data) => {
     // Handle form submission
-    console.log(data);
     fetch("/api/requests/openstock", {
       method: "POST",
       headers: {
@@ -108,9 +71,9 @@ export default function OpenStockSKUForm({
         data,
         workRequestNumber: workRequestId,
         recommendedProducts,
+        accessories,
       }),
     });
-    console.log(data);
   };
 
   return (
@@ -122,12 +85,11 @@ export default function OpenStockSKUForm({
           <p>Toggle the markets where this SKU should be available.</p>
           <div className="grid grid-cols-3 mt-4 gap-4">
             {countries.map((country) => {
-              const selectedCultures = watch("cultures") || [];
               const cultureValue =
                 countryCultureMap[
                   country.code as keyof typeof countryCultureMap
                 ];
-              const checked = selectedCultures.includes(cultureValue);
+              const checked = cultures.includes(cultureValue);
               return (
                 <Card
                   key={country.code}
@@ -147,8 +109,8 @@ export default function OpenStockSKUForm({
                     checked={checked}
                     onCheckedChange={(isChecked) => {
                       const updated = isChecked
-                        ? [...selectedCultures, cultureValue]
-                        : selectedCultures.filter((c) => c !== cultureValue);
+                        ? [...cultures, cultureValue]
+                        : cultures.filter((c) => c !== cultureValue);
                       setValue("cultures", updated, { shouldValidate: true });
                     }}
                   />
@@ -166,47 +128,23 @@ export default function OpenStockSKUForm({
         {/* Two column layout div*/}
         <div className="grid grid-cols-2 gap-4">
           {/* SKU Number */}
-          <Card className="gap-0 px-4 py-4 h-full flex flex-col justify-between">
-            <div>
-              <h3 className="text-lg font-bold">SKU Number</h3>
-              <p className="text-sm">
-                Enter the numeric base SKU (digits only).
-              </p>
-            </div>
-            <Input
-              placeholder="e.g., 60113"
-              className="mt-4"
-              {...register("skuNumber", { required: "SKU Number is required" })}
-            />
-            {errors.skuNumber && (
-              <span className="text-red-500 text-xs">
-                {errors.skuNumber.message}
-              </span>
-            )}
-          </Card>
+          <TextInputCard
+            id="skuNumber"
+            title="SKU Number"
+            subtitle="Enter the numeric base SKU (digits only)."
+            placeholder="e.g., 60113"
+            register={register}
+            error={errors.skuNumber}
+          />
           {/* Product Name */}
-
-          <Card className="gap-0 px-4 py-4 h-full flex flex-col justify-between">
-            <div>
-              <h3 className="text-lg font-bold">Product Name</h3>
-              <p className="text-sm">
-                Shown as the PDP title for en-US; translations can override per
-                culture.
-              </p>
-            </div>
-            <Input
-              placeholder="e.g., Product Name"
-              className="mt-4"
-              {...register("productName", {
-                required: "Product Name is required",
-              })}
-            />
-            {errors.productName && (
-              <span className="text-red-500 text-xs">
-                {errors.productName.message}
-              </span>
-            )}
-          </Card>
+          <TextInputCard
+            id="productName"
+            title="Product Name"
+            subtitle="Shown as the PDP title for en-US; translations can override per culture."
+            placeholder="e.g., Product Name"
+            register={register}
+            error={errors.productName}
+          />
           {/* Stamp */}
           <Card className="gap-0 px-4 py-4 h-full flex flex-col justify-between">
             <div>
@@ -383,7 +321,6 @@ export default function OpenStockSKUForm({
                           value={(field.value ?? "") as string}
                           onValueChange={(v) => {
                             field.onChange(v);
-                            console.log(field);
                           }}
                         >
                           <SelectTrigger className="w-36">
@@ -587,6 +524,84 @@ export default function OpenStockSKUForm({
           {errors.recommendedProducts && (
             <span className="text-red-500 text-xs">
               {errors.recommendedProducts.message}
+            </span>
+          )}
+        </Card>
+        {/* Accessories */}
+        <Card className="gap-0 p-4">
+          <div>
+            <h3 className="text-lg font-bold">Accessories</h3>
+            <p className="text-sm">
+              Include product accessories shown alongside this SKU. Type a SKU
+              or paste a list.
+            </p>
+          </div>
+
+          <Card className="gap-0 py-4 px-4 mt-2">
+            <Controller
+              control={control}
+              name={"accessories" as keyof OpenStockSKUFormData}
+              render={({ field }) => (
+                <Input
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                    }
+                  }}
+                  onKeyUp={(e) => {
+                    e.preventDefault();
+                    if (e.key === "Enter") {
+                      const newValues = field.value;
+                      setAccessories((prev) => [
+                        ...new Set([
+                          ...prev,
+                          ...(typeof field.value === "string"
+                            ? field.value
+                            : ""
+                          ).split(","),
+                        ]),
+                      ]);
+                      // Clear the controlled field after adding
+                      field.onChange("");
+                    }
+                  }}
+                  onChange={(e) => {
+                    field.onChange(e.target.value);
+                  }}
+                  value={field.value ?? ""}
+                  placeholder="e.g. 119, 6601..."
+                ></Input>
+              )}
+            ></Controller>
+          </Card>
+
+          <div className="flex flex-row gap-2 mt-2">
+            {accessories.map((val) => (
+              <div
+                key={val}
+                className="bg-gray-200  dark:bg-gray-700   rounded-full px-4 py-1 flex transition hover:bg-gray-300 hover:dark:bg-gray-500"
+              >
+                <p key={val}>{val}</p>
+                <button
+                  className="pl-2"
+                  onClick={() => {
+                    setAccessories((prev) => {
+                      const newRecommended = [...prev];
+                      const index = newRecommended.indexOf(val);
+                      newRecommended.splice(index, 1);
+                      return newRecommended;
+                    });
+                  }}
+                >
+                  x
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {errors.accessories && (
+            <span className="text-red-500 text-xs">
+              {errors.accessories.message}
             </span>
           )}
         </Card>

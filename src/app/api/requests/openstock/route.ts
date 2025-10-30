@@ -26,8 +26,7 @@ export async function POST(request: Request) {
       };
     });
 
-    console.log(body.recommendedProducts);
-
+    // Create Recommended Product records for each listed recommended product
     const newOpenStockRecommended = (body.recommendedProducts || []).map(
       (product: string) => {
         return {
@@ -35,7 +34,15 @@ export async function POST(request: Request) {
         };
       }
     );
-    console.log(newOpenStockRecommended);
+
+    // Create Accessory records for each listed accessory
+    const newOpenStockAccessories = (body.accessories || []).map(
+      (product: string) => {
+        return {
+          accessorySku: product,
+        };
+      }
+    );
 
     const newOpenStock = await prisma.openStock.create({
       data: {
@@ -51,16 +58,14 @@ export async function POST(request: Request) {
         recommendedProducts: {
           create: newOpenStockRecommended,
         },
+        accessories: {
+          create: newOpenStockAccessories,
+        },
         workRequestItem: {
           create: {
             workRequestId: body.workRequestNumber,
           },
         },
-      },
-      include: {
-        content: true,
-        workRequestItem: true,
-        recommendedProducts: true,
       },
     });
 

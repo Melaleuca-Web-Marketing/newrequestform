@@ -107,6 +107,7 @@ export default function OpenStockSKUForm({
       body: JSON.stringify({
         data,
         workRequestNumber: workRequestId,
+        recommendedProducts,
       }),
     });
     console.log(data);
@@ -369,7 +370,7 @@ export default function OpenStockSKUForm({
 
                   <div className="flex flex-row items-center">
                     <Input
-                      className="w-48 mr-4"
+                      className="w-32 mr-4"
                       placeholder="Value"
                       {...register(unitOfMeasureValueField)}
                     />
@@ -385,7 +386,7 @@ export default function OpenStockSKUForm({
                             console.log(field);
                           }}
                         >
-                          <SelectTrigger className="w-full">
+                          <SelectTrigger className="w-36">
                             <SelectValue placeholder="Select a title" />
                           </SelectTrigger>
                           <SelectContent>
@@ -521,7 +522,7 @@ export default function OpenStockSKUForm({
             </p>
           </div>
 
-          <Card className="gap-0 py-4 px-4">
+          <Card className="gap-0 py-4 px-4 mt-2">
             <Controller
               control={control}
               name={"recommendedProducts" as keyof OpenStockSKUFormData}
@@ -535,10 +536,14 @@ export default function OpenStockSKUForm({
                   onKeyUp={(e) => {
                     e.preventDefault();
                     if (e.key === "Enter") {
+                      const newValues = field.value;
                       setRecommendedProducts((prev) => [
                         ...new Set([
                           ...prev,
-                          typeof field.value === "string" ? field.value : "",
+                          ...(typeof field.value === "string"
+                            ? field.value
+                            : ""
+                          ).split(","),
                         ]),
                       ]);
                       // Clear the controlled field after adding
@@ -555,9 +560,27 @@ export default function OpenStockSKUForm({
             ></Controller>
           </Card>
 
-          <div>
+          <div className="flex flex-row gap-2 mt-2">
             {recommendedProducts.map((val) => (
-              <p key={val}>{val}</p>
+              <div
+                key={val}
+                className="bg-gray-200  dark:bg-gray-700   rounded-full px-4 py-1 flex transition hover:bg-gray-300 hover:dark:bg-gray-500"
+              >
+                <p key={val}>{val}</p>
+                <button
+                  className="pl-2"
+                  onClick={() => {
+                    setRecommendedProducts((prev) => {
+                      const newRecommended = [...prev];
+                      const index = newRecommended.indexOf(val);
+                      newRecommended.splice(index, 1);
+                      return newRecommended;
+                    });
+                  }}
+                >
+                  x
+                </button>
+              </div>
             ))}
           </div>
 

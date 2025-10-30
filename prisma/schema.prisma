@@ -79,8 +79,8 @@ model OpenStock {
   deletedAt             DateTime?
   notes                 String?
   OpenStockSKUHistory   OpenStockHistory[]
-  ProductAccessory      ProductAccessory[]
-  ProductRecommendation ProductRecommendation[]
+  accessories      ProductAccessory[]
+  recommendedProducts ProductRecommendation[]
 
   // SKU and status are indexed as they will be the most used fields in searching for a specific SKU request 
   @@index([sku])
@@ -144,29 +144,31 @@ model OpenStockCultureContextHistory {
 }
 
 model ProductAccessory {
-  id           Int       @id @default(autoincrement())
   skuId        Int
   accessorySku String
   sku          OpenStock @relation(fields: [skuId], references: [id])
+
+  @@id([skuId, accessorySku])
 }
 
 model ProductAccessoryHistory {
-  id                 Int              @id @default(autoincrement())
-  openStockHistoryId Int
-  openStockHistory   OpenStockHistory @relation(fields: [openStockHistoryId], references: [id])
-  accessorySku       String
+  skuId        Int
+  accessorySku String
+  openStockHistory   OpenStockHistory @relation(fields: [skuId], references: [id])
+   @@id([skuId, accessorySku])
 }
 
 model ProductRecommendation {
-  id             Int       @id @default(autoincrement())
-  skuId          Int
+  skuId          Int 
   recommendedSku String
   sku            OpenStock @relation(fields: [skuId], references: [id])
+
+  @@id([skuId, recommendedSku])
 }
 
 model ProductRecommendationHistory {
-  id                 Int              @id @default(autoincrement())
-  openStockHistoryId Int
-  openStockHistory   OpenStockHistory @relation(fields: [openStockHistoryId], references: [id])
-  recommendedSku     String
+  skuId          Int 
+  recommendedSku String
+  openStockHistory   OpenStockHistory @relation(fields: [skuId], references: [id])
+  @@id([skuId, recommendedSku])
 }

@@ -26,6 +26,17 @@ export async function POST(request: Request) {
       };
     });
 
+    console.log(body.recommendedProducts);
+
+    const newOpenStockRecommended = (body.recommendedProducts || []).map(
+      (product: string) => {
+        return {
+          recommendedSku: product,
+        };
+      }
+    );
+    console.log(newOpenStockRecommended);
+
     const newOpenStock = await prisma.openStock.create({
       data: {
         sku: body.data.skuNumber,
@@ -37,6 +48,9 @@ export async function POST(request: Request) {
         content: {
           create: cultureContext,
         },
+        recommendedProducts: {
+          create: newOpenStockRecommended,
+        },
         workRequestItem: {
           create: {
             workRequestId: body.workRequestNumber,
@@ -46,6 +60,7 @@ export async function POST(request: Request) {
       include: {
         content: true,
         workRequestItem: true,
+        recommendedProducts: true,
       },
     });
 

@@ -21,7 +21,7 @@ function NewOpenStockContent() {
   const requestId = searchParams.get("requestId");
 
   return (
-    <main className="px-4 grid grid-cols-2 gap-4  mx-auto">
+    <main className="px-4 grid md:grid-cols-2 gap-4 mx-auto grid-rows-1">
       <div className="w-1_2">
         <div className="flex justify-between mb-4">
           <h1 className="text-3xl font-bold">New Open Stock SKU Submission</h1>

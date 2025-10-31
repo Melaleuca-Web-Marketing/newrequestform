@@ -473,7 +473,6 @@ export default function OpenStockSKUForm({
                   onKeyUp={(e) => {
                     e.preventDefault();
                     if (e.key === "Enter") {
-                      const newValues = field.value;
                       setRecommendedProducts((prev) => [
                         ...new Set([
                           ...prev,
@@ -551,7 +550,6 @@ export default function OpenStockSKUForm({
                   onKeyUp={(e) => {
                     e.preventDefault();
                     if (e.key === "Enter") {
-                      const newValues = field.value;
                       setAccessories((prev) => [
                         ...new Set([
                           ...prev,

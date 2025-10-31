@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Card } from "@/components/ui/card";
-import { OpenStock, WorkRequest } from "@prisma/client";
+import { WorkRequest } from "@prisma/client";
 import {
   DropdownMenu,
   DropdownMenuTrigger,

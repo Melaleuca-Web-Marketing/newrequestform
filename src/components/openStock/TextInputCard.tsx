@@ -1,6 +1,5 @@
 import { FieldError, UseFormRegister } from "react-hook-form";
 import { Card } from "../ui/card";
-import { OpenStock } from "@prisma/client";
 import { Input } from "../ui/input";
 import z from "zod";
 import { OpenStockSKUFormSchema } from "./OpenStockTypes";

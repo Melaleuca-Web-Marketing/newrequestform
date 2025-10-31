@@ -35,7 +35,12 @@ export const OpenStockSKUFormSchema = z.object({
 export type OpenStockSKUFormData = z.infer<typeof OpenStockSKUFormSchema>;
 
 type OSWithRels = Prisma.OpenStockGetPayload<{
-  include: { content: true; accessories: true; recommendedProducts: true };
+  include: {
+    content: true;
+    accessories: true;
+    recommendedProducts: true;
+    OpenStockSKUHistory: true;
+  };
 }>;
 
 export type OpenStockDTO = Omit<
@@ -44,7 +49,6 @@ export type OpenStockDTO = Omit<
 > & {
   createdAt: string;
   updatedAt: string;
-  statusChangedAt: string | null;
   content: Array<
     Omit<
       OSWithRels["content"][number],
@@ -55,4 +59,5 @@ export type OpenStockDTO = Omit<
       savingsAmount: string;
     }
   >;
+  history: OSWithRels["OpenStockSKUHistory"];
 };

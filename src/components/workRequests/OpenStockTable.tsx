@@ -60,7 +60,7 @@ export function OpenStockTable<TData, TValue>({
       updateRow: (rowId: string, newData: TData) => {
         setOptimisticData((current) =>
           current.map((row) =>
-            // @ts-ignore - we know the shape matches
+            // @ts-expect-error - we know the shape matches
             row.id === rowId ? newData : row
           )
         );

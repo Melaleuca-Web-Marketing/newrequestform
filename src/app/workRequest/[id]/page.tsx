@@ -131,7 +131,19 @@ export default function WorkRequestPage() {
         </Card>
         <Card className="gap-0 px-4 py-2 mt-4 py-4">
           <h2 className="font-bold text-2xl py-4">SKUs in this Request</h2>
-          <OpenStockTable columns={openStockColumns} data={skuData ?? []} />
+          <OpenStockTable
+            columns={openStockColumns}
+            data={skuData ?? []}
+            refetch={() => {
+              if (!id) return;
+
+              fetch(`/api/workRequest/${id}/openStock`)
+                .then((res) => res.json())
+                .then((newData: OpenStockDTO[]) => {
+                  setSKUData(newData);
+                });
+            }}
+          />
         </Card>
       </div>
     </main>

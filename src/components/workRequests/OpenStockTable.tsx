@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 import {
   ColumnDef,
@@ -24,19 +24,27 @@ import {
 interface OpenStockTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
+  refetch: () => void;
 }
 
 export function OpenStockTable<TData, TValue>({
   columns,
   data,
+  refetch,
 }: OpenStockTableProps<TData, TValue>) {
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 25 });
   const [sorting, setSorting] = useState<SortingState>([]);
 
-  const pageOptions = [10, 25, 50, 75, 100];
+  // Create state for optimistic updates
+  const [optimisticData, setOptimisticData] = useState(data);
+
+  // Keep optimisticData in sync with incoming data
+  useEffect(() => {
+    setOptimisticData(data);
+  }, [data]);
 
   const table = useReactTable({
-    data,
+    data: optimisticData,
     columns,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
@@ -46,6 +54,17 @@ export function OpenStockTable<TData, TValue>({
     state: {
       pagination,
       sorting,
+    },
+    meta: {
+      refetch,
+      updateRow: (rowId: string, newData: TData) => {
+        setOptimisticData((current) =>
+          current.map((row) =>
+            // @ts-ignore - we know the shape matches
+            row.id === rowId ? newData : row
+          )
+        );
+      },
     },
   });
 

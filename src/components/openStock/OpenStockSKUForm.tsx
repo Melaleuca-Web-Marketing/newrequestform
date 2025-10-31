@@ -61,7 +61,7 @@ export default function OpenStockSKUForm({
 
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = (data) => {
     // Handle form submission
-    fetch("/api/requests/openstock", {
+    fetch("/api/requests/openStock", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

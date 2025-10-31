@@ -1,4 +1,5 @@
 import z from "zod";
+import type { Prisma } from "@prisma/client";
 import { Stamp, OffSaleMessage, Culture } from "@prisma/client";
 
 export const OpenStockSKUFormSchema = z.object({
@@ -32,3 +33,26 @@ export const OpenStockSKUFormSchema = z.object({
   accessories: z.string(z.array(z.string())).optional(),
 });
 export type OpenStockSKUFormData = z.infer<typeof OpenStockSKUFormSchema>;
+
+type OSWithRels = Prisma.OpenStockGetPayload<{
+  include: { content: true; accessories: true; recommendedProducts: true };
+}>;
+
+export type OpenStockDTO = Omit<
+  OSWithRels,
+  "createdAt" | "updatedAt" | "content"
+> & {
+  createdAt: string;
+  updatedAt: string;
+  statusChangedAt: string | null;
+  content: Array<
+    Omit<
+      OSWithRels["content"][number],
+      "onSaleDate" | "offSaleDate" | "savingsAmount"
+    > & {
+      onSaleDate: string | null;
+      offSaleDate: string | null;
+      savingsAmount: string;
+    }
+  >;
+};

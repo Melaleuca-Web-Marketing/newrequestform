@@ -10,7 +10,7 @@ export const UNIT_OF_MEASURE_TITLES = [
   "tablets",
   "chewables",
   "servings",
-] as const;
+];
 
 export const countries = [
   {

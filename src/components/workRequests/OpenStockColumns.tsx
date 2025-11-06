@@ -42,9 +42,7 @@ export const openStockColumns: ColumnDef<OpenStockDTO>[] = [
     accessorKey: "productTitle",
     header: "Product Title",
     cell: ({ row }) => {
-      console.log(row.original.id);
-      console.log(row.original.history);
-      return <p>version</p>;
+      return <p>{row.original.content[0].productName}</p>;
     },
   },
   {
@@ -134,7 +132,7 @@ export const openStockColumns: ColumnDef<OpenStockDTO>[] = [
       return (
         <Button>
           <Link
-            href={`/workRequest/${row.original.id}`}
+            href={`/workItems/openStock/${row.original.id}`}
             className="flex items-center gap-2"
           >
             <Eye />

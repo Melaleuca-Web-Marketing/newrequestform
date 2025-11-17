@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useState, useEffect } from "react";
 import { OpenStockDTO } from "@/components/openStock/OpenStockTypes";
 import { Card } from "@/components/ui/card";
-import { toTitleCase } from "@/lib/textUtils";
+import { toTitleCase, formatPrice } from "@/lib/textUtils";
 import { formatDate } from "@/lib/dateUtils";
 import { Button } from "@/components/ui/button";
 
@@ -148,15 +148,23 @@ export default function OpenStockInfo() {
                   />
                   <TableRow
                     rowTitle="Savings Amount"
-                    rowData={culture.savingsAmount}
+                    rowData={formatPrice(Number(culture.savingsAmount))}
                   />
                   <TableRow
                     rowTitle="On Sale Date"
-                    rowData={formatDate(culture.onSaleDate ?? "")}
+                    rowData={
+                      culture.onSaleDate
+                        ? formatDate(culture.onSaleDate)
+                        : "N/A"
+                    }
                   />
                   <TableRow
                     rowTitle="Off Sale Date"
-                    rowData={formatDate(culture.offSaleDate ?? "")}
+                    rowData={
+                      culture.offSaleDate
+                        ? formatDate(culture.offSaleDate)
+                        : "N/A"
+                    }
                   />
                   <TableRow
                     rowTitle="Unit of Measure Value"

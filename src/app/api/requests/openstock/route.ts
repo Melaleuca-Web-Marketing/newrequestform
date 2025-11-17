@@ -78,3 +78,24 @@ export async function POST(request: Request) {
     return new Response(JSON.stringify({ message: error }), { status: 500 });
   }
 }
+
+export async function PUT(request: Request) {
+  try {
+    const data = await request.json();
+
+    const update = await prisma.openStock.update({
+      where: {
+        id: data.id,
+      },
+      data: {
+        status: data.status,
+      },
+    });
+
+    return new NextResponse(JSON.stringify(update), { status: 200 });
+  } catch (error) {
+    return new NextResponse(JSON.stringify({ message: error }), {
+      status: 500,
+    });
+  }
+}

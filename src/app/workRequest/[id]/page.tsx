@@ -14,6 +14,9 @@ import { Button } from "@/components/ui/button";
 import { Plus, Ticket, Box, Mail, Percent } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { formatDate } from "@/lib/dateUtils";
+import { OpenStockDTO } from "@/components/openStock/OpenStockTypes";
+import { OpenStockTable } from "@/components/workRequests/OpenStockTable";
+import { openStockColumns } from "@/components/workRequests/OpenStockColumns";
 
 export default function WorkRequestPage() {
   const router = useRouter();
@@ -22,6 +25,7 @@ export default function WorkRequestPage() {
   const [data, setData] = useState<WorkRequest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [skuData, setSKUData] = useState<OpenStockDTO[] | null>([]);
 
   const requestItems = [
     {
@@ -55,6 +59,10 @@ export default function WorkRequestPage() {
         if (!res.ok) throw new Error("Failed to fetch");
         const json = await res.json();
         setData(json);
+
+        const skuInfo = await fetch(`/api/workRequest/${id}/openStock`);
+        const skuJSON: OpenStockDTO[] = await skuInfo.json();
+        setSKUData(skuJSON);
       } catch (err) {
         setError((err as Error).message);
       } finally {
@@ -120,6 +128,22 @@ export default function WorkRequestPage() {
             />
             <DataCard title="User Story #" content={data.userStory ?? ""} />
           </div>
+        </Card>
+        <Card className="gap-0 px-4 py-2 mt-4 py-4">
+          <h2 className="font-bold text-2xl py-4">SKUs in this Request</h2>
+          <OpenStockTable
+            columns={openStockColumns}
+            data={skuData ?? []}
+            refetch={() => {
+              if (!id) return;
+
+              fetch(`/api/workRequest/${id}/openStock`)
+                .then((res) => res.json())
+                .then((newData: OpenStockDTO[]) => {
+                  setSKUData(newData);
+                });
+            }}
+          />
         </Card>
       </div>
     </main>

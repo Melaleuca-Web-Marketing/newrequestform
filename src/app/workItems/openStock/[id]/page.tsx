@@ -120,10 +120,82 @@ export default function OpenStockInfo() {
             </tbody>
           )}
         </table>
+        <h2 className="text-2xl font-bold border-b-2 pb-2 mt-6 text-gray-800 dark:text-gray-100">
+          Individual Market Information
+        </h2>
+
+        <div className="flex gap-4 py-4">
+          {skuData?.content.map((culture) => (
+            <Card className="py-0 w-full rounded-lg" key={culture.culture}>
+              <table className="w-full text-base" key={culture.culture}>
+                <tbody className="divide-y">
+                  <TableRow
+                    rowTitle="Culture"
+                    rowData={culture.culture}
+                    className="rounded-tl-lg"
+                  />
+                  <TableRow
+                    rowTitle="Product Name"
+                    rowData={culture.productName}
+                  />
+                  <TableRow
+                    rowTitle="Short Description"
+                    rowData={culture.shortDescription ?? ""}
+                  />
+                  <TableRow
+                    rowTitle="Long Description"
+                    rowData={culture.longDescription ?? ""}
+                  />
+                  <TableRow
+                    rowTitle="Savings Amount"
+                    rowData={culture.savingsAmount}
+                  />
+                  <TableRow
+                    rowTitle="On Sale Date"
+                    rowData={formatDate(culture.onSaleDate ?? "")}
+                  />
+                  <TableRow
+                    rowTitle="Off Sale Date"
+                    rowData={formatDate(culture.offSaleDate ?? "")}
+                  />
+                  <TableRow
+                    rowTitle="Unit of Measure Value"
+                    rowData={culture.unitOfMeasureValue ?? ""}
+                  />
+                  <TableRow
+                    rowTitle="Unit of Measure Title"
+                    rowData={culture.unitOfMeasureTitle ?? ""}
+                    className="rounded-bl-lg"
+                  />
+                </tbody>
+              </table>
+            </Card>
+          ))}
+        </div>
+
         <p className="mt-2">
           Created: {formatDate(skuData?.createdAt ?? "Date unavailable")}
         </p>
       </Card>
     </main>
+  );
+}
+
+type TableRowProps = {
+  rowTitle: string;
+  rowData: string;
+  className?: string;
+};
+
+function TableRow({ rowTitle, rowData, className }: TableRowProps) {
+  return (
+    <tr className="group hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
+      <td
+        className={`w-1/4 py-4 px-4 font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800/60 ${className}`}
+      >
+        {rowTitle}
+      </td>
+      <td className="py-4 px-6 text-gray-800 dark:text-gray-100">{rowData}</td>
+    </tr>
   );
 }

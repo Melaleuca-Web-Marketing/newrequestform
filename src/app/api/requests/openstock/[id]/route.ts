@@ -14,6 +14,7 @@ export async function GET(
         recommendedProducts: true,
         accessories: true,
         content: true,
+        OpenStockSKUHistory: true,
       },
     });
 

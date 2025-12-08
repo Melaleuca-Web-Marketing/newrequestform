@@ -15,6 +15,11 @@ export async function GET(
         accessories: true,
         content: true,
         OpenStockSKUHistory: true,
+        workRequestItem: {
+          include: {
+            workRequest: true,
+          },
+        },
       },
     });
 

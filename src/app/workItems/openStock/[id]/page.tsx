@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { toTitleCase, formatPrice } from "@/lib/textUtils";
 import { formatDate } from "@/lib/dateUtils";
 import { Button } from "@/components/ui/button";
+import Link from "next/link";
 
 export default function OpenStockInfo() {
   const { id } = useParams<{ id: string }>();
@@ -32,10 +33,18 @@ export default function OpenStockInfo() {
   return (
     <main className="px-4">
       <div className="flex justify-between">
-        <h1 className="text-3xl font-bold pb-2">
-          SKU Details:&nbsp;
-          {skuData?.sku || ""}
-        </h1>
+        <div>
+          <h1 className="text-3xl font-bold pb-2">
+            SKU Details:&nbsp;
+            {skuData?.sku || ""}
+          </h1>
+          <Link
+            href={`/workRequest/${skuData?.workRequestItem?.workRequest.id}`}
+          >
+            <Button>Return to Work Request</Button>
+          </Link>
+        </div>
+
         <Card className="gap-2 p-4 mb-4 flex flex-row">
           <div className="flex flex-col gap-2">
             <p className="font-bold">History</p>

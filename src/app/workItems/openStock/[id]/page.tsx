@@ -8,6 +8,7 @@ import { toTitleCase, formatPrice } from "@/lib/textUtils";
 import { formatDate } from "@/lib/dateUtils";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 
 export default function OpenStockInfo() {
   const { id } = useParams<{ id: string }>();
@@ -41,7 +42,10 @@ export default function OpenStockInfo() {
           <Link
             href={`/workRequest/${skuData?.workRequestItem?.workRequest.id}`}
           >
-            <Button>Return to Work Request</Button>
+            <Button>
+              <ArrowLeft /> 
+              Return to Work Request
+            </Button>
           </Link>
         </div>
 

@@ -7,3 +7,8 @@ export function toTitleCase(str: string) {
   );
   return newStr;
 }
+
+export function formatPrice(value: number) {
+  if (isNaN(value)) return "0.00";
+  return Number(value).toFixed(2);
+}

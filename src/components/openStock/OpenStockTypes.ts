@@ -40,6 +40,11 @@ type OSWithRels = Prisma.OpenStockGetPayload<{
     accessories: true;
     recommendedProducts: true;
     OpenStockSKUHistory: true;
+    workRequestItem: {
+      include: {
+        workRequest: true;
+      };
+    };
   };
 }>;
 

@@ -14,7 +14,7 @@ export async function POST(request: Request) {
         productName: body.data.productName,
         shortDescription: body.data.shortDescription,
         longDescription: body.data.longDescription,
-        savingsAmount: "0", // Set default or get from body if available
+        savingsAmount: body.data[`savingsAmount${culture}`],
         onSaleDate: body.data[`onSaleDate${culture}`]
           ? new Date(body.data[`onSaleDate${culture}`])
           : null,

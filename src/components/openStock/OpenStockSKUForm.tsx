@@ -50,7 +50,7 @@ export default function OpenStockSKUForm({
       productName: "",
       stamp: undefined,
       offSaleMessage: undefined,
-      shortDescription: "",
+      shortDescriptionenUS: "",
       longDescription: "",
     },
   });
@@ -58,6 +58,8 @@ export default function OpenStockSKUForm({
   const cultures = watch("cultures") || [];
   const [recommendedProducts, setRecommendedProducts] = useState<string[]>([]);
   const [accessories, setAccessories] = useState<string[]>([]);
+  const [shortDescriptionSeparate, setShortDescriptionSeparate] =
+    useState<boolean>(false);
 
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = (data) => {
     // Handle form submission
@@ -216,20 +218,51 @@ export default function OpenStockSKUForm({
         <Card className="gap-0 p-4">
           <div>
             <h3 className="text-lg font-bold">Short Description</h3>
-            <p className="text-sm">
+            <p className="text-sm mb-4">
               Paragraph that shows above the long description.
             </p>
           </div>
+          {cultures.includes("enUS") && cultures.includes("enCA") && (
+            <div className="flex gap-4 items-center mb-4">
+              <Switch
+                onClick={() => {
+                  setShortDescriptionSeparate(!shortDescriptionSeparate);
+                  console.log(shortDescriptionSeparate);
+                }}
+                checked={shortDescriptionSeparate}
+              />
+              <p>Separate US/CA short descriptions</p>
+            </div>
+          )}
+
+          {cultures.includes("enUS") &&
+            cultures.includes("enCA") &&
+            shortDescriptionSeparate && <p>enUS:</p>}
           <Textarea
-            className="mt-4 min-h-24"
+            className="min-h-24"
             placeholder="Restore, replenish, and rejuvenate your skin's moisture."
-            {...register("shortDescription", {
+            {...register("shortDescriptionenUS", {
               required: "Short Description is required",
             })}
           />
-          {errors.shortDescription && (
+
+          {cultures.includes("enUS") &&
+            cultures.includes("enCA") &&
+            shortDescriptionSeparate && (
+              <>
+                <p>enCA:</p>
+                <Textarea
+                  className="min-h-24"
+                  placeholder="Restore, replenish, and rejuvenate your skin's moisture."
+                  {...register("shortDescriptionenCA", {
+                    required: "Short Description is required",
+                  })}
+                />
+              </>
+            )}
+          {errors.shortDescriptionenUS && (
             <span className="text-red-500 text-xs">
-              {errors.shortDescription.message}
+              {errors.shortDescriptionenUS.message}
             </span>
           )}
         </Card>

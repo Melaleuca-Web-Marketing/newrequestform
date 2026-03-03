@@ -35,3 +35,12 @@ export const countries = [
     currency: "MXN",
   },
 ];
+
+export enum Channel {
+  BUSINESS_CENTER,
+  COMMUNICATIONS,
+  GROW,
+  MOBILE_SHOPPING_APP,
+  PRODUCT_STORE,
+  RIVERBEND,
+}

@@ -17,6 +17,8 @@ import { formatDate } from "@/lib/dateUtils";
 import { OpenStockDTO } from "@/components/openStock/OpenStockTypes";
 import { OpenStockTable } from "@/components/workRequests/OpenStockTable";
 import { openStockColumns } from "@/components/workRequests/OpenStockColumns";
+import { toTitleCase } from "@/lib/textUtils";
+import SubmitDialog from "@/components/workRequests/SubmitDialog";
 
 export default function WorkRequestPage() {
   const router = useRouter();
@@ -81,31 +83,35 @@ export default function WorkRequestPage() {
     <main className="px-4 max-w-350 mx-auto">
       <div className="mb-4 flex justify-between">
         <h1 className="text-3xl font-bold">Manage Request #{data.id}</h1>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button>
-              <Plus />
-              Add...
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {requestItems.map((item) => (
-              <DropdownMenuItem asChild key={item.title}>
-                <Button
-                  variant={"ghost"}
-                  className="w-full justify-start"
-                  onClick={() => {
-                    // Navigate to the destination
-                    router.push(item.destination);
-                  }}
-                >
-                  {item.icon}
-                  {item.title}
-                </Button>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <div className="flex items-center gap-2">
+          <SubmitDialog id={id} />
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button>
+                <Plus />
+                Add...
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {requestItems.map((item) => (
+                <DropdownMenuItem asChild key={item.title}>
+                  <Button
+                    variant={"ghost"}
+                    className="w-full justify-start"
+                    onClick={() => {
+                      // Navigate to the destination
+                      router.push(item.destination);
+                    }}
+                  >
+                    {item.icon}
+                    {item.title}
+                  </Button>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
 
       <div className="max-w-350 mx-auto">
@@ -115,18 +121,18 @@ export default function WorkRequestPage() {
             <DataCard title="Requester" content={data.requesterName ?? ""} />
             <DataCard title="Email" content={data.requesterEmail ?? ""} />
             <DataCard
-              title="Due Date"
-              content={formatDate(data.dueDate?.toString() || "")}
+              title="Mandatory Date"
+              content={formatDate(data.mandatoryDate?.toString() || "")}
             />
             <DataCard
               title="Created"
               content={formatDate(data.createdAt?.toString() || "")}
             />
+            <DataCard title="Country" content={data.country ?? ""} />
             <DataCard
-              title="ADO Work Request #"
-              content={data.adoRequest ?? ""}
+              title="Channel"
+              content={toTitleCase(data.channel ?? "")}
             />
-            <DataCard title="User Story #" content={data.userStory ?? ""} />
           </div>
         </Card>
         <Card className="gap-0 px-4 py-2 mt-4 py-4">

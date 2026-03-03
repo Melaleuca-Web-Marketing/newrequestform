@@ -22,7 +22,13 @@ import {
 } from "@/components/ui/select";
 import { useRouter } from "next/navigation";
 import { useForm, SubmitHandler, Controller } from "react-hook-form";
-import { WorkRequestFormData } from "@/components/workRequest/WorkRequestTypes";
+import {
+  WorkRequestFormData,
+  WorkRequestSchema,
+} from "@/components/workRequest/WorkRequestTypes";
+import { Channel } from "@/lib/openStock/constants";
+import { toTitleCase } from "@/lib/textUtils";
+import { zodResolver } from "@hookform/resolvers/zod";
 
 export default function NewWorkRequest() {
   const router = useRouter();
@@ -39,37 +45,8 @@ export default function NewWorkRequest() {
   // Saving state disables the submit button when the form is submitted to stop double submissions
   const [saving, setSaving] = useState(false);
 
-  const formSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      fetch("/api/workRequest", {
-        method: "POST",
-        // body: JSON.stringify({
-        //   name,
-        //   email,
-        //   dueDate,
-        //   adoRequest,
-        //   userStory,
-        //   notes,
-        // }),
-      })
-        .then((res) => res.json())
-        .then((data) => router.push(`/workRequest/${data.id}`));
-    } catch (error) {
-      alert(error);
-      setSaving(false);
-    }
-  };
-
-  const createWorkItem = async () => {
-    fetch("/api/ado/create", {
-      method: "POST",
-      body: JSON.stringify({ user: "trevor" }),
-    }).then((res) => console.log(res));
-  };
-
   const onSubmit: SubmitHandler<WorkRequestFormData> = (data, e) => {
+    console.log("Submitting");
     e?.preventDefault();
     setSaving(true);
     try {
@@ -86,7 +63,7 @@ export default function NewWorkRequest() {
 
   return (
     <main className="px-4 flex items-center justify-center">
-      <Card className="px-6">
+      <Card className="px-6 mb-4">
         <form onSubmit={handleSubmit(onSubmit)}>
           <FieldSet>
             <h2 className="font-bold text-2xl">Create New Work Request</h2>
@@ -109,8 +86,8 @@ export default function NewWorkRequest() {
                 <Input
                   id="requesterName"
                   placeholder="Jane Doe"
-                  required
                   {...register("requesterName")}
+                  required
                 />
               </Field>
               <Field>
@@ -119,7 +96,7 @@ export default function NewWorkRequest() {
                 </FieldLabel>
                 <Input
                   id="requesterEmail"
-                  placeholder="jane@company.com"
+                  placeholder="jane@melaleuca.com"
                   {...register("requesterEmail")}
                   required
                 />
@@ -131,6 +108,7 @@ export default function NewWorkRequest() {
                 <Controller
                   control={control}
                   name="mandatoryDate"
+                  rules={{ required: "A mandatory date is required." }}
                   render={({ field }) => {
                     const dateValue = field.value
                       ? new Date(field.value as string)
@@ -147,24 +125,80 @@ export default function NewWorkRequest() {
                     );
                   }}
                 />
+                {errors.mandatoryDate && (
+                  <p className="text-red-500 text-sm">
+                    {errors.mandatoryDate.message}
+                  </p>
+                )}
               </Field>
-              <FieldLabel htmlFor="country">Country</FieldLabel>
-              <Select
-                name="country"
-                value={watch("country") || ""}
-                onValueChange={(value) => {
-                  setValue("country", value, { shouldValidate: true });
-                }}
-              >
-                <SelectTrigger className="w-full mt-4">
-                  <SelectValue placeholder="Select a country..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem key="us" value="us">
-                    United States
-                  </SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex flex-col gap-3">
+                <FieldLabel htmlFor="country">Country</FieldLabel>
+                <Select
+                  name="country"
+                  required
+                  value={watch("country") || ""}
+                  onValueChange={(value) => {
+                    setValue("country", value, { shouldValidate: true });
+                  }}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Select a country..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem key="North America" value="North America">
+                      North America
+                    </SelectItem>
+                    <SelectItem key="United States" value="United States">
+                      United States
+                    </SelectItem>
+                    <SelectItem
+                      key="United States / Canada"
+                      value="United States / Canada"
+                    >
+                      United States / Canada
+                    </SelectItem>
+                    <SelectItem key="Mexico" value="Mexico">
+                      Mexico
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                {errors.country && (
+                  <p className="text-red-500 text-sm">
+                    {errors.country.message}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-col gap-3">
+                <FieldLabel htmlFor="channel">Channel</FieldLabel>
+                <Select
+                  name="channel"
+                  value={watch("channel") || ""}
+                  onValueChange={(value) => {
+                    setValue("channel", value, {
+                      shouldValidate: true,
+                    });
+                  }}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Select a channel..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Channel &&
+                      Object.values(Channel)
+                        .filter((v): v is string => typeof v === "string")
+                        .map((channel) => (
+                          <SelectItem key={channel} value={channel.toString()}>
+                            {toTitleCase(channel.toString())}
+                          </SelectItem>
+                        ))}
+                  </SelectContent>
+                </Select>
+                {errors.channel && (
+                  <p className="text-red-500 text-sm">
+                    {errors.channel.message}
+                  </p>
+                )}
+              </div>
             </div>
             <FieldLabel htmlFor="notes">Additional Notes (optional)</FieldLabel>
             <Textarea
@@ -187,7 +221,6 @@ export default function NewWorkRequest() {
               )}
               {!saving && <p>Submit Request</p>}
             </Button>
-            <Button onClick={createWorkItem}>Create</Button>
           </FieldSet>
         </form>
       </Card>

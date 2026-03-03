@@ -9,6 +9,7 @@ generator client {
 
 enum SubmissionStatus {
   NEW
+  SUBMITTED
   IN_PROGRESS
   READY
   BLOCKED
@@ -71,20 +72,23 @@ enum OffSaleMessage {
   LIMITED_TIME
 }
 
+
 model WorkRequest {
   id               Int               @id @default(autoincrement())
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
   requesterName    String?
   requesterEmail   String?
-  dueDate          DateTime?
+  mandatoryDate    DateTime?
+  title            String?
   notes            String?
-  adoRequest       String?
-  userStory        String?
+  channel          String?
+  country          String?
+  status           SubmissionStatus? @default(NEW)
   workRequestItems WorkRequestItem[]
 
   // Due date is indexed to make searching for requests based on due date is smoother
-  @@index([dueDate])
+  @@index([mandatoryDate])
 }
 
 model WorkRequestItem {

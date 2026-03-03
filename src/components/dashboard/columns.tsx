@@ -6,10 +6,11 @@ import { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { Settings, ArrowUpDown } from "lucide-react";
+import { toTitleCase } from "@/lib/textUtils";
 
 export const columns: ColumnDef<WorkRequest>[] = [
   {
-    accessorKey: "id",
+    accessorKey: "title",
     header: ({ column }) => {
       // Group allows the sort button to stay hidden until hovered. Using opacity-0 instead of hidden to make the hover target include the sort button area.
       return (
@@ -18,7 +19,7 @@ export const columns: ColumnDef<WorkRequest>[] = [
           onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
           className="group"
         >
-          ID
+          Title
           <ArrowUpDown className="ml-2 h-4 w-4 opacity-0 group-hover:opacity-100" />
         </Button>
       );
@@ -57,9 +58,18 @@ export const columns: ColumnDef<WorkRequest>[] = [
     },
   },
   {
-    accessorKey: "dueDate",
-    header: "Due Date",
-    cell: ({ cell }) => formatDate(cell.getValue<string>()),
+    accessorKey: "mandatoryDate",
+    header: "Mandatory Date",
+    cell: ({ cell }) => {
+      return formatDate(cell.getValue<string>());
+    },
+  },
+  {
+    accessorKey: "status",
+    header: "Status",
+    cell: ({ cell }) => {
+      return toTitleCase(cell.getValue<string>());
+    },
   },
   {
     id: "actions",

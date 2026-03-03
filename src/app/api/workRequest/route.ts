@@ -6,25 +6,31 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
 
-    console.log(body);
+    const date = new Date(body.data["mandatoryDate"] ?? Date.now().toString());
 
-    // const newRequest = prisma.workRequest.create({
-    //   data: {
-    //     requesterName: body["name"],
-    //     requesterEmail: body["email"],
-    //     dueDate: new Date(body["dueDate"]),
-    //     adoRequest: body["adoRequest"],
-    //     userStory: body["userStory"],
-    //     notes: body["notes"],
-    //   },
-    //   select: {
-    //     id: true,
-    //   },
-    // });
+    if (date) {
+      console.log(date);
+    } else {
+      console.log("there is no date");
+    }
 
-    // return NextResponse.json(await newRequest, { status: 200 });
-    return new Response(JSON.stringify({ created: true }), { status: 200 });
+    const newRequest = prisma.workRequest.create({
+      data: {
+        title: body.data["title"],
+        requesterName: body.data["requesterName"],
+        requesterEmail: body.data["requesterEmail"],
+        mandatoryDate: date,
+        notes: body.data["notes"],
+        country: body.data["country"],
+        channel: body.data["channel"],
+      },
+      select: {
+        id: true,
+      },
+    });
+    return NextResponse.json(await newRequest, { status: 200 });
   } catch (error) {
+    console.log(error);
     return new Response(JSON.stringify({ message: error }), { status: 500 });
   }
 }

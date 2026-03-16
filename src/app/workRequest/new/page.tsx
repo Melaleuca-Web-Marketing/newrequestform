@@ -152,10 +152,10 @@ export default function NewWorkRequest() {
                       United States
                     </SelectItem>
                     <SelectItem
-                      key="United States / Canada"
-                      value="United States / Canada"
+                      key="United States \ Canada"
+                      value="United States \ Canada"
                     >
-                      United States / Canada
+                      United States \ Canada
                     </SelectItem>
                     <SelectItem key="Mexico" value="Mexico">
                       Mexico

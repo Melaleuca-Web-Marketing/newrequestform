@@ -43,7 +43,7 @@ export default function OpenStockInfo() {
             href={`/workRequest/${skuData?.workRequestItem?.workRequest.id}`}
           >
             <Button>
-              <ArrowLeft /> 
+              <ArrowLeft />
               Return to Work Request
             </Button>
           </Link>
@@ -53,7 +53,11 @@ export default function OpenStockInfo() {
           <div className="flex flex-col gap-2">
             <p className="font-bold">History</p>
             <Button>View change history</Button>
-            <Button>Propose new version</Button>
+            <Button asChild>
+              <Link href={`/workItems/openStock/new?updateId=${id}`}>
+                Propose new version
+              </Link>
+            </Button>
           </div>
           <div className="flex flex-col gap-2">
             <p className="font-bold">Translations</p>

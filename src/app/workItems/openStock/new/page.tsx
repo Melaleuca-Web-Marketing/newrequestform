@@ -19,6 +19,13 @@ export default function NewOpenStock() {
 function NewOpenStockContent() {
   const searchParams = useSearchParams();
   const requestId = searchParams.get("requestId");
+  const updateSKUId = searchParams.get("updateId");
+
+  if (updateSKUId) {
+    console.log(`Making update to ${updateSKUId}...`);
+  } else {
+    console.log(`Creating new under ${requestId}`);
+  }
 
   return (
     <main className="px-4 grid md:grid-cols-2 gap-4 mx-auto grid-rows-1">
@@ -29,7 +36,10 @@ function NewOpenStockContent() {
             <Link href={`/workRequest/${requestId}`}>Return to Request</Link>
           </Button>
         </div>
-        <OpenStockSKUForm workRequestId={Number(requestId) || 0} />
+        {updateSKUId && <OpenStockSKUForm skuId={Number(updateSKUId) || 0} />}
+        {requestId && (
+          <OpenStockSKUForm workRequestId={Number(requestId) || 0} />
+        )}
       </div>
       <div className="w-1_2">
         <OpenStockPreviewPane />

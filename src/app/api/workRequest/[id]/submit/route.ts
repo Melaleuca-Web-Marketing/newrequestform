@@ -1,6 +1,8 @@
 import prisma from "../../../../../../lib/prisma";
 import { tsMarkdown } from "ts-markdown";
 import { formatDate } from "@/lib/dateUtils";
+import { SubmissionStatus } from "@prisma/client";
+import { toTitleCase } from "@/lib/textUtils";
 
 export async function POST(
   request: Request,
@@ -65,7 +67,7 @@ export async function POST(
             ["**Requester Name**", workItem?.requesterName],
             ["**Requester Email**", workItem?.requesterEmail],
             ["**Country**", workItem?.country],
-            ["**Channel**", workItem?.channel],
+            ["**Channel**", toTitleCase(workItem?.channel ?? "")],
             ["**Notes**", workItem?.notes],
             [
               "**Mandatory Date**",
@@ -134,17 +136,17 @@ export async function POST(
       {
         op: "add",
         path: "/fields/Microsoft.VSTS.Scheduling.StartDate",
-        value: "2017-10-06T01:04:51.57Z",
+        value: workItem?.mandatoryDate,
       },
       {
         op: "add",
         path: "/fields/Custom.Country",
-        value: "All Countries",
+        value: workItem?.country,
       },
       {
         op: "add",
         path: "/fields/Custom.Channel",
-        value: "Business Center",
+        value: toTitleCase(workItem?.channel ?? ""),
       },
       {
         op: "add",
@@ -173,6 +175,16 @@ export async function POST(
     console.log(
       `URL: https://dev.azure.com/${organization}/${project}/_workitems/edit/${json.id}`,
     );
+
+    const confirm = await prisma.workRequest.update({
+      where: {
+        id: Number(data.id),
+      },
+      data: {
+        status: SubmissionStatus.SUBMITTED,
+        ado_url: `https://dev.azure.com/${organization}/${project}/_workitems/edit/${json.id}`,
+      },
+    });
 
     return new Response(null, { status: 200 });
   } catch (error) {

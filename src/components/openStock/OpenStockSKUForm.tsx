@@ -1,6 +1,6 @@
 import Image from "next/image";
-import { useState } from "react";
-import { Stamp, OffSaleMessage } from "@prisma/client";
+import { useState, useEffect } from "react";
+import { Stamp, OffSaleMessage, OpenStock } from "@prisma/client";
 import { Card } from "../ui/card";
 import { Switch } from "../ui/switch";
 import { Input } from "../ui/input";
@@ -21,12 +21,15 @@ import { toTitleCase } from "@/lib/textUtils";
 import { DatePicker } from "@/components/ui/datepicker";
 import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
 import TextInputCard from "./TextInputCard";
+import { string } from "zod";
 
 type OpenStockFormParams = {
-  workRequestId: number;
+  workRequestId?: number | undefined;
+  skuId?: number | undefined;
 };
 export default function OpenStockSKUForm({
   workRequestId,
+  skuId,
 }: OpenStockFormParams) {
   // Map country codes to Culture enum values
   const countryCultureMap = {
@@ -54,6 +57,23 @@ export default function OpenStockSKUForm({
       longDescription: "",
     },
   });
+
+  useEffect(() => {
+    console.log("Getting SKU information...");
+    async function getInfo() {
+      const sku = await fetch(`/api/requests/openStock/${skuId}`, {
+        method: "GET",
+      });
+      const data = await sku.json();
+      let skuCultures = data.content.map((a: { culture: any }) => a.culture);
+      setValue("cultures", skuCultures);
+      setValue("skuNumber", data.sku);
+      setValue("productName", data.content[0].productName);
+      setValue("stamp", data.stamp as Stamp);
+      setValue("offSaleMessage", data.offSaleMessage as OffSaleMessage);
+    }
+    getInfo();
+  }, [skuId]);
 
   const cultures = watch("cultures") || [];
   const [recommendedProducts, setRecommendedProducts] = useState<string[]>([]);

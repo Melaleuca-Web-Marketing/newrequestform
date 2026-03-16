@@ -85,6 +85,7 @@ model WorkRequest {
   channel          String?
   country          String?
   status           SubmissionStatus? @default(NEW)
+  ado_url         String?
   workRequestItems WorkRequestItem[]
 
   // Due date is indexed to make searching for requests based on due date is smoother

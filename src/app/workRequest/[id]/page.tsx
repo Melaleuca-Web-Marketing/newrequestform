@@ -11,7 +11,7 @@ import {
   DropdownMenuContent,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { Plus, Ticket, Box, Mail, Percent } from "lucide-react";
+import { Plus, Ticket, Box, Mail, Percent, ExternalLink } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { formatDate } from "@/lib/dateUtils";
 import { OpenStockDTO } from "@/components/openStock/OpenStockTypes";
@@ -83,35 +83,46 @@ export default function WorkRequestPage() {
     <main className="px-4 max-w-350 mx-auto">
       <div className="mb-4 flex justify-between">
         <h1 className="text-3xl font-bold">Manage Request #{data.id}</h1>
-        <div className="flex items-center gap-2">
-          <SubmitDialog id={id} />
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button>
-                <Plus />
-                Add...
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {requestItems.map((item) => (
-                <DropdownMenuItem asChild key={item.title}>
-                  <Button
-                    variant={"ghost"}
-                    className="w-full justify-start"
-                    onClick={() => {
-                      // Navigate to the destination
-                      router.push(item.destination);
-                    }}
-                  >
-                    {item.icon}
-                    {item.title}
-                  </Button>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+        {data.status === "NEW" && (
+          <div className="flex items-center gap-2">
+            <SubmitDialog id={id} />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button>
+                  <Plus />
+                  Add...
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {requestItems.map((item) => (
+                  <DropdownMenuItem asChild key={item.title}>
+                    <Button
+                      variant={"ghost"}
+                      className="w-full justify-start"
+                      onClick={() => {
+                        // Navigate to the destination
+                        router.push(item.destination);
+                      }}
+                    >
+                      {item.icon}
+                      {item.title}
+                    </Button>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
+        {data.status === "SUBMITTED" && (
+          <div className="flex items-center gap-2">
+            <Button asChild>
+              <a href={data.ado_url ?? ""} target="_blank">
+                View ADO Request <ExternalLink />
+              </a>
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="max-w-350 mx-auto">

@@ -10,6 +10,7 @@ import {
   useReactTable,
   getPaginationRowModel,
   getSortedRowModel,
+  getFilteredRowModel,
 } from "@tanstack/react-table";
 
 import {
@@ -21,6 +22,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -31,14 +33,19 @@ import {
 interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
+  onRowClick?: (row: TData) => void;
+  searchPlaceholder?: string;
 }
 
 export function DataTable<TData, TValue>({
   columns,
   data,
+  onRowClick,
+  searchPlaceholder = "Search...",
 }: DataTableProps<TData, TValue>) {
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 25 });
   const [sorting, setSorting] = useState<SortingState>([]);
+  const [globalFilter, setGlobalFilter] = useState("");
 
   const pageOptions = [10, 25, 50, 75, 100];
 
@@ -47,34 +54,47 @@ export function DataTable<TData, TValue>({
     columns,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
     onPaginationChange: setPagination,
     onSortingChange: setSorting,
-    getSortedRowModel: getSortedRowModel(),
+    onGlobalFilterChange: setGlobalFilter,
     state: {
       pagination,
       sorting,
+      globalFilter,
     },
   });
 
   return (
     <div>
+      <div className="mb-3">
+        <Input
+          placeholder={searchPlaceholder}
+          value={globalFilter}
+          onChange={(e) => {
+            setGlobalFilter(e.target.value);
+            setPagination((p) => ({ ...p, pageIndex: 0 }));
+          }}
+          className="max-w-sm"
+        />
+      </div>
+
       <div className="overflow-hidden rounded-md border">
         <Table>
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => {
-                  return (
-                    <TableHead key={header.id}>
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                            header.column.columnDef.header,
-                            header.getContext()
-                          )}
-                    </TableHead>
-                  );
-                })}
+                {headerGroup.headers.map((header) => (
+                  <TableHead key={header.id}>
+                    {header.isPlaceholder
+                      ? null
+                      : flexRender(
+                          header.column.columnDef.header,
+                          header.getContext()
+                        )}
+                  </TableHead>
+                ))}
               </TableRow>
             ))}
           </TableHeader>
@@ -84,6 +104,8 @@ export function DataTable<TData, TValue>({
                 <TableRow
                   key={row.id}
                   data-state={row.getIsSelected() && "selected"}
+                  onClick={() => onRowClick?.(row.original)}
+                  className={onRowClick ? "cursor-pointer hover:bg-muted/50" : ""}
                 >
                   {row.getVisibleCells().map((cell) => (
                     <TableCell key={cell.id}>
@@ -108,23 +130,22 @@ export function DataTable<TData, TValue>({
           </TableBody>
         </Table>
       </div>
+
       <div className="flex items-center justify-end space-x-2 py-4">
-        {/* Toggle to change number of results on page */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant={"outline"}>Show...</Button>
+            <Button variant={"outline"}>
+              {table.getState().pagination.pageSize} per page
+            </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             {pageOptions.map((pageSize) => (
               <DropdownMenuItem asChild className="w-full" key={pageSize}>
                 <Button
                   variant={"ghost"}
-                  onClick={() => {
-                    setPagination({
-                      pageIndex: 0,
-                      pageSize: pageSize,
-                    });
-                  }}
+                  onClick={() =>
+                    setPagination({ pageIndex: 0, pageSize })
+                  }
                 >
                   {pageSize} results
                 </Button>
@@ -132,12 +153,11 @@ export function DataTable<TData, TValue>({
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <p>
-          {/* Display both the total number of results and the page number that the user is looking at*/}
-          {table.getPrePaginationRowModel().rows.length} results
-          <br />
-          {table.getState().pagination.pageIndex + 1} of
-          {" " + table.getPageCount()}
+        <p className="text-sm text-muted-foreground">
+          {table.getFilteredRowModel().rows.length} result
+          {table.getFilteredRowModel().rows.length !== 1 ? "s" : ""} &middot;
+          page {table.getState().pagination.pageIndex + 1} of{" "}
+          {table.getPageCount()}
         </p>
         <Button
           variant="outline"

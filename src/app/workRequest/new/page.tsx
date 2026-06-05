@@ -5,6 +5,7 @@ import { DatePicker } from "@/components/ui/datepicker";
 import {
   Field,
   FieldDescription,
+  FieldError,
   FieldLabel,
   FieldSet,
 } from "@/components/ui/field";
@@ -23,6 +24,8 @@ import {
 import { useRouter } from "next/navigation";
 import { useForm, SubmitHandler, Controller } from "react-hook-form";
 import { WorkRequestFormData } from "@/components/workRequest/WorkRequestTypes";
+import Link from "next/link";
+import { toast } from "sonner";
 
 export default function NewWorkRequest() {
   const router = useRouter();
@@ -33,17 +36,10 @@ export default function NewWorkRequest() {
     control,
     watch,
     setValue,
+    formState: { errors },
   } = useForm<WorkRequestFormData>();
 
-  // Saving state disables the submit button when the form is submitted to stop double submissions
   const [saving, setSaving] = useState(false);
-
-  const createWorkItem = async () => {
-    fetch("/api/ado/create", {
-      method: "POST",
-      body: JSON.stringify({ user: "trevor" }),
-    }).then((res) => console.log(res));
-  };
 
   const onSubmit: SubmitHandler<WorkRequestFormData> = async (data) => {
     setSaving(true);
@@ -54,9 +50,7 @@ export default function NewWorkRequest() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          data,
-        }),
+        body: JSON.stringify({ data }),
       });
 
       if (!response.ok) {
@@ -71,55 +65,76 @@ export default function NewWorkRequest() {
       router.push(`/workRequest/${createdRequest.id}`);
     } catch (error) {
       console.error("Create work request failed", error);
-      alert("Unable to create work request. Please try again.");
+      toast.error("Unable to create work request. Please try again.");
       setSaving(false);
     }
   };
 
   return (
-    <main className="px-4 flex items-center justify-center">
-      <Card className="px-6">
+    <main className="px-4 flex items-center justify-center py-6">
+      <Card className="px-6 w-full max-w-2xl">
         <form onSubmit={handleSubmit(onSubmit)}>
           <FieldSet>
-            <h2 className="font-bold text-2xl">Create New Work Request</h2>
-            <FieldDescription>
-              This is where you create new requests
-            </FieldDescription>
+            <div>
+              <h2 className="font-bold text-2xl">Create New Work Request</h2>
+              <FieldDescription>
+                Submit a new request for the web marketing team. Fields marked
+                with * are required.
+              </FieldDescription>
+            </div>
 
             <div className="grid grid-cols-2 gap-4">
-              <Field className="w-100">
-                <FieldLabel htmlFor="requestTitle">Request Title</FieldLabel>
+              <Field>
+                <FieldLabel htmlFor="title">Request Title *</FieldLabel>
                 <Input
-                  id="requestTitle"
+                  id="title"
                   placeholder="NA March 1 Open Stock SKUs"
-                  {...register("title")}
-                  required
+                  {...register("title", { required: "Title is required" })}
+                />
+                <FieldError
+                  errors={errors.title ? [errors.title] : undefined}
                 />
               </Field>
-              <Field className="w-100">
-                <FieldLabel htmlFor="requesterName">Requester Name</FieldLabel>
+              <Field>
+                <FieldLabel htmlFor="requesterName">
+                  Requester Name *
+                </FieldLabel>
                 <Input
                   id="requesterName"
                   placeholder="Jane Doe"
-                  required
-                  {...register("requesterName")}
+                  {...register("requesterName", {
+                    required: "Name is required",
+                  })}
+                />
+                <FieldError
+                  errors={
+                    errors.requesterName ? [errors.requesterName] : undefined
+                  }
                 />
               </Field>
               <Field>
                 <FieldLabel htmlFor="requesterEmail">
-                  Requester Email
+                  Requester Email *
                 </FieldLabel>
                 <Input
                   id="requesterEmail"
-                  placeholder="jane@company.com"
-                  {...register("requesterEmail")}
-                  required
+                  type="email"
+                  placeholder="jane@melaleuca.com"
+                  {...register("requesterEmail", {
+                    required: "Email is required",
+                  })}
+                />
+                <FieldError
+                  errors={
+                    errors.requesterEmail ? [errors.requesterEmail] : undefined
+                  }
                 />
               </Field>
             </div>
-            <div className="grid grid-cols-3 gap-4">
+
+            <div className="grid grid-cols-2 gap-4">
               <Field>
-                <FieldLabel htmlFor="dueDate">Mandatory Date</FieldLabel>
+                <FieldLabel htmlFor="mandatoryDate">Mandatory Date</FieldLabel>
                 <Controller
                   control={control}
                   name="mandatoryDate"
@@ -128,61 +143,66 @@ export default function NewWorkRequest() {
                       ? new Date(field.value as string)
                       : undefined;
                     return (
-                      <div className="mb-2">
-                        <DatePicker
-                          date={dateValue}
-                          setDate={(d) =>
-                            field.onChange(d ? d.toISOString() : "")
-                          }
-                        />
-                      </div>
+                      <DatePicker
+                        date={dateValue}
+                        setDate={(d) =>
+                          field.onChange(d ? d.toISOString() : "")
+                        }
+                      />
                     );
                   }}
                 />
               </Field>
-              <FieldLabel htmlFor="country">Country</FieldLabel>
-              <Select
-                name="country"
-                value={watch("country") || ""}
-                onValueChange={(value) => {
-                  setValue("country", value, { shouldValidate: true });
-                }}
-              >
-                <SelectTrigger className="w-full mt-4">
-                  <SelectValue placeholder="Select a country..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem key="us" value="us">
-                    United States
-                  </SelectItem>
-                </SelectContent>
-              </Select>
+              <Field>
+                <FieldLabel htmlFor="country">Country</FieldLabel>
+                <Select
+                  name="country"
+                  value={watch("country") || ""}
+                  onValueChange={(value) =>
+                    setValue("country", value, { shouldValidate: true })
+                  }
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Select a country..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="us">United States</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
             </div>
-            <FieldLabel htmlFor="notes">Additional Notes (optional)</FieldLabel>
-            <Textarea
-              id="notes"
-              rows={6}
-              className="h-32"
-              {...register("notes")}
-            />
-            <Button
-              type="submit"
-              value="submit"
-              className="bg-primaryCol text-white"
-              disabled={saving}
-            >
-              {/* If the form is saving, show the spinner and "Saving..." text */}
-              {saving && (
-                <>
-                  <Spinner />
-                  <p>Saving...</p>
-                </>
-              )}
-              {!saving && <p>Submit Request</p>}
-            </Button>
-            <Button type="button" onClick={createWorkItem}>
-              Create
-            </Button>
+
+            <Field>
+              <FieldLabel htmlFor="notes">
+                Additional Notes (optional)
+              </FieldLabel>
+              <Textarea
+                id="notes"
+                rows={6}
+                className="h-32"
+                {...register("notes")}
+              />
+            </Field>
+
+            <div className="flex gap-3">
+              <Button
+                type="submit"
+                className="bg-primaryCol text-white flex-1"
+                disabled={saving}
+              >
+                {saving ? (
+                  <>
+                    <Spinner />
+                    <p>Saving...</p>
+                  </>
+                ) : (
+                  <p>Submit Request</p>
+                )}
+              </Button>
+              <Button type="button" variant="outline" asChild>
+                <Link href="/">Cancel</Link>
+              </Button>
+            </div>
           </FieldSet>
         </form>
       </Card>

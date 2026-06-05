@@ -74,6 +74,7 @@ model WorkRequest {
   id               Int               @id @default(autoincrement())
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
+  title            String?
   requesterName    String?
   requesterEmail   String?
   dueDate          DateTime?

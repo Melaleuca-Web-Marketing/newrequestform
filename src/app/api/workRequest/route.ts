@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 type CreateWorkRequestPayload = {
   data?: {
+    title?: string;
     requesterName?: string;
     requesterEmail?: string;
     mandatoryDate?: string;
@@ -37,6 +38,7 @@ export async function POST(request: Request) {
 
     const createdRequest = await prisma.workRequest.create({
       data: {
+        title: data.title?.trim() ? data.title.trim() : null,
         requesterName: data.requesterName.trim(),
         requesterEmail: data.requesterEmail.trim(),
         dueDate: parseOptionalDate(data.mandatoryDate),

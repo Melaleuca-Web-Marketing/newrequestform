@@ -1,18 +1,22 @@
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { Plus } from "lucide-react";
-import { DataTable } from "@/components/dashboard/data-table";
-import { columns } from "@/components/dashboard/columns";
+import { DashboardTable } from "@/components/dashboard/DashboardTable";
 import prisma from "../../lib/prisma";
 
 export default async function Home() {
-  const workRequests = await prisma.workRequest.findMany();
+  const workRequests = await prisma.workRequest.findMany({
+    orderBy: { createdAt: "desc" },
+  });
+
   return (
-    <main>
-      <div className="flex justify-between px-4">
+    <main className="px-4 max-w-5xl mx-auto py-6">
+      <div className="flex justify-between items-start mb-6">
         <div>
           <h2 className="text-3xl font-bold">Dashboard</h2>
-          <p>Search requests or start a new one.</p>
+          <p className="text-muted-foreground">
+            Search requests or start a new one.
+          </p>
         </div>
         <Button asChild className="bg-primaryCol text-white">
           <Link href="/workRequest/new">
@@ -21,9 +25,7 @@ export default async function Home() {
           </Link>
         </Button>
       </div>
-      <div className="px-4 mt-4">
-        <DataTable columns={columns} data={workRequests} />
-      </div>
+      <DashboardTable data={workRequests} />
     </main>
   );
 }

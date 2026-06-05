@@ -11,8 +11,9 @@ import {
   DropdownMenuContent,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { Plus, Ticket, Box, Mail, Percent } from "lucide-react";
+import { Plus, Ticket, Box, Mail, Percent, ArrowLeft } from "lucide-react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { formatDate } from "@/lib/dateUtils";
 import { OpenStockDTO } from "@/components/openStock/OpenStockTypes";
 import { OpenStockTable } from "@/components/workRequests/OpenStockTable";
@@ -73,14 +74,27 @@ export default function WorkRequestPage() {
     fetchData();
   }, [id]);
 
-  if (loading) return <p className="text-center">Loading...</p>;
-  if (error) return <p className="text-center">Error: {error}</p>;
-  if (!data) return <p className="text-center">No work request found.</p>;
+  if (loading) return <p className="text-center mt-12">Loading...</p>;
+  if (error) return <p className="text-center mt-12 text-destructive">Error: {error}</p>;
+  if (!data) return <p className="text-center mt-12">No work request found.</p>;
 
   return (
-    <main className="px-4 max-w-350 mx-auto">
-      <div className="mb-4 flex justify-between">
-        <h1 className="text-3xl font-bold">Manage Request #{data.id}</h1>
+    <main className="px-4 max-w-5xl mx-auto pb-8">
+      <div className="mb-4 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <Button variant="ghost" size="sm" asChild>
+            <Link href="/">
+              <ArrowLeft className="h-4 w-4" />
+              Dashboard
+            </Link>
+          </Button>
+          <div>
+            <h1 className="text-3xl font-bold">
+              {data.title ?? `Request #${data.id}`}
+            </h1>
+            <p className="text-muted-foreground text-sm">Request #{data.id}</p>
+          </div>
+        </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button>
@@ -95,7 +109,6 @@ export default function WorkRequestPage() {
                   variant={"ghost"}
                   className="w-full justify-start"
                   onClick={() => {
-                    // Navigate to the destination
                     router.push(item.destination);
                   }}
                 >
@@ -108,15 +121,15 @@ export default function WorkRequestPage() {
         </DropdownMenu>
       </div>
 
-      <div className="max-w-350 mx-auto">
+      <div className="flex flex-col gap-4">
         <Card className="px-6">
-          <h2 className="font-bold text-2xl">Request Details</h2>
+          <h2 className="font-bold text-xl mb-2">Request Details</h2>
           <div className="grid grid-cols-3 gap-4">
-            <DataCard title="Requester" content={data.requesterName ?? ""} />
-            <DataCard title="Email" content={data.requesterEmail ?? ""} />
+            <DataCard title="Requester" content={data.requesterName ?? "—"} />
+            <DataCard title="Email" content={data.requesterEmail ?? "—"} />
             <DataCard
               title="Due Date"
-              content={formatDate(data.dueDate?.toString() || "")}
+              content={formatDate(data.dueDate?.toString() || "") || "—"}
             />
             <DataCard
               title="Created"
@@ -124,24 +137,30 @@ export default function WorkRequestPage() {
             />
             <DataCard
               title="ADO Work Request #"
-              content={data.adoRequest ?? ""}
+              content={data.adoRequest ?? "—"}
             />
-            <DataCard title="User Story #" content={data.userStory ?? ""} />
+            <DataCard title="User Story #" content={data.userStory ?? "—"} />
           </div>
+          {data.notes && (
+            <div className="mt-4 pt-4 border-t">
+              <p className="font-bold text-sm mb-1">Notes</p>
+              <p className="text-sm text-muted-foreground whitespace-pre-wrap">
+                {data.notes}
+              </p>
+            </div>
+          )}
         </Card>
-        <Card className="gap-0 px-4 py-2 mt-4 py-4">
-          <h2 className="font-bold text-2xl py-4">SKUs in this Request</h2>
+
+        <Card className="px-4 py-4">
+          <h2 className="font-bold text-xl mb-4">SKUs in this Request</h2>
           <OpenStockTable
             columns={openStockColumns}
             data={skuData ?? []}
             refetch={() => {
               if (!id) return;
-
               fetch(`/api/workRequest/${id}/openStock`)
                 .then((res) => res.json())
-                .then((newData: OpenStockDTO[]) => {
-                  setSKUData(newData);
-                });
+                .then((newData: OpenStockDTO[]) => setSKUData(newData));
             }}
           />
         </Card>
@@ -158,8 +177,10 @@ type DataCardProps = {
 function DataCard({ title, content }: DataCardProps) {
   return (
     <Card className="gap-0 px-4 py-2">
-      <h2 className="font-bold">{title}</h2>
-      <h3>{content}</h3>
+      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+        {title}
+      </p>
+      <p className="font-medium mt-0.5">{content}</p>
     </Card>
   );
 }

@@ -66,7 +66,7 @@ const TIPS = [
 
 function ProcessSidebar() {
   return (
-    <aside className="w-72 shrink-0 sticky top-20 self-start flex flex-col gap-7">
+    <aside className="w-full shrink-0 self-start flex flex-col gap-5 lg:sticky lg:top-20 lg:w-72 lg:gap-7">
       {/* How it works */}
       <div>
         <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground mb-4">
@@ -188,14 +188,14 @@ export default function NewWorkRequest() {
   };
 
   return (
-    <main className="px-6 max-w-5xl mx-auto py-10">
-      <div className="flex gap-10 items-start">
+    <main className="px-4 max-w-5xl mx-auto py-6 sm:px-6 lg:py-10">
+      <div className="flex flex-col gap-6 lg:flex-row lg:gap-10 lg:items-start">
         {/* Left: process overview */}
         <ProcessSidebar />
 
         {/* Right: form */}
         <div className="flex-1 min-w-0">
-          <Card className="px-6 py-6">
+          <Card className="px-4 py-5 sm:px-6 sm:py-6">
             <form onSubmit={handleSubmit(onSubmit)}>
               <FieldSet>
                 <div className="mb-1">
@@ -206,7 +206,7 @@ export default function NewWorkRequest() {
                   </FieldDescription>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <Field>
                     <FieldLabel htmlFor="title">Request Title *</FieldLabel>
                     <Input
@@ -259,7 +259,7 @@ export default function NewWorkRequest() {
                   </Field>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <Field>
                     <FieldLabel htmlFor="mandatoryDate">Mandatory Date</FieldLabel>
                     <Controller
@@ -311,7 +311,7 @@ export default function NewWorkRequest() {
                   />
                 </Field>
 
-                <div className="flex gap-3">
+                <div className="flex flex-col-reverse gap-3 sm:flex-row">
                   <Button
                     type="submit"
                     className="bg-primaryCol text-white flex-1"
@@ -326,7 +326,7 @@ export default function NewWorkRequest() {
                       <p>Continue to Step 2 →</p>
                     )}
                   </Button>
-                  <Button type="button" variant="outline" asChild>
+                  <Button type="button" variant="outline" className="sm:w-auto" asChild>
                     <Link href="/">Cancel</Link>
                   </Button>
                 </div>

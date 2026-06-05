@@ -130,12 +130,12 @@ export const openStockColumns: ColumnDef<OpenStockDTO>[] = [
     id: "actions",
     cell: ({ row }) => {
       return (
-        <Button>
+        <Button asChild className="bg-primaryCol text-white hover:bg-primaryCol/90">
           <Link
             href={`/workItems/openStock/${row.original.id}`}
             className="flex items-center gap-2"
           >
-            <Eye />
+            <Eye className="h-4 w-4" />
             View Details
           </Link>
         </Button>

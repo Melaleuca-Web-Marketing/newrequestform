@@ -4,7 +4,7 @@ import { formatDate } from "@/lib/dateUtils";
 import { WorkRequest } from "@prisma/client";
 import { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
-import { ArrowUpDown } from "lucide-react";
+import { ArrowRight, ArrowUpDown } from "lucide-react";
 
 function SortableHeader({
   label,
@@ -63,5 +63,15 @@ export const columns: ColumnDef<WorkRequest>[] = [
     accessorKey: "dueDate",
     header: "Due Date",
     cell: ({ cell }) => formatDate(cell.getValue<string>()) || <span className="text-muted-foreground">—</span>,
+  },
+  {
+    id: "open",
+    header: "",
+    cell: () => (
+      <span className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors group-hover:border-primaryCol/40 group-hover:text-primaryCol">
+        Open
+        <ArrowRight className="h-3.5 w-3.5" />
+      </span>
+    ),
   },
 ];

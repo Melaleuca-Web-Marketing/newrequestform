@@ -439,7 +439,7 @@ export default function PreviewPane({
     const acc = (product.accessories ?? []).map((a) => (a.accessorySku || "").toUpperCase());
     const rec = (product.recommendations ?? []).map((r) => (r.sku || "").toUpperCase());
     return Array.from(new Set([...acc, ...rec].filter(Boolean)));
-  }, [product?.accessories, product?.recommendations, !!product]);
+  }, [product]);
 
   const { bySku: catalog } = useCatalogPreview(skusForLookup);
 
@@ -472,7 +472,7 @@ export default function PreviewPane({
   }, [product, culture, catalog]);
 
   return (
-    <aside className="mt-6 xl:mt-0 xl:flex-none sticky top-6">
+    <aside className="mt-2 min-w-0 lg:sticky lg:top-20 lg:mt-0 lg:flex-none">
       <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2 px-1">
         Live Preview
       </div>
@@ -481,7 +481,7 @@ export default function PreviewPane({
         title="Live Product Preview"
         srcDoc={html}
         onLoad={handleLoad}
-        className="w-full h-175 rounded-2xl border border-gray-200 shadow-sm bg-white"
+        className="h-[520px] w-full rounded-md border border-gray-200 bg-white shadow-sm sm:h-[640px] lg:h-[calc(100vh-140px)]"
       />
     </aside>
   );

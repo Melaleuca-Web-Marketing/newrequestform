@@ -58,16 +58,16 @@ function NewOpenStockContent() {
   );
 
   return (
-    <main className="px-4 grid md:grid-cols-2 gap-6 mx-auto h-full py-4 overflow-hidden">
+    <main className="mx-auto grid min-h-[calc(100vh-57px)] gap-6 px-4 py-4 lg:grid-cols-[minmax(0,1fr)_minmax(360px,1fr)]">
       {/* Left column — wizard */}
-      <div className="flex flex-col min-h-0">
-        <div className="flex justify-between items-center mb-5 shrink-0">
+      <div className="flex min-w-0 flex-col">
+        <div className="mb-5 flex flex-col gap-3 shrink-0 sm:flex-row sm:items-center sm:justify-between">
           <h1 className="text-2xl font-bold">New Open Stock SKU</h1>
           <Button asChild variant="outline" size="sm">
             <Link href={`/workRequest/${requestId}`}>Return to Request</Link>
           </Button>
         </div>
-        <div className="flex-1 min-h-0">
+        <div className="min-w-0">
           <OpenStockSKUForm
             workRequestId={Number(requestId) || 0}
             onPreviewChange={handlePreviewChange}

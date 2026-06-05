@@ -67,7 +67,7 @@ export function DataTable<TData, TValue>({
                 data-state={row.getIsSelected() && "selected"}
                 onClick={() => onRowClick?.(row.original)}
                 className={
-                  onRowClick ? "cursor-pointer hover:bg-muted/50" : ""
+                  onRowClick ? "group cursor-pointer hover:bg-muted/50" : ""
                 }
               >
                 {row.getVisibleCells().map((cell) => (

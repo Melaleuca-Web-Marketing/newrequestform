@@ -443,13 +443,13 @@ export default function OpenStockSKUForm({
       onSubmit={handleSubmit(onSubmit)}
       onFocus={handleFormFocus}
       onBlur={handleFormBlur}
-      className="flex flex-col h-full"
+      className="flex min-w-0 flex-col"
     >
       {/* ── Progress ──────────────────────────────────────────────────────── */}
       <StepIndicator step={step} />
 
       {/* ── Step content ──────────────────────────────────────────────────── */}
-      <div className="flex-1 overflow-y-auto min-h-0 pb-2">
+      <div className="min-w-0 pb-2">
         <div className="mb-4">
           <h2 className="text-lg font-semibold leading-tight">{current.subtitle}</h2>
         </div>
@@ -458,7 +458,7 @@ export default function OpenStockSKUForm({
         {/* Step 0 — Markets */}
         {step === 0 && (
           <div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {countries.map((country) => {
                 const cultureValue =
                   countryCultureMap[country.code as keyof typeof countryCultureMap];
@@ -635,7 +635,7 @@ export default function OpenStockSKUForm({
         {/* Step 5 — Finalize */}
         {step === 5 && (
           <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div data-field="stamp">
                 <FieldLabel optional>Badge / Stamp</FieldLabel>
                 <p className="text-xs text-muted-foreground mb-1.5">
@@ -697,7 +697,7 @@ export default function OpenStockSKUForm({
       </div>
 
       {/* ── Navigation footer ─────────────────────────────────────────────── */}
-      <div className="shrink-0 mt-4 flex items-center justify-between rounded-xl bg-primaryCol px-5 py-3">
+      <div className="mt-4 flex flex-col gap-3 rounded-xl bg-primaryCol px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <Button
           type="button"
           variant="ghost"
@@ -718,7 +718,7 @@ export default function OpenStockSKUForm({
           )}
         </Button>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center justify-between gap-4 sm:justify-end">
           <span className="text-xs text-white/70">
             Step {step + 1} of {STEPS.length}
           </span>

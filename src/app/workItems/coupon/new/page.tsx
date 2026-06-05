@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { ArrowLeft, ChevronRight, Ticket } from "lucide-react";
+import { ArrowLeft, ChevronRight, Copy, Ticket } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 
@@ -70,6 +70,23 @@ function NewCouponContent() {
       const next = [...prev];
       next[idx] = { ...next[idx], ...patch };
       return next;
+    });
+  }
+
+  function copyEnglishUSToAll() {
+    setRows((prev) => {
+      const base = prev.find((r) => r.cultureCode === "en-US");
+      if (!base) return prev;
+      return prev.map((row) =>
+        row.cultureCode === "en-US"
+          ? row
+          : {
+              ...row,
+              name: base.name,
+              shortDescription: base.shortDescription,
+              savingsAmount: base.savingsAmount,
+            }
+      );
     });
   }
 
@@ -169,16 +186,35 @@ function NewCouponContent() {
 
         {/* Culture rows */}
         <Card className="px-6 py-5">
-          <h2 className="font-semibold text-base mb-1">Cultures</h2>
-          <p className="text-sm text-muted-foreground mb-5">
-            Provide Name, Short Description, and Savings for each culture.
-          </p>
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="font-semibold text-base mb-1">Cultures</h2>
+              <p className="text-sm text-muted-foreground">
+                Provide Name, Short Description, and Savings for each culture.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={copyEnglishUSToAll}
+              className="w-full sm:w-auto"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copy English (US)
+            </Button>
+          </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="flex flex-col gap-3">
             {rows.map((row, idx) => (
-              <div key={row.cultureCode} className="rounded-lg border bg-muted/20 p-4 space-y-3">
-                <p className="text-sm font-semibold">{row.label}</p>
-                <p className="text-xs text-muted-foreground -mt-2">{row.cultureCode}</p>
+              <div
+                key={row.cultureCode}
+                className="grid gap-3 rounded-md border bg-muted/20 p-4 md:grid-cols-[160px_minmax(0,1fr)_minmax(0,1fr)_130px] md:items-end"
+              >
+                <div className="md:pb-2">
+                  <p className="text-sm font-semibold">{row.label}</p>
+                  <p className="text-xs text-muted-foreground">{row.cultureCode}</p>
+                </div>
 
                 <div>
                   <label className="block text-xs font-medium mb-1" htmlFor={`name-${idx}`}>Name</label>
@@ -204,7 +240,7 @@ function NewCouponContent() {
 
                 <div>
                   <label className="block text-xs font-medium mb-1" htmlFor={`savings-${idx}`}>
-                    Savings Amount <span className="text-muted-foreground font-normal">(0.00)</span>
+                    Savings <span className="text-muted-foreground font-normal">(0.00)</span>
                   </label>
                   <Input
                     id={`savings-${idx}`}

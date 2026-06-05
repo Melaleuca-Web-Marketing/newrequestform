@@ -7,16 +7,29 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const workRequest = await prisma.workRequest.findUnique({
-      where: { id: parseInt(id, 10) },
-    });
-    if (!workRequest) {
-      return new Response(JSON.stringify({ message: "Not Found" }), {
-        status: 404,
-      });
+    const parsedId = Number(id);
+
+    if (!Number.isInteger(parsedId) || parsedId <= 0) {
+      return NextResponse.json(
+        { message: "Invalid work request id" },
+        { status: 400 }
+      );
     }
+
+    const workRequest = await prisma.workRequest.findUnique({
+      where: { id: parsedId },
+    });
+
+    if (!workRequest) {
+      return NextResponse.json({ message: "Not Found" }, { status: 404 });
+    }
+
     return NextResponse.json(workRequest, { status: 200 });
   } catch (error) {
-    return new Response(JSON.stringify({ message: error }), { status: 500 });
+    console.error("Failed to fetch work request", error);
+    return NextResponse.json(
+      { message: "Failed to fetch work request" },
+      { status: 500 }
+    );
   }
 }

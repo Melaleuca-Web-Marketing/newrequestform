@@ -33,34 +33,10 @@ export default function NewWorkRequest() {
     control,
     watch,
     setValue,
-    formState: { errors },
   } = useForm<WorkRequestFormData>();
 
   // Saving state disables the submit button when the form is submitted to stop double submissions
   const [saving, setSaving] = useState(false);
-
-  const formSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      fetch("/api/workRequest", {
-        method: "POST",
-        // body: JSON.stringify({
-        //   name,
-        //   email,
-        //   dueDate,
-        //   adoRequest,
-        //   userStory,
-        //   notes,
-        // }),
-      })
-        .then((res) => res.json())
-        .then((data) => router.push(`/workRequest/${data.id}`));
-    } catch (error) {
-      alert(error);
-      setSaving(false);
-    }
-  };
 
   const createWorkItem = async () => {
     fetch("/api/ado/create", {
@@ -69,19 +45,35 @@ export default function NewWorkRequest() {
     }).then((res) => console.log(res));
   };
 
-  const onSubmit: SubmitHandler<WorkRequestFormData> = (data, e) => {
-    e?.preventDefault();
+  const onSubmit: SubmitHandler<WorkRequestFormData> = async (data) => {
     setSaving(true);
+
     try {
-      fetch("/api/workRequest", {
+      const response = await fetch("/api/workRequest", {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
           data,
         }),
-      })
-        .then((res) => res.json())
-        .then((data) => router.push(`/workRequest/${data.id}`));
-    } catch {}
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to create request (${response.status})`);
+      }
+
+      const createdRequest = (await response.json()) as { id?: number };
+      if (typeof createdRequest.id !== "number") {
+        throw new Error("Request created without an id");
+      }
+
+      router.push(`/workRequest/${createdRequest.id}`);
+    } catch (error) {
+      console.error("Create work request failed", error);
+      alert("Unable to create work request. Please try again.");
+      setSaving(false);
+    }
   };
 
   return (
@@ -140,7 +132,7 @@ export default function NewWorkRequest() {
                         <DatePicker
                           date={dateValue}
                           setDate={(d) =>
-                            field.onChange(d ? d.toLocaleString() : "")
+                            field.onChange(d ? d.toISOString() : "")
                           }
                         />
                       </div>
@@ -174,6 +166,7 @@ export default function NewWorkRequest() {
               {...register("notes")}
             />
             <Button
+              type="submit"
               value="submit"
               className="bg-primaryCol text-white"
               disabled={saving}
@@ -187,7 +180,9 @@ export default function NewWorkRequest() {
               )}
               {!saving && <p>Submit Request</p>}
             </Button>
-            <Button onClick={createWorkItem}>Create</Button>
+            <Button type="button" onClick={createWorkItem}>
+              Create
+            </Button>
           </FieldSet>
         </form>
       </Card>

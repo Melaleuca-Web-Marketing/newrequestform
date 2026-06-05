@@ -26,6 +26,125 @@ import { useForm, SubmitHandler, Controller } from "react-hook-form";
 import { WorkRequestFormData } from "@/components/workRequest/WorkRequestTypes";
 import Link from "next/link";
 import { toast } from "sonner";
+import {
+  CheckCircle2,
+  CircleDot,
+  Package,
+  User,
+  CalendarDays,
+  FileText,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+
+// ── Steps sidebar ─────────────────────────────────────────────────
+
+const STEPS = [
+  {
+    number: 1,
+    label: "Create your request",
+    description:
+      "Give your request a clear title and fill in your contact details. This tells the team who is asking and what it's for.",
+    active: true,
+    done: false,
+  },
+  {
+    number: 2,
+    label: "Add your work items",
+    description:
+      "After submitting, you'll be taken to your new request where you can add the specific items the team needs to work on — like product SKUs.",
+    active: false,
+    done: false,
+  },
+];
+
+const TIPS = [
+  { icon: FileText, text: "A descriptive title (e.g. 'NA March Open Stock')" },
+  { icon: User, text: "Your name and Melaleuca email address" },
+  { icon: CalendarDays, text: "A due date if the request is time-sensitive" },
+  { icon: Package, text: "Product details ready for Step 2" },
+];
+
+function ProcessSidebar() {
+  return (
+    <aside className="w-72 shrink-0 sticky top-20 self-start flex flex-col gap-7">
+      {/* How it works */}
+      <div>
+        <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground mb-4">
+          How it works
+        </p>
+        <ol className="flex flex-col gap-5">
+          {STEPS.map((step, i) => (
+            <li key={step.number} className="flex gap-3">
+              {/* Step dot + connector */}
+              <div className="flex flex-col items-center gap-1 shrink-0">
+                <div
+                  className={cn(
+                    "flex items-center justify-center w-7 h-7 rounded-full border-2 transition-colors",
+                    step.active
+                      ? "border-primaryCol bg-primaryCol text-white"
+                      : "border-muted-foreground/60 text-muted-foreground"
+                  )}
+                >
+                  {step.done ? (
+                    <CheckCircle2 className="h-4 w-4" />
+                  ) : step.active ? (
+                    <CircleDot className="h-4 w-4" />
+                  ) : (
+                    <span className="text-xs font-bold">{step.number}</span>
+                  )}
+                </div>
+                {i < STEPS.length - 1 && (
+                  <div className="w-px flex-1 min-h-8 bg-border" />
+                )}
+              </div>
+
+              {/* Step content */}
+              <div className="pb-2 min-w-0">
+                <p
+                  className={cn(
+                    "font-semibold text-sm leading-tight mb-1",
+                    step.active
+                      ? "text-foreground"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {step.label}
+                  {step.active && (
+                    <span className="ml-2 text-[10px] font-bold uppercase tracking-wide bg-primaryCol text-white px-1.5 py-0.5 rounded-full align-middle">
+                      You are here
+                    </span>
+                  )}
+                </p>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  {step.description}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+
+      {/* What to have ready */}
+      <div className="rounded-xl border bg-muted/30 px-4 py-4">
+        <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground mb-3">
+          What to have ready
+        </p>
+        <ul className="flex flex-col gap-2.5">
+          {TIPS.map((tip, i) => (
+            <li key={i} className="flex items-start gap-2.5">
+              <tip.icon className="h-4 w-4 text-primaryCol shrink-0 mt-0.5" />
+              <span className="text-sm text-muted-foreground leading-snug">
+                {tip.text}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </aside>
+  );
+}
+
+// ── Page ──────────────────────────────────────────────────────────
 
 export default function NewWorkRequest() {
   const router = useRouter();
@@ -47,9 +166,7 @@ export default function NewWorkRequest() {
     try {
       const response = await fetch("/api/workRequest", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ data }),
       });
 
@@ -71,141 +188,153 @@ export default function NewWorkRequest() {
   };
 
   return (
-    <main className="px-4 flex items-center justify-center py-6">
-      <Card className="px-6 w-full max-w-2xl">
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <FieldSet>
-            <div>
-              <h2 className="font-bold text-2xl">Create New Work Request</h2>
-              <FieldDescription>
-                Submit a new request for the web marketing team. Fields marked
-                with * are required.
-              </FieldDescription>
-            </div>
+    <main className="px-6 max-w-5xl mx-auto py-10">
+      <div className="flex gap-10 items-start">
+        {/* Left: process overview */}
+        <ProcessSidebar />
 
-            <div className="grid grid-cols-2 gap-4">
-              <Field>
-                <FieldLabel htmlFor="title">Request Title *</FieldLabel>
-                <Input
-                  id="title"
-                  placeholder="NA March 1 Open Stock SKUs"
-                  {...register("title", { required: "Title is required" })}
-                />
-                <FieldError
-                  errors={errors.title ? [errors.title] : undefined}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="requesterName">
-                  Requester Name *
-                </FieldLabel>
-                <Input
-                  id="requesterName"
-                  placeholder="Jane Doe"
-                  {...register("requesterName", {
-                    required: "Name is required",
-                  })}
-                />
-                <FieldError
-                  errors={
-                    errors.requesterName ? [errors.requesterName] : undefined
-                  }
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="requesterEmail">
-                  Requester Email *
-                </FieldLabel>
-                <Input
-                  id="requesterEmail"
-                  type="email"
-                  placeholder="jane@melaleuca.com"
-                  {...register("requesterEmail", {
-                    required: "Email is required",
-                  })}
-                />
-                <FieldError
-                  errors={
-                    errors.requesterEmail ? [errors.requesterEmail] : undefined
-                  }
-                />
-              </Field>
-            </div>
+        {/* Right: form */}
+        <div className="flex-1 min-w-0">
+          <Card className="px-6 py-6">
+            <form onSubmit={handleSubmit(onSubmit)}>
+              <FieldSet>
+                <div className="mb-1">
+                  <h2 className="font-bold text-2xl">Create New Work Request</h2>
+                  <FieldDescription>
+                    Step 1 of 2 — Fill in the details below. You&apos;ll add
+                    work items on the next screen.
+                  </FieldDescription>
+                </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <Field>
-                <FieldLabel htmlFor="mandatoryDate">Mandatory Date</FieldLabel>
-                <Controller
-                  control={control}
-                  name="mandatoryDate"
-                  render={({ field }) => {
-                    const dateValue = field.value
-                      ? new Date(field.value as string)
-                      : undefined;
-                    return (
-                      <DatePicker
-                        date={dateValue}
-                        setDate={(d) =>
-                          field.onChange(d ? d.toISOString() : "")
-                        }
-                      />
-                    );
-                  }}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="country">Country</FieldLabel>
-                <Select
-                  name="country"
-                  value={watch("country") || ""}
-                  onValueChange={(value) =>
-                    setValue("country", value, { shouldValidate: true })
-                  }
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Select a country..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="us">United States</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-            </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field>
+                    <FieldLabel htmlFor="title">Request Title *</FieldLabel>
+                    <Input
+                      id="title"
+                      placeholder="NA March 1 Open Stock SKUs"
+                      {...register("title", { required: "Title is required" })}
+                    />
+                    <FieldError
+                      errors={errors.title ? [errors.title] : undefined}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="requesterName">
+                      Requester Name *
+                    </FieldLabel>
+                    <Input
+                      id="requesterName"
+                      placeholder="Jane Doe"
+                      {...register("requesterName", {
+                        required: "Name is required",
+                      })}
+                    />
+                    <FieldError
+                      errors={
+                        errors.requesterName
+                          ? [errors.requesterName]
+                          : undefined
+                      }
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="requesterEmail">
+                      Requester Email *
+                    </FieldLabel>
+                    <Input
+                      id="requesterEmail"
+                      type="email"
+                      placeholder="jane@melaleuca.com"
+                      {...register("requesterEmail", {
+                        required: "Email is required",
+                      })}
+                    />
+                    <FieldError
+                      errors={
+                        errors.requesterEmail
+                          ? [errors.requesterEmail]
+                          : undefined
+                      }
+                    />
+                  </Field>
+                </div>
 
-            <Field>
-              <FieldLabel htmlFor="notes">
-                Additional Notes (optional)
-              </FieldLabel>
-              <Textarea
-                id="notes"
-                rows={6}
-                className="h-32"
-                {...register("notes")}
-              />
-            </Field>
+                <div className="grid grid-cols-2 gap-4">
+                  <Field>
+                    <FieldLabel htmlFor="mandatoryDate">Mandatory Date</FieldLabel>
+                    <Controller
+                      control={control}
+                      name="mandatoryDate"
+                      render={({ field }) => {
+                        const dateValue = field.value
+                          ? new Date(field.value as string)
+                          : undefined;
+                        return (
+                          <DatePicker
+                            date={dateValue}
+                            setDate={(d) =>
+                              field.onChange(d ? d.toISOString() : "")
+                            }
+                          />
+                        );
+                      }}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="country">Country</FieldLabel>
+                    <Select
+                      name="country"
+                      value={watch("country") || ""}
+                      onValueChange={(value) =>
+                        setValue("country", value, { shouldValidate: true })
+                      }
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Select a country..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="us">United States</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                </div>
 
-            <div className="flex gap-3">
-              <Button
-                type="submit"
-                className="bg-primaryCol text-white flex-1"
-                disabled={saving}
-              >
-                {saving ? (
-                  <>
-                    <Spinner />
-                    <p>Saving...</p>
-                  </>
-                ) : (
-                  <p>Submit Request</p>
-                )}
-              </Button>
-              <Button type="button" variant="outline" asChild>
-                <Link href="/">Cancel</Link>
-              </Button>
-            </div>
-          </FieldSet>
-        </form>
-      </Card>
+                <Field>
+                  <FieldLabel htmlFor="notes">
+                    Additional Notes (optional)
+                  </FieldLabel>
+                  <Textarea
+                    id="notes"
+                    rows={6}
+                    className="h-32"
+                    {...register("notes")}
+                  />
+                </Field>
+
+                <div className="flex gap-3">
+                  <Button
+                    type="submit"
+                    className="bg-primaryCol text-white flex-1"
+                    disabled={saving}
+                  >
+                    {saving ? (
+                      <>
+                        <Spinner />
+                        <p>Saving...</p>
+                      </>
+                    ) : (
+                      <p>Continue to Step 2 →</p>
+                    )}
+                  </Button>
+                  <Button type="button" variant="outline" asChild>
+                    <Link href="/">Cancel</Link>
+                  </Button>
+                </div>
+              </FieldSet>
+            </form>
+          </Card>
+        </div>
+      </div>
     </main>
   );
 }

@@ -1,13 +1,13 @@
 "use client";
 
+import { useState, useCallback, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense } from "react";
-import OpenStockPreviewPane from "@/components/openStock/OpenStockPreviewPane";
+import PreviewPane, { type ProductForm } from "@/components/openStock/PreviewPane";
 import OpenStockSKUForm from "@/components/openStock/OpenStockSKUForm";
+import type { OpenStockSKUFormData } from "@/components/openStock/OpenStockTypes";
 
-// Suspense is required for the useSearchParams hook to work properly in Nextjs
 export default function NewOpenStock() {
   return (
     <Suspense fallback={<div>Loading...</div>}>
@@ -20,20 +20,68 @@ function NewOpenStockContent() {
   const searchParams = useSearchParams();
   const requestId = searchParams.get("requestId");
 
+  const [previewProduct, setPreviewProduct] = useState<ProductForm | null>(null);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+
+  const handlePreviewChange = useCallback(
+    (
+      data: OpenStockSKUFormData,
+      extras: { recommendedProducts: string[]; accessories: string[] }
+    ) => {
+      setPreviewProduct({
+        sku: data.skuNumber ?? "",
+        productName: data.productName ?? "",
+        shortDescription: data.shortDescriptionenUS ?? "",
+        longDescription: data.longDescription ?? "",
+        stamp: data.stamp ?? null,
+        offSaleMessage: data.offSaleMessage ?? null,
+        onSaleDate: data.onSaleDateenUS ?? null,
+        offSaleDate: data.offSaleDateenUS ?? null,
+        uomValueUS: data.unitOfMeasureValueenUS ?? "",
+        uomTitleUS: data.unitOfMeasureTitleenUS ?? "",
+        uomValueCA: data.unitOfMeasureValueenCA ?? "",
+        uomTitleCA: data.unitOfMeasureTitleenCA ?? "",
+        savingsUS: data.savingsAmountenUS ?? null,
+        savingsCA: data.savingsAmountenCA ?? null,
+        recommendations: extras.recommendedProducts
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((sku) => ({ sku })),
+        accessories: extras.accessories
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((accessorySku) => ({ accessorySku })),
+        cultures: [],
+      });
+    },
+    []
+  );
+
   return (
-    <main className="px-4 grid md:grid-cols-2 gap-4 mx-auto grid-rows-1">
-      <div className="w-1_2">
-        <div className="flex justify-between mb-4">
-          <h1 className="text-3xl font-bold">New Open Stock SKU Submission</h1>
-          <Button asChild>
+    <main className="px-4 grid md:grid-cols-2 gap-6 mx-auto h-full py-4 overflow-hidden">
+      {/* Left column — wizard */}
+      <div className="flex flex-col min-h-0">
+        <div className="flex justify-between items-center mb-5 shrink-0">
+          <h1 className="text-2xl font-bold">New Open Stock SKU</h1>
+          <Button asChild variant="outline" size="sm">
             <Link href={`/workRequest/${requestId}`}>Return to Request</Link>
           </Button>
         </div>
-        <OpenStockSKUForm workRequestId={Number(requestId) || 0} />
+        <div className="flex-1 min-h-0">
+          <OpenStockSKUForm
+            workRequestId={Number(requestId) || 0}
+            onPreviewChange={handlePreviewChange}
+            onFieldFocus={setFocusedField}
+          />
+        </div>
       </div>
-      <div className="w-1_2">
-        <OpenStockPreviewPane />
-      </div>
+
+      {/* Right column — live preview */}
+      <PreviewPane
+        product={previewProduct}
+        culture="en-US"
+        highlightField={focusedField}
+      />
     </main>
   );
 }

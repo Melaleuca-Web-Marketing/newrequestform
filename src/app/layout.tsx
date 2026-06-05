@@ -31,8 +31,12 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-          <NavBar />
-          {children}
+          <div className="flex flex-col h-screen">
+            <NavBar />
+            <div className="flex-1 min-h-0 overflow-auto">
+              {children}
+            </div>
+          </div>
           <Toaster richColors closeButton />
         </ThemeProvider>
       </body>

@@ -6,6 +6,22 @@ generator client {
   provider = "prisma-client-js"
 }
 
+enum Market {
+  US
+  CA
+  MX
+  GB
+  IE
+  NL
+  DE
+  PL
+  LT
+}
+
+enum PromotionKind {
+  INCREMENTAL_PROMO
+}
+
 enum SubmissionStatus {
   NEW
   IN_PROGRESS
@@ -82,9 +98,121 @@ model WorkRequest {
   adoRequest       String?
   userStory        String?
   workRequestItems WorkRequestItem[]
+  coupons          Coupon[]
+  promoUploads     PromotionUpload[]
+  emailRequest     EmailRequest?
 
-  // Due date is indexed to make searching for requests based on due date is smoother
   @@index([dueDate])
+}
+
+// ── Coupon / Promo ────────────────────────────────────────────────
+
+model Coupon {
+  id            Int               @id @default(autoincrement())
+  workRequestId Int
+  couponCode    String
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  workRequest   WorkRequest       @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  cultures      CouponCulture[]
+  markets       CouponMarketRow[]
+
+  @@index([workRequestId])
+  @@index([couponCode])
+}
+
+model CouponCulture {
+  id               Int     @id @default(autoincrement())
+  couponId         Int
+  cultureCode      String
+  name             String
+  shortDescription String?
+  coupon           Coupon  @relation(fields: [couponId], references: [id], onDelete: Cascade)
+
+  @@unique([couponId, cultureCode])
+  @@index([cultureCode])
+}
+
+model CouponMarketRow {
+  id       Int      @id @default(autoincrement())
+  couponId Int
+  market   Market
+  savings  Decimal?
+  currency String?
+  coupon   Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+
+  @@unique([couponId, market])
+  @@index([market])
+}
+
+// ── Promotion uploads ─────────────────────────────────────────────
+
+model PromotionUpload {
+  id            Int           @id @default(autoincrement())
+  workRequestId Int
+  kind          PromotionKind
+  fileName      String
+  mimeType      String
+  sizeBytes     Int
+  storagePath   String
+  uploadedAt    DateTime      @default(now())
+  workRequest   WorkRequest   @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+
+  @@index([workRequestId])
+  @@index([kind])
+  @@index([uploadedAt])
+}
+
+// ── Email Request ─────────────────────────────────────────────────
+
+model EmailRequest {
+  id            Int                   @id @default(autoincrement())
+  workRequestId Int                   @unique
+  emailName     String
+  sendDate      DateTime?
+  subject       String
+  preheader     String?
+  bodyCopy      String?
+  deptBilled    String?
+  sendList      String?
+  sendFrom      String?
+  workRequest   WorkRequest           @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  markets       EmailRequestMarket[]
+  cultures      EmailRequestCulture[]
+  assets        EmailRequestAsset[]
+
+  @@index([sendDate])
+}
+
+model EmailRequestMarket {
+  id             Int          @id @default(autoincrement())
+  emailRequestId Int
+  market         Market
+  emailRequest   EmailRequest @relation(fields: [emailRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([emailRequestId, market])
+  @@index([market])
+}
+
+model EmailRequestCulture {
+  id             Int          @id @default(autoincrement())
+  emailRequestId Int
+  cultureCode    String
+  emailRequest   EmailRequest @relation(fields: [emailRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([emailRequestId, cultureCode])
+  @@index([cultureCode])
+}
+
+model EmailRequestAsset {
+  id             Int          @id @default(autoincrement())
+  emailRequestId Int
+  orderIndex     Int          @default(0)
+  imagePath      String?
+  linkTo         String?
+  emailRequest   EmailRequest @relation(fields: [emailRequestId], references: [id], onDelete: Cascade)
+
+  @@index([emailRequestId])
 }
 
 model WorkRequestItem {
@@ -198,8 +326,15 @@ model ProductRecommendation {
 }
 
 model ProductRecommendationHistory {
-  skuId          Int 
+  skuId          Int
   recommendedSku String
   openStockHistory   OpenStockHistory @relation(fields: [skuId], references: [id])
   @@id([skuId, recommendedSku])
+}
+
+model CatalogIndex {
+  sku          String  @id
+  productTitle String?
+  imagePath    String?
+  imageId      String?
 }

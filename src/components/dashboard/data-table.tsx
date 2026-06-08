@@ -22,12 +22,14 @@ interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
   onRowClick?: (row: TData) => void;
+  onRowPrefetch?: (row: TData) => void;
 }
 
 export function DataTable<TData, TValue>({
   columns,
   data,
   onRowClick,
+  onRowPrefetch,
 }: DataTableProps<TData, TValue>) {
   const [sorting, setSorting] = useState<SortingState>([]);
 
@@ -66,6 +68,8 @@ export function DataTable<TData, TValue>({
                 key={row.id}
                 data-state={row.getIsSelected() && "selected"}
                 onClick={() => onRowClick?.(row.original)}
+                onMouseEnter={() => onRowPrefetch?.(row.original)}
+                onFocus={() => onRowPrefetch?.(row.original)}
                 className={
                   onRowClick ? "group cursor-pointer hover:bg-muted/50" : ""
                 }

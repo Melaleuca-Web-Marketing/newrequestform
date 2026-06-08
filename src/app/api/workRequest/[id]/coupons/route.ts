@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "../../../../../../lib/prisma";
+import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import { createWorkItemRevision } from "@/lib/workItemRevisions";
 
 export async function GET(
   _req: Request,
@@ -39,30 +41,63 @@ export async function POST(
     const cultures = Array.isArray(body.cultures) ? body.cultures : [];
     const markets = Array.isArray(body.markets) ? body.markets : [];
 
-    const created = await prisma.coupon.create({
-      data: {
-        workRequestId,
-        couponCode: body.couponCode.trim(),
-        cultures: cultures.length
-          ? {
-              create: cultures.map((c: { cultureCode: string; name: string; shortDescription?: string }) => ({
-                cultureCode: c.cultureCode,
-                name: c.name ?? "",
-                shortDescription: c.shortDescription ?? null,
-              })),
-            }
-          : undefined,
-        markets: markets.length
-          ? {
-              create: markets.map((m: { market: string; savings?: string; currency?: string }) => ({
-                market: m.market as "US" | "CA" | "MX" | "GB" | "IE" | "NL" | "DE" | "PL" | "LT",
-                savings: m.savings != null ? String(m.savings) : null,
-                currency: m.currency ?? null,
-              })),
-            }
-          : undefined,
-      },
-      include: { cultures: true, markets: true },
+    const created = await prisma.$transaction(async (tx) => {
+      const coupon = await tx.coupon.create({
+        data: {
+          workRequestId,
+          couponCode: body.couponCode.trim(),
+          cultures: cultures.length
+            ? {
+                create: cultures.map((c: { cultureCode: string; name: string; shortDescription?: string }) => ({
+                  cultureCode: c.cultureCode,
+                  name: c.name ?? "",
+                  shortDescription: c.shortDescription ?? null,
+                })),
+              }
+            : undefined,
+          markets: markets.length
+            ? {
+                create: markets.map((m: { market: string; savings?: string; currency?: string }) => ({
+                  market: m.market as "US" | "CA" | "MX" | "GB" | "IE" | "NL" | "DE" | "PL" | "LT",
+                  savings: m.savings != null ? String(m.savings) : null,
+                  currency: m.currency ?? null,
+                })),
+              }
+            : undefined,
+        },
+        include: { cultures: true, markets: true },
+      });
+
+      const revision = await createWorkItemRevision(
+        {
+          workRequestId,
+          entityType: "coupon-promo",
+          entityId: coupon.id,
+          snapshot: coupon,
+          changeReason: "Initial coupon / promo",
+        },
+        tx
+      );
+
+      await logWorkRequestActivity(
+        {
+          workRequestId,
+          action: "work-item.created",
+          entityType: "coupon-promo",
+          entityId: coupon.id,
+          title: "Coupon / Promo added",
+          description: coupon.couponCode,
+          metadata: {
+            couponCode: coupon.couponCode,
+            cultures: coupon.cultures.map((culture) => culture.cultureCode),
+            markets: coupon.markets.map((market) => market.market),
+            version: revision.version,
+          },
+        },
+        tx
+      );
+
+      return coupon;
     });
 
     return NextResponse.json(created, { status: 201 });

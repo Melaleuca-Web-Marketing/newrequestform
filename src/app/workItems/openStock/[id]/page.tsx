@@ -116,18 +116,10 @@ export default function OpenStockInfo() {
               </tr>
               <tr className="group hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
                 <td className="w-1/4 py-4 px-4 font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800/60">
-                  Off-Sale Message
+                  Off Sale Messaging
                 </td>
                 <td className="py-4 px-6 text-gray-800 dark:text-gray-100">
                   {toTitleCase(skuData.offSaleMessage ?? "None")}
-                </td>
-              </tr>
-              <tr className="group hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-                <td className="w-1/4 py-4 px-4 font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800/60 rounded-bl-lg">
-                  PDP Request #
-                </td>
-                <td className="py-4 px-6 text-gray-800 dark:text-gray-100 rounded-br-lg">
-                  {skuData.pdpWorkRequest}
                 </td>
               </tr>
             </tbody>
@@ -156,7 +148,7 @@ export default function OpenStockInfo() {
                     rowData={culture.shortDescription ?? ""}
                   />
                   <TableRow
-                    rowTitle="Long Description"
+                    rowTitle="Text Long Description"
                     rowData={culture.longDescription ?? ""}
                   />
                   <TableRow
@@ -164,7 +156,7 @@ export default function OpenStockInfo() {
                     rowData={formatPrice(Number(culture.savingsAmount))}
                   />
                   <TableRow
-                    rowTitle="On Sale Date"
+                    rowTitle="On Sale Start"
                     rowData={
                       culture.onSaleDate
                         ? formatDate(culture.onSaleDate)
@@ -172,20 +164,16 @@ export default function OpenStockInfo() {
                     }
                   />
                   <TableRow
-                    rowTitle="Off Sale Date"
+                    rowTitle="On Sale End"
                     rowData={
                       culture.offSaleDate
                         ? formatDate(culture.offSaleDate)
-                        : "N/A"
+                        : "Ongoing"
                     }
                   />
                   <TableRow
-                    rowTitle="Unit of Measure Value"
-                    rowData={culture.unitOfMeasureValue ?? ""}
-                  />
-                  <TableRow
-                    rowTitle="Unit of Measure Title"
-                    rowData={culture.unitOfMeasureTitle ?? ""}
+                    rowTitle="Unit of Measure"
+                    rowData={[culture.unitOfMeasureValue, culture.unitOfMeasureTitle].filter(Boolean).join(" ")}
                     className="rounded-bl-lg"
                   />
                 </tbody>

@@ -1,0 +1,2610 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { Fragment, useEffect, useState, useCallback } from "react";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import type { WorkRequest, WorkRequestSubmissionStatus } from "@prisma/client";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuItem,
+  DropdownMenuContent,
+  DropdownMenuSeparator,
+  DropdownMenuLabel,
+} from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
+import {
+  Plus,
+  ArrowLeft,
+  ArrowRight,
+  ChevronRight,
+  CheckCircle2,
+  CircleDot,
+  Package,
+  Tag,
+  TrendingUp,
+  Mail,
+  Upload,
+  Info,
+  FileSpreadsheet,
+  Download,
+  Send,
+  AlertCircle,
+  Clock3,
+  ExternalLink,
+  History,
+  Dot,
+  Pencil,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import Link from "next/link";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { formatDate } from "@/lib/dateUtils";
+import { OpenStockDTO } from "@/components/openStock/OpenStockTypes";
+import { OpenStockTable } from "@/components/workRequests/OpenStockTable";
+import { openStockColumns } from "@/components/workRequests/OpenStockColumns";
+import { MARKET_LABELS, CULTURE_LABELS, type CultureCode } from "@/lib/cultures";
+import {
+  getDepartmentLabel,
+  getVisibleWorkItemTypeIds,
+  type WorkItemTypeId,
+} from "@/lib/userPreferences";
+import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
+
+// ── Request type registry ─────────────────────────────────────────
+
+type RequestType = {
+  id: WorkItemTypeId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  plainDescription: string;
+  icon: LucideIcon;
+  href: (requestId: string) => string;
+  available: boolean;
+};
+
+const REQUEST_TYPES: RequestType[] = [
+  {
+    id: "open-stock-sku",
+    label: "Open Stock SKU",
+    shortLabel: "Open Stock SKU",
+    description: "Add new SKUs to the product catalog across any market or culture.",
+    plainDescription:
+      "Use this when you need to add a new product to the website — including its name, description, pricing, and any promotional details for each market.",
+    icon: Package,
+    href: (id) => `/workItems/openStock/new?requestId=${id}`,
+    available: true,
+  },
+  {
+    id: "coupon-promo",
+    label: "Coupon / Promo",
+    shortLabel: "Coupon / Promo",
+    description: "Promotional pricing, coupon codes, or discount requests.",
+    plainDescription:
+      "Use this when you have a coupon code or promotional discount that needs to appear on the website across one or more markets.",
+    icon: Tag,
+    href: (id) => `/workItems/coupon/new?requestId=${id}`,
+    available: true,
+  },
+  {
+    id: "upload-promo",
+    label: "Upload Incremental Promo",
+    shortLabel: "Upload Promo",
+    description: "Upload a promotional pricing file to the product store.",
+    plainDescription:
+      "Use this when you have an Excel spreadsheet with incremental promotional pricing for multiple SKUs across cultures.",
+    icon: Upload,
+    href: (id) => `/workItems/uploadPromo/new?requestId=${id}`,
+    available: true,
+  },
+  {
+    id: "email",
+    label: "Email Campaign",
+    shortLabel: "Email",
+    description: "Email campaign creation, templates, or send requests.",
+    plainDescription:
+      "Use this when you need the team to create or send a marketing email — including subject line, body copy, send date, and assets.",
+    icon: Mail,
+    href: (id) => `/workItems/emailRequest/new?requestId=${id}`,
+    available: true,
+  },
+  {
+    id: "grow",
+    label: "Grow Request",
+    shortLabel: "Grow",
+    description: "Business Center content and Grow platform requests.",
+    plainDescription: "",
+    icon: TrendingUp,
+    href: () => `/workRequest/new/grow`,
+    available: false,
+  },
+];
+
+// ── Remote data types ─────────────────────────────────────────────
+
+type CouponData = {
+  id: number;
+  couponCode: string;
+  createdAt: string;
+  cultures: { cultureCode: string; name: string; shortDescription?: string | null }[];
+  markets: { market: string; savings?: string | null; currency?: string | null }[];
+};
+
+type PromoUpload = {
+  id: number;
+  kind: string;
+  fileName: string;
+  sizeBytes: number;
+  uploadedAt: string;
+};
+
+type EmailRequestData = {
+  id: number;
+  emailName: string;
+  sendDate?: string | null;
+  subject: string;
+  preheader?: string | null;
+  bodyCopy?: string | null;
+  deptBilled?: string | null;
+  sendList?: string | null;
+  sendFrom?: string | null;
+  markets: { market: string }[];
+  cultures: { cultureCode: string }[];
+  assets: { id: number; imagePath?: string | null; linkTo?: string | null; orderIndex: number }[];
+};
+
+export type WorkRequestDetailData = Omit<
+  WorkRequest,
+  "createdAt" | "updatedAt" | "dueDate" | "submittedAt"
+> & {
+  createdAt: string;
+  updatedAt: string;
+  dueDate: string | null;
+  submittedAt: string | null;
+};
+
+type SubmissionReadiness = {
+  isReady: boolean;
+  errors: string[];
+  itemCounts: {
+    openStock: number;
+    coupons: number;
+    promoUploads: number;
+    emailRequests: number;
+    total: number;
+  };
+};
+
+type ActivityData = {
+  id: number;
+  workRequestId: number;
+  createdAt: string;
+  actorName: string | null;
+  actorEmail: string | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  title: string;
+  description: string | null;
+  metadataJson: string | null;
+};
+
+type ActivityFilterId = "all" | "request" | "work-items" | "ado" | "versions";
+
+type RevisionSyncSummary = {
+  pendingCount: number;
+  failedCount: number;
+  latestSyncedAt: string | null;
+};
+
+type RevisionEntityType =
+  | "open-stock-sku"
+  | "coupon-promo"
+  | "upload-promo"
+  | "email-campaign";
+
+type WorkItemRevisionData = {
+  id: number;
+  entityType: RevisionEntityType;
+  entityId: string;
+  version: number;
+  changeReason: string | null;
+  createdAt: string;
+  createdByName: string | null;
+  createdByEmail: string | null;
+  snapshot: unknown;
+  syncStatus: string | null;
+  syncedAt: string | null;
+};
+
+type DiffRow = {
+  path: string;
+  before: string;
+  after: string;
+  type: "added" | "removed" | "changed";
+};
+
+export type WorkRequestPageInitialData = {
+  request: WorkRequestDetailData;
+  skus: OpenStockDTO[];
+  coupons: CouponData[];
+  promoUploads: PromoUpload[];
+  emailRequest: EmailRequestData | null;
+  submissionReadiness: SubmissionReadiness;
+  displaySubmissionStatus: WorkRequestSubmissionStatus;
+  activities: ActivityData[];
+  revisionSyncSummary: RevisionSyncSummary;
+};
+
+const SUBMISSION_STATUS_LABELS: Record<WorkRequestSubmissionStatus, string> = {
+  DRAFT: "Draft",
+  READY_TO_SUBMIT: "Ready to submit",
+  SUBMITTING: "Submitting",
+  PENDING_AUTOMATION: "Pending automation",
+  SUBMITTED: "Submitted",
+  SUBMISSION_FAILED: "Submission failed",
+  CANCELLED: "Cancelled",
+};
+
+const SUBMISSION_STATUS_STYLES: Record<WorkRequestSubmissionStatus, string> = {
+  DRAFT: "border-muted-foreground/20 bg-muted/40 text-muted-foreground",
+  READY_TO_SUBMIT: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
+  SUBMITTING: "border-amber-500/25 bg-amber-50 text-amber-700",
+  PENDING_AUTOMATION: "border-amber-500/25 bg-amber-50 text-amber-700",
+  SUBMITTED: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
+  SUBMISSION_FAILED: "border-destructive/25 bg-destructive/10 text-destructive",
+  CANCELLED: "border-muted-foreground/20 bg-muted/40 text-muted-foreground",
+};
+
+// ── Page ──────────────────────────────────────────────────────────
+
+export default function WorkRequestPageClient({
+  initialData,
+}: {
+  initialData: WorkRequestPageInitialData;
+}) {
+  const router = useRouter();
+  const id = String(initialData.request.id);
+  const { profile } = useUserProfilePreferences();
+
+  const [data, setData] = useState(initialData.request);
+  const [skuData, setSkuData] = useState<OpenStockDTO[]>(initialData.skus);
+  const [coupons, setCoupons] = useState<CouponData[]>(initialData.coupons);
+  const [promoUploads, setPromoUploads] = useState<PromoUpload[]>(
+    initialData.promoUploads
+  );
+  const [emailRequest, setEmailRequest] = useState<EmailRequestData | null>(
+    initialData.emailRequest
+  );
+  const [submissionReadiness, setSubmissionReadiness] = useState(
+    initialData.submissionReadiness
+  );
+  const [displaySubmissionStatus, setDisplaySubmissionStatus] = useState(
+    initialData.displaySubmissionStatus
+  );
+  const [activities, setActivities] = useState<ActivityData[]>(initialData.activities);
+  const [revisionSyncSummary, setRevisionSyncSummary] = useState(
+    initialData.revisionSyncSummary
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [syncingRevisions, setSyncingRevisions] = useState(false);
+  const [editingRequestDetails, setEditingRequestDetails] = useState(false);
+  const [savingRequestDetails, setSavingRequestDetails] = useState(false);
+  const [requestDetailsForm, setRequestDetailsForm] = useState({
+    title: initialData.request.title ?? "",
+    requesterName: initialData.request.requesterName ?? "",
+    requesterEmail: initialData.request.requesterEmail ?? "",
+    dueDate: initialData.request.dueDate ? initialData.request.dueDate.slice(0, 10) : "",
+    notes: initialData.request.notes ?? "",
+    changeReason: "",
+  });
+
+  const refetchActivities = useCallback(() => {
+    fetch(`/api/workRequest/${id}/activities`)
+      .then((response) => (response.ok ? response.json() : []))
+      .then((nextActivities) => {
+        if (Array.isArray(nextActivities)) {
+          setActivities(nextActivities);
+        }
+      })
+      .catch(() => undefined);
+  }, [id]);
+
+  const refetchWorkItems = useCallback(() => {
+    if (!id) return;
+    Promise.all([
+      fetch(`/api/workRequest/${id}/openStock`).then((r) => r.json()),
+      fetch(`/api/workRequest/${id}/coupons`).then((r) => r.json()),
+      fetch(`/api/workRequest/${id}/promotions`).then((r) => r.json()),
+      fetch(`/api/workRequest/${id}/emailRequest`).then((r) => r.json()),
+    ]).then(([skus, coups, promos, email]) => {
+      setSkuData(skus ?? []);
+      setCoupons(Array.isArray(coups) ? coups : []);
+      setPromoUploads(Array.isArray(promos) ? promos : []);
+      setEmailRequest(email ?? null);
+    });
+  }, [id]);
+
+  const refetchRevisionSyncSummary = useCallback(() => {
+    fetch(`/api/workRequest/${id}/sync-revisions`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((summary) => {
+        if (summary && typeof summary.pendingCount === "number") {
+          setRevisionSyncSummary(summary as RevisionSyncSummary);
+        }
+      })
+      .catch(() => undefined);
+  }, [id]);
+
+  const handleWorkItemUpdated = useCallback(() => {
+    refetchWorkItems();
+    refetchActivities();
+    refetchRevisionSyncSummary();
+  }, [refetchActivities, refetchRevisionSyncSummary, refetchWorkItems]);
+
+  const hasItems =
+    (skuData?.length ?? 0) > 0 ||
+    coupons.length > 0 ||
+    promoUploads.length > 0 ||
+    emailRequest !== null;
+  const visibleWorkItemTypeIds = getVisibleWorkItemTypeIds(profile.department);
+  const departmentLabel = getDepartmentLabel(profile.department);
+  const isHandoffState =
+    displaySubmissionStatus === "SUBMITTED" ||
+    displaySubmissionStatus === "PENDING_AUTOMATION";
+  const setupStepsVisible = !isHandoffState;
+  const adoUpdatesEnabled = displaySubmissionStatus === "SUBMITTED";
+  const adoUpdateNeeded = adoUpdatesEnabled && revisionSyncSummary.pendingCount > 0;
+
+  const submitWorkRequest = useCallback(async () => {
+    setSubmitting(true);
+    setDisplaySubmissionStatus("SUBMITTING");
+
+    try {
+      const response = await fetch(`/api/workRequest/${id}/submit`, {
+        method: "POST",
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        const status =
+          typeof result.status === "string"
+            ? (result.status as WorkRequestSubmissionStatus)
+            : "SUBMISSION_FAILED";
+        const error =
+          typeof result.error === "string"
+            ? result.error
+            : "Unable to submit this work request.";
+
+        if (result.readiness) {
+          setSubmissionReadiness(result.readiness as SubmissionReadiness);
+        }
+
+        setData((current) => ({
+          ...current,
+          submissionStatus: status,
+          submissionError: error,
+        }));
+        setDisplaySubmissionStatus(status);
+        refetchActivities();
+        toast.error("Work request was not submitted.");
+        return;
+      }
+
+      const submittedRequest = result.workRequest as
+        | Partial<WorkRequestDetailData>
+        | undefined;
+      const nextStatus =
+        typeof result.status === "string"
+          ? (result.status as WorkRequestSubmissionStatus)
+          : "SUBMITTED";
+      const submissionMessage =
+        typeof result.message === "string" ? result.message : null;
+
+      setData((current) => ({
+        ...current,
+        submissionStatus: nextStatus,
+        submittedAt:
+          typeof submittedRequest?.submittedAt === "string"
+            ? submittedRequest.submittedAt
+            : new Date().toISOString(),
+        submissionError:
+          nextStatus === "PENDING_AUTOMATION" ? submissionMessage : null,
+        powerAutomateRunId: submittedRequest?.powerAutomateRunId ?? null,
+        adoWorkRequestId: submittedRequest?.adoWorkRequestId ?? null,
+        adoWorkRequestUrl: submittedRequest?.adoWorkRequestUrl ?? null,
+        adoRequest: submittedRequest?.adoWorkRequestId ?? current.adoRequest,
+      }));
+      setDisplaySubmissionStatus(nextStatus);
+      refetchActivities();
+      if (nextStatus === "PENDING_AUTOMATION") {
+        toast.info("Placeholder submission saved locally.");
+      } else {
+        toast.success("Work request submitted to Azure DevOps.");
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to submit this work request.";
+      setData((current) => ({
+        ...current,
+        submissionStatus: "SUBMISSION_FAILED",
+        submissionError: message,
+      }));
+      setDisplaySubmissionStatus("SUBMISSION_FAILED");
+      refetchActivities();
+      toast.error("Work request was not submitted.");
+    } finally {
+      setSubmitting(false);
+    }
+  }, [id, refetchActivities]);
+
+  const syncRevisionsToAdo = useCallback(async () => {
+    setSyncingRevisions(true);
+
+    try {
+      const response = await fetch(`/api/workRequest/${id}/sync-revisions`, {
+        method: "POST",
+      });
+      const result = await response.json();
+
+      if (result.summary) {
+        setRevisionSyncSummary(result.summary as RevisionSyncSummary);
+      }
+
+      refetchActivities();
+
+      if (!response.ok) {
+        toast.error(typeof result.error === "string" ? result.error : "Unable to sync revisions.");
+        return;
+      }
+
+      if (result.status === "PENDING_AUTOMATION") {
+        toast.info("Revision sync saved locally pending automation setup.");
+      } else {
+        toast.success("Updates submitted to ADO.");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to sync revisions.");
+    } finally {
+      setSyncingRevisions(false);
+    }
+  }, [id, refetchActivities]);
+
+  function startRequestDetailsEdit() {
+    setRequestDetailsForm({
+      title: data.title ?? "",
+      requesterName: data.requesterName ?? "",
+      requesterEmail: data.requesterEmail ?? "",
+      dueDate: data.dueDate ? data.dueDate.slice(0, 10) : "",
+      notes: data.notes ?? "",
+      changeReason: "",
+    });
+    setEditingRequestDetails(true);
+  }
+
+  async function saveRequestDetails() {
+    setSavingRequestDetails(true);
+    try {
+      const response = await fetch(`/api/workRequest/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestDetailsForm),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || "Unable to update request details.");
+      }
+
+      setData(result as WorkRequestDetailData);
+      setEditingRequestDetails(false);
+      refetchActivities();
+      refetchRevisionSyncSummary();
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update request details.");
+    } finally {
+      setSavingRequestDetails(false);
+    }
+  }
+
+  return (
+    <main className="w-full px-4 pb-12 sm:px-6 2xl:px-8">
+      {/* Breadcrumb */}
+      <div className="flex items-center gap-1.5 text-sm text-muted-foreground pt-5 mb-3">
+        <Link href="/" className="flex items-center gap-1 hover:text-foreground transition-colors">
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Dashboard
+        </Link>
+        <ChevronRight className="h-3.5 w-3.5" />
+        <span>Request #{data.id}</span>
+      </div>
+
+      {/* Page title */}
+      <div className="mb-6">
+        <h1 className="text-3xl font-bold leading-tight">{data.title ?? "Untitled Request"}</h1>
+        {data.title && <p className="text-muted-foreground text-sm mt-1">Request #{data.id}</p>}
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_340px] 2xl:grid-cols-[300px_minmax(0,1fr)_360px] lg:items-start">
+        {/* ── Step 1: Request Details ── */}
+        <Card className={cn("px-5 py-5 lg:sticky lg:top-20", !hasItems && "border-primaryCol/30")}>
+          {setupStepsVisible && (
+            <StepEyebrow
+              icon={<CheckCircle2 className="h-5 w-5 text-primaryCol shrink-0" />}
+              label="Step 1 - Request created"
+            />
+          )}
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <SectionHeading>Request Details</SectionHeading>
+            <EditActions
+              editing={editingRequestDetails}
+              saving={savingRequestDetails}
+              onEdit={startRequestDetailsEdit}
+              onCancel={() => setEditingRequestDetails(false)}
+            />
+          </div>
+          {editingRequestDetails ? (
+            <div className="space-y-3">
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Title
+                </span>
+                <Input value={requestDetailsForm.title} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, title: event.target.value }))} />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Requester
+                </span>
+                <Input value={requestDetailsForm.requesterName} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, requesterName: event.target.value }))} />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Email
+                </span>
+                <Input value={requestDetailsForm.requesterEmail} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, requesterEmail: event.target.value }))} />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Due Date
+                </span>
+                <Input type="date" value={requestDetailsForm.dueDate} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, dueDate: event.target.value }))} />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Notes
+                </span>
+                <Textarea value={requestDetailsForm.notes} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, notes: event.target.value }))} />
+              </label>
+              <ChangeReasonField
+                value={requestDetailsForm.changeReason}
+                onChange={(value) => setRequestDetailsForm((current) => ({ ...current, changeReason: value }))}
+              />
+              <Button
+                type="button"
+                className="w-full bg-primaryCol text-white"
+                disabled={savingRequestDetails}
+                onClick={saveRequestDetails}
+              >
+                Save version
+              </Button>
+            </div>
+          ) : (
+            <>
+              <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+                <DetailField label="Requester" value={data.requesterName} />
+                <DetailField label="Email" value={data.requesterEmail} />
+                <DetailField label="Due Date" value={formatDate(data.dueDate?.toString() || "") || null} />
+                <DetailField label="Created" value={formatDate(data.createdAt?.toString() || "")} />
+                {data.adoRequest && <DetailField label="ADO Work Request #" value={data.adoRequest} />}
+                {data.userStory && <DetailField label="User Story #" value={data.userStory} />}
+              </dl>
+              {data.notes && (
+                <div className="mt-5 pt-5 border-t">
+                  <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Notes</dt>
+                  <dd className="text-sm leading-relaxed whitespace-pre-wrap">{data.notes}</dd>
+                </div>
+              )}
+            </>
+          )}
+        </Card>
+
+        {/* ── Connector strip (empty state only) ── */}
+        {!hasItems && (
+          <div className="flex items-center gap-3 px-2 lg:hidden">
+            <div className="h-px flex-1 bg-border" />
+            <div className="flex items-center gap-2 text-sm font-medium text-primaryCol">
+              <ArrowRight className="h-4 w-4" />
+              <span>Now add your first work item</span>
+            </div>
+            <div className="h-px flex-1 bg-border" />
+          </div>
+        )}
+
+        {/* ── Step 2: Work Items ── */}
+        <div className="min-w-0 flex flex-col gap-4 lg:col-start-2 lg:row-start-1">
+        <Card className={cn("min-w-0 px-5 py-5 sm:px-6", !hasItems && "border-primaryCol ring-1 ring-primaryCol/20")}>
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              {setupStepsVisible && (
+                <StepEyebrow
+                  icon={
+                    hasItems
+                      ? <CheckCircle2 className="h-5 w-5 text-primaryCol shrink-0" />
+                      : <CircleDot className="h-5 w-5 text-primaryCol shrink-0" />
+                  }
+                  label={hasItems ? "Step 2 - Work items added" : "Step 2 - Add work items"}
+                />
+              )}
+              <SectionHeading>Work Items</SectionHeading>
+              {departmentLabel && !isHandoffState && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Showing add options for {departmentLabel}
+                </p>
+              )}
+              {isHandoffState && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Additional items and edits are saved as versions for the existing ADO request.
+                </p>
+              )}
+            </div>
+            {hasItems && (
+              <AddItemDropdown
+                requestId={id}
+                onNavigate={router.push}
+                visibleTypeIds={visibleWorkItemTypeIds}
+              />
+            )}
+          </div>
+
+          {adoUpdateNeeded && (
+            <AdoUpdateNeededNotice
+              pendingCount={revisionSyncSummary.pendingCount}
+              syncing={syncingRevisions}
+              onSync={syncRevisionsToAdo}
+              className="mb-5"
+            />
+          )}
+
+          {hasItems ? (
+            <div className="flex flex-col gap-6">
+              {(skuData?.length ?? 0) > 0 && (
+                <WorkItemSection label="Open Stock SKUs" icon={Package} count={skuData!.length}>
+                  <OpenStockTable columns={openStockColumns} data={skuData!} refetch={refetchWorkItems} />
+                  <OpenStockEditList
+                    items={skuData!}
+                    requestId={id}
+                    onUpdated={handleWorkItemUpdated}
+                    adoUpdatesEnabled={adoUpdatesEnabled}
+                  />
+                </WorkItemSection>
+              )}
+              {coupons.length > 0 && (
+                <WorkItemSection label="Coupons / Promos" icon={Tag} count={coupons.length}>
+                  <CouponsTable
+                    coupons={coupons}
+                    requestId={id}
+                    onUpdated={handleWorkItemUpdated}
+                    adoUpdatesEnabled={adoUpdatesEnabled}
+                  />
+                </WorkItemSection>
+              )}
+              {promoUploads.length > 0 && (
+                <WorkItemSection label="Incremental Promo Uploads" icon={Upload} count={promoUploads.length}>
+                  <PromoUploadsTable
+                    uploads={promoUploads}
+                    requestId={id}
+                    onUpdated={handleWorkItemUpdated}
+                    adoUpdatesEnabled={adoUpdatesEnabled}
+                  />
+                </WorkItemSection>
+              )}
+              {emailRequest && (
+                <WorkItemSection label="Email Campaign" icon={Mail}>
+                  <EmailRequestCard
+                    email={emailRequest}
+                    requestId={id}
+                    onUpdated={handleWorkItemUpdated}
+                    adoUpdatesEnabled={adoUpdatesEnabled}
+                  />
+                </WorkItemSection>
+              )}
+            </div>
+          ) : (
+            <WorkItemPicker
+              requestId={id}
+              onNavigate={router.push}
+              visibleTypeIds={visibleWorkItemTypeIds}
+            />
+          )}
+        </Card>
+
+        </div>
+
+        <aside className="min-w-0 space-y-4 xl:col-start-3 xl:row-start-1 xl:sticky xl:top-20">
+          <Card className="min-w-0 px-5 py-5">
+            <ReviewSubmitPanel
+              readiness={submissionReadiness}
+              status={displaySubmissionStatus}
+              submitting={submitting}
+              onSubmit={submitWorkRequest}
+              onSyncRevisions={syncRevisionsToAdo}
+              syncingRevisions={syncingRevisions}
+              revisionSyncSummary={revisionSyncSummary}
+              submittedAt={data.submittedAt}
+              error={data.submissionError}
+              adoWorkRequestId={data.adoWorkRequestId ?? data.adoRequest}
+              adoWorkRequestUrl={data.adoWorkRequestUrl}
+            />
+          </Card>
+
+          <ActivityTimeline activities={activities} />
+        </aside>
+      </div>
+    </main>
+  );
+}
+
+function SectionHeading({ children }: { children: React.ReactNode }) {
+  return <h2 className="text-2xl font-semibold leading-tight">{children}</h2>;
+}
+
+function StepEyebrow({
+  icon,
+  label,
+}: {
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <div className="mb-2 flex items-center gap-2">
+      {icon}
+      <span className="text-sm font-semibold text-primaryCol uppercase tracking-wide">
+        {label}
+      </span>
+    </div>
+  );
+}
+
+const ACTIVITY_FILTERS: { id: ActivityFilterId; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "request", label: "Request" },
+  { id: "work-items", label: "Work items" },
+  { id: "ado", label: "ADO" },
+  { id: "versions", label: "Versions" },
+];
+
+function ActivityTimeline({ activities }: { activities: ActivityData[] }) {
+  const [activeFilter, setActiveFilter] = useState<ActivityFilterId>("all");
+  const filteredActivities = activities.filter((activity) =>
+    matchesActivityFilter(activity, activeFilter)
+  );
+  const groupedActivities = groupActivitiesByDate(filteredActivities);
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="border-b bg-background px-5 py-4">
+        <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <History className="h-5 w-5 shrink-0 text-primaryCol" />
+            <SectionHeading>Activity Timeline</SectionHeading>
+          </div>
+        </div>
+
+        {activities.length > 0 && (
+          <div className="mt-4">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" size="sm" className="w-full justify-between">
+                  <span className="text-muted-foreground">Filter</span>
+                  <span className="font-semibold text-foreground">
+                    {ACTIVITY_FILTERS.find((filter) => filter.id === activeFilter)?.label ?? "All"}
+                  </span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-56">
+                {ACTIVITY_FILTERS.map((filter) => (
+                  <DropdownMenuItem
+                    key={filter.id}
+                    className="cursor-pointer"
+                    onClick={() => setActiveFilter(filter.id)}
+                  >
+                    <span className="flex-1">{filter.label}</span>
+                    {activeFilter === filter.id && (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-primaryCol" />
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
+      </div>
+
+      {activities.length === 0 ? (
+        <div className="px-5 py-5">
+          <div className="rounded-md border border-dashed px-4 py-6 text-sm text-muted-foreground">
+            Activity will appear here as this request and its work items change.
+          </div>
+        </div>
+      ) : filteredActivities.length === 0 ? (
+        <div className="px-5 py-5">
+          <div className="rounded-md border border-dashed px-4 py-6 text-sm text-muted-foreground">
+            No activity matches this filter.
+          </div>
+        </div>
+      ) : (
+        <div className="max-h-[620px] overflow-y-auto px-5 py-4">
+          <div className="space-y-5">
+            {groupedActivities.map((group) => (
+              <section key={group.label}>
+                <div className="sticky top-0 z-10 -mx-1 mb-3 bg-background/95 px-1 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur">
+                  {group.label}
+                </div>
+                <ol className="relative flex flex-col gap-4">
+                  {group.items.map((activity, index) => (
+                    <ActivityTimelineItem
+                      key={activity.id}
+                      activity={activity}
+                      isLast={index === group.items.length - 1}
+                    />
+                  ))}
+                </ol>
+              </section>
+            ))}
+          </div>
+          {activities.length >= 50 && (
+            <div className="mt-5 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              Showing the latest 50 activities.
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function ActivityTimelineItem({
+  activity,
+  isLast,
+}: {
+  activity: ActivityData;
+  isLast: boolean;
+}) {
+  const version = getActivityVersion(activity);
+
+  return (
+    <li className="relative flex gap-3">
+      <div className="flex flex-col items-center">
+        <span className="mt-1 flex h-7 w-7 items-center justify-center rounded-full border bg-background">
+          <ActivityIcon action={activity.action} />
+        </span>
+        {!isLast && <span className="mt-2 h-full min-h-8 w-px bg-border" />}
+      </div>
+      <div className="min-w-0 flex-1 pb-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-semibold leading-tight">{activity.title}</p>
+          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            {formatEntityType(activity.entityType)}
+          </span>
+          {version && (
+            <span className="rounded-full border border-primaryCol/20 bg-primaryCol/10 px-2 py-0.5 text-[11px] font-semibold text-primaryCol">
+              Version {version}
+            </span>
+          )}
+        </div>
+        {activity.description && (
+          <p className="mt-1 line-clamp-3 text-sm leading-relaxed text-muted-foreground">
+            {activity.description}
+          </p>
+        )}
+        <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          <span>{formatActivityTime(activity.createdAt)}</span>
+          {activity.actorName && (
+            <>
+              <Dot className="h-3 w-3" />
+              <span>{activity.actorName}</span>
+            </>
+          )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function ActivityIcon({ action }: { action: string }) {
+  if (action.includes("failed") || action.includes("blocked")) {
+    return <AlertCircle className="h-3.5 w-3.5 text-destructive" />;
+  }
+  if (action.includes("pending")) {
+    return <Clock3 className="h-3.5 w-3.5 text-amber-600" />;
+  }
+  if (action.includes("submitted") || action.includes("created")) {
+    return <CheckCircle2 className="h-3.5 w-3.5 text-primaryCol" />;
+  }
+  return <CircleDot className="h-3.5 w-3.5 text-muted-foreground" />;
+}
+
+function matchesActivityFilter(activity: ActivityData, filter: ActivityFilterId) {
+  if (filter === "all") return true;
+  if (filter === "request") return activity.entityType === "work-request";
+  if (filter === "work-items") {
+    return activity.entityType !== "work-request" && !isAdoActivity(activity);
+  }
+  if (filter === "ado") return isAdoActivity(activity);
+  if (filter === "versions") {
+    return Boolean(getActivityVersion(activity)) || activity.action.includes("revision");
+  }
+  return true;
+}
+
+function isAdoActivity(activity: ActivityData) {
+  const combined = `${activity.action} ${activity.title} ${activity.description ?? ""}`.toLowerCase();
+  return combined.includes("ado") || combined.includes("azure") || combined.includes("sync");
+}
+
+function groupActivitiesByDate(activities: ActivityData[]) {
+  return activities.reduce<{ label: string; items: ActivityData[] }[]>((groups, activity) => {
+    const label = formatActivityDay(activity.createdAt);
+    const existing = groups.find((group) => group.label === label);
+    if (existing) {
+      existing.items.push(activity);
+    } else {
+      groups.push({ label, items: [activity] });
+    }
+    return groups;
+  }, []);
+}
+
+function formatEntityType(entityType: string) {
+  return entityType
+    .split("-")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+function getActivityVersion(activity: ActivityData) {
+  if (activity.metadataJson) {
+    try {
+      const metadata = JSON.parse(activity.metadataJson) as { version?: unknown };
+      if (typeof metadata.version === "number") return metadata.version;
+      if (typeof metadata.version === "string" && metadata.version.trim()) {
+        const parsed = Number(metadata.version);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+    } catch {
+      // Fall through to creation fallback below.
+    }
+  }
+
+  if (
+    activity.action === "request.created" ||
+    activity.action === "work-item.created"
+  ) {
+    return 1;
+  }
+
+  return null;
+}
+
+function formatActivityDay(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (isSameCalendarDay(date, today)) return "Today";
+  if (isSameCalendarDay(date, yesterday)) return "Yesterday";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  }).format(date);
+}
+
+function formatActivityTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function isSameCalendarDay(a: Date, b: Date) {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+// ── Work item section wrapper ─────────────────────────────────────
+
+function ReviewSubmitPanel({
+  readiness,
+  status,
+  submitting,
+  onSubmit,
+  onSyncRevisions,
+  syncingRevisions,
+  revisionSyncSummary,
+  submittedAt,
+  error,
+  adoWorkRequestId,
+  adoWorkRequestUrl,
+}: {
+  readiness: SubmissionReadiness;
+  status: WorkRequestSubmissionStatus;
+  submitting: boolean;
+  onSubmit: () => void;
+  onSyncRevisions: () => void;
+  syncingRevisions: boolean;
+  revisionSyncSummary: RevisionSyncSummary;
+  submittedAt?: string | null;
+  error?: string | null;
+  adoWorkRequestId?: string | null;
+  adoWorkRequestUrl?: string | null;
+}) {
+  const isSubmitted = status === "SUBMITTED";
+  const isPendingAutomation = status === "PENDING_AUTOMATION";
+  const canSubmit = readiness.isReady && !isSubmitted && !submitting;
+
+  if (isSubmitted || isPendingAutomation) {
+    return (
+      <div>
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <SectionHeading>Request Status</SectionHeading>
+            <div className="mt-2 flex items-center gap-2">
+              {isSubmitted ? (
+                <CheckCircle2 className="h-4 w-4 text-primaryCol shrink-0" />
+              ) : (
+                <Clock3 className="h-4 w-4 text-amber-700 shrink-0" />
+              )}
+              <p className="text-sm font-semibold">
+                {isSubmitted ? "Submitted to Azure DevOps" : "Pending automation setup"}
+              </p>
+            </div>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+              {isSubmitted
+                ? "This request is submitted. Any later edits are tracked as new versions."
+                : "This request is saved locally and ready to send after the Power Automate Flow URL is configured."}
+            </p>
+          </div>
+          <StatusBadge status={status} />
+        </div>
+
+        <div
+          className={cn(
+            "rounded-lg border px-4 py-3 text-sm",
+            isSubmitted
+              ? "border-primaryCol/20 bg-primaryCol/5"
+              : "border-border bg-muted/20"
+          )}
+        >
+          <div className="space-y-3">
+            <StatusMetaRow
+              label="Submitted"
+              value={submittedAt ? formatDate(submittedAt) : "Not recorded"}
+            />
+            <StatusMetaRow
+              label="ADO Request"
+              value={adoWorkRequestId ? `#${adoWorkRequestId}` : isSubmitted ? "Created" : "Waiting"}
+            />
+            <StatusMetaRow
+              label="Work Items"
+              value={`${readiness.itemCounts.total} versioned`}
+            />
+          </div>
+          {adoWorkRequestUrl && (
+            <a
+              href={adoWorkRequestUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primaryCol hover:underline"
+            >
+              Open in Azure DevOps
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
+        </div>
+
+        {isSubmitted && (
+          revisionSyncSummary.pendingCount > 0 ? (
+            <AdoUpdateNeededNotice
+              pendingCount={revisionSyncSummary.pendingCount}
+              syncing={syncingRevisions}
+              onSync={onSyncRevisions}
+              className="mt-4"
+              compact
+            />
+          ) : (
+            <div className="mt-4 rounded-lg border bg-muted/20 px-4 py-3 text-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="font-semibold">ADO updates current</div>
+                  <p className="mt-1 text-muted-foreground">
+                    All item and version updates have been submitted to ADO.
+                  </p>
+                  {revisionSyncSummary.latestSyncedAt && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Last submitted {formatDate(revisionSyncSummary.latestSyncedAt)}
+                    </p>
+                  )}
+                </div>
+                {revisionSyncSummary.failedCount > 0 && (
+                  <span className="rounded-full border border-destructive/25 bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive">
+                    {revisionSyncSummary.failedCount} failed
+                  </span>
+                )}
+              </div>
+            </div>
+          )
+            )}
+
+        {isPendingAutomation && (
+          <Button
+            type="button"
+            className="mt-4 w-full bg-primaryCol text-white"
+            disabled={!canSubmit}
+            onClick={onSubmit}
+          >
+            <Send className="h-4 w-4" />
+            Retry ADO submission
+          </Button>
+        )}
+
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <StepEyebrow
+            icon={
+              readiness.isReady ? (
+                <CircleDot className="h-5 w-5 text-primaryCol shrink-0" />
+              ) : (
+                <Clock3 className="h-5 w-5 text-muted-foreground shrink-0" />
+              )
+            }
+            label="Step 3 - Request Status"
+          />
+          <SectionHeading>Request Status</SectionHeading>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {readiness.isReady
+              ? "This request is ready to submit to Azure DevOps."
+              : "Complete the work item requirements before submitting."}
+          </p>
+        </div>
+        <StatusBadge status={status} />
+      </div>
+
+      <div className="mb-5 grid grid-cols-2 gap-3">
+        <SummaryCount label="Open Stock" value={readiness.itemCounts.openStock} />
+        <SummaryCount label="Coupons" value={readiness.itemCounts.coupons} />
+        <SummaryCount label="Uploads" value={readiness.itemCounts.promoUploads} />
+        <SummaryCount label="Email" value={readiness.itemCounts.emailRequests} />
+      </div>
+
+      {!readiness.isReady && (
+        <div className="mb-5 rounded-lg border border-amber-500/30 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="mb-2 flex items-center gap-2 font-semibold">
+            <AlertCircle className="h-4 w-4" />
+            Missing requirements
+          </div>
+          <ul className="list-disc space-y-1 pl-5">
+            {readiness.errors.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {status === "SUBMISSION_FAILED" && error && (
+        <div className="mb-5 rounded-lg border border-destructive/25 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {error}
+        </div>
+      )}
+
+      {isPendingAutomation && error && (
+        <div className="mb-5 rounded-lg border border-amber-500/30 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {error}
+        </div>
+      )}
+
+      {isSubmitted && (
+        <div className="mb-5 rounded-lg border border-primaryCol/20 bg-primaryCol/5 px-4 py-3 text-sm">
+          <div className="font-semibold text-primaryCol">Submitted</div>
+          {submittedAt && (
+            <p className="mt-1 text-muted-foreground">Submitted {formatDate(submittedAt)}</p>
+          )}
+          {adoWorkRequestId && (
+            <p className="mt-2 font-medium">ADO Work Request #{adoWorkRequestId}</p>
+          )}
+          {adoWorkRequestUrl && (
+            <a
+              href={adoWorkRequestUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 inline-flex items-center gap-1 font-medium text-primaryCol hover:underline"
+            >
+              Open in Azure DevOps
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
+        </div>
+      )}
+
+      <Button
+        type="button"
+        className="w-full bg-primaryCol text-white"
+        disabled={!canSubmit}
+        onClick={onSubmit}
+      >
+        <Send className="h-4 w-4" />
+        {status === "SUBMISSION_FAILED" || isPendingAutomation
+          ? "Retry submit"
+          : "Submit to ADO"}
+      </Button>
+    </div>
+  );
+}
+
+function StatusBadge({ status }: { status: WorkRequestSubmissionStatus }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold",
+        SUBMISSION_STATUS_STYLES[status]
+      )}
+    >
+      {SUBMISSION_STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+function StatusMetaRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-start justify-between gap-3 border-b pb-3 last:border-b-0 last:pb-0">
+      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {label}
+      </span>
+      <span className="text-right text-sm font-medium">{value}</span>
+    </div>
+  );
+}
+
+function SummaryCount({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-md border bg-muted/20 px-3 py-2">
+      <div className="text-lg font-semibold">{value}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
+    </div>
+  );
+}
+
+function AdoUpdateNeededNotice({
+  pendingCount,
+  syncing,
+  onSync,
+  className,
+  compact = false,
+}: {
+  pendingCount: number;
+  syncing: boolean;
+  onSync: () => void;
+  className?: string;
+  compact?: boolean;
+}) {
+  return (
+    <div className={cn("rounded-lg border border-amber-500/30 bg-amber-50 px-4 py-3 text-sm text-amber-950", className)}>
+      <div
+        className={cn(
+          "flex flex-col gap-3",
+          !compact && "sm:flex-row sm:items-start sm:justify-between"
+        )}
+      >
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>ADO update needed</span>
+          </div>
+          <p className="mt-1 leading-relaxed text-amber-900">
+            {pendingCount} item or version update{pendingCount === 1 ? "" : "s"} saved locally and not yet submitted to Azure DevOps.
+          </p>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          className={cn("bg-primaryCol text-white", compact ? "w-full" : "shrink-0")}
+          disabled={syncing}
+          onClick={onSync}
+        >
+          <Send className="h-3.5 w-3.5" />
+          {syncing ? "Submitting..." : "Submit updates to ADO"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function getVersionSavedToast(adoUpdatesEnabled: boolean) {
+  return adoUpdatesEnabled
+    ? "Version saved. Submit updates to ADO when ready."
+    : "Version saved.";
+}
+
+function WorkItemSection({
+  label,
+  icon: Icon,
+  count,
+  children,
+}: {
+  label: string;
+  icon: LucideIcon;
+  count?: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <div className="flex items-center gap-2 mb-3">
+        <Icon className="h-5 w-5 text-muted-foreground" />
+        <h3 className="text-lg font-semibold text-foreground">
+          {label}
+          {count !== undefined && (
+            <span className="ml-2 text-sm font-normal text-muted-foreground">({count})</span>
+          )}
+        </h3>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ── Coupons table ─────────────────────────────────────────────────
+
+function EditActions({
+  editing,
+  saving,
+  onEdit,
+  onCancel,
+}: {
+  editing: boolean;
+  saving: boolean;
+  onEdit: () => void;
+  onCancel: () => void;
+}) {
+  if (editing) {
+    return (
+      <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onCancel}>
+        <X className="h-3.5 w-3.5" />
+        Cancel
+      </Button>
+    );
+  }
+
+  return (
+    <Button type="button" variant="outline" size="sm" onClick={onEdit}>
+      <Pencil className="h-3.5 w-3.5" />
+      Edit
+    </Button>
+  );
+}
+
+function VersionButton({
+  open,
+  onToggle,
+}: {
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Button type="button" variant="outline" size="sm" onClick={onToggle}>
+      <History className="h-3.5 w-3.5" />
+      {open ? "Hide versions" : "Versions"}
+    </Button>
+  );
+}
+
+function WorkItemVersionPanel({
+  requestId,
+  entityType,
+  entityId,
+  onReverted,
+  adoUpdatesEnabled,
+}: {
+  requestId: string;
+  entityType: RevisionEntityType;
+  entityId: number;
+  onReverted: () => void;
+  adoUpdatesEnabled: boolean;
+}) {
+  const [loading, setLoading] = useState(true);
+  const [revisions, setRevisions] = useState<WorkItemRevisionData[]>([]);
+  const [fromVersion, setFromVersion] = useState<number | null>(null);
+  const [toVersion, setToVersion] = useState<number | null>(null);
+  const [revertingId, setRevertingId] = useState<number | null>(null);
+
+  const loadVersions = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({
+        entityType,
+        entityId: String(entityId),
+      });
+      const response = await fetch(`/api/workRequest/${requestId}/workItemRevisions?${params}`);
+      if (!response.ok) throw new Error("Unable to load versions");
+
+      const next = (await response.json()) as WorkItemRevisionData[];
+      setRevisions(next);
+      const latest = next.at(-1);
+      const previous = next.length > 1 ? next.at(-2) : latest;
+      setFromVersion((current) => current ?? previous?.version ?? null);
+      setToVersion((current) => current ?? latest?.version ?? null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to load versions.");
+    } finally {
+      setLoading(false);
+    }
+  }, [entityId, entityType, requestId]);
+
+  useEffect(() => {
+    loadVersions();
+  }, [loadVersions]);
+
+  const fromRevision = revisions.find((revision) => revision.version === fromVersion) ?? null;
+  const toRevision = revisions.find((revision) => revision.version === toVersion) ?? null;
+  const latestVersion = revisions.at(-1)?.version ?? null;
+  const diffRows = fromRevision && toRevision ? buildSnapshotDiff(fromRevision.snapshot, toRevision.snapshot) : [];
+
+  async function revertToRevision(revision: WorkItemRevisionData) {
+    if (revision.version === latestVersion) return;
+    const confirmed = window.confirm(
+      `Restore this work item to Version ${revision.version}? This creates a new latest version.`
+    );
+    if (!confirmed) return;
+
+    setRevertingId(revision.id);
+    try {
+      const response = await fetch(
+        `/api/workRequest/${requestId}/workItemRevisions/${revision.id}/revert`,
+        { method: "POST" }
+      );
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(typeof result?.error === "string" ? result.error : "Unable to revert version");
+      }
+
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+      await loadVersions();
+      onReverted();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to revert version.");
+    } finally {
+      setRevertingId(null);
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-md border bg-muted/20 p-3">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold">Version history</div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Compare saved versions for this specific work item.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!fromRevision || fromRevision.version === latestVersion || revertingId !== null}
+          onClick={() => fromRevision && revertToRevision(fromRevision)}
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          {revertingId === fromRevision?.id ? "Restoring..." : "Restore from version"}
+        </Button>
+      </div>
+
+      {loading ? (
+        <div className="rounded-md border border-dashed bg-background px-3 py-4 text-sm text-muted-foreground">
+          Loading versions...
+        </div>
+      ) : revisions.length === 0 ? (
+        <div className="rounded-md border border-dashed bg-background px-3 py-4 text-sm text-muted-foreground">
+          No versions have been recorded for this item yet.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <VersionSelect
+              label="From"
+              value={fromVersion}
+              revisions={revisions}
+              onChange={setFromVersion}
+            />
+            <VersionSelect
+              label="To"
+              value={toVersion}
+              revisions={revisions}
+              onChange={setToVersion}
+            />
+          </div>
+
+          <div className="overflow-hidden rounded-md border bg-background">
+            <div className="grid grid-cols-[minmax(120px,1fr)_minmax(120px,1.2fr)_minmax(120px,1.2fr)] border-b bg-muted/50 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="px-3 py-2">Field</div>
+              <div className="px-3 py-2">From</div>
+              <div className="px-3 py-2">To</div>
+            </div>
+            {diffRows.length === 0 ? (
+              <div className="px-3 py-4 text-sm text-muted-foreground">
+                No field changes between these versions.
+              </div>
+            ) : (
+              diffRows.map((row) => (
+                <div
+                  key={row.path}
+                  className="grid grid-cols-[minmax(120px,1fr)_minmax(120px,1.2fr)_minmax(120px,1.2fr)] border-b last:border-b-0 text-sm"
+                >
+                  <div className="min-w-0 px-3 py-2 font-medium">{formatDiffPath(row.path)}</div>
+                  <DiffValue value={row.before} muted={row.type === "added"} />
+                  <DiffValue value={row.after} muted={row.type === "removed"} />
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {revisions.map((revision) => (
+              <button
+                key={revision.id}
+                type="button"
+                className={cn(
+                  "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+                  revision.version === latestVersion
+                    ? "border-primaryCol/25 bg-primaryCol/10 text-primaryCol"
+                    : "bg-background hover:bg-muted"
+                )}
+                onClick={() => setFromVersion(revision.version)}
+              >
+                Version {revision.version}
+                {revision.version === latestVersion ? " current" : ""}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VersionSelect({
+  label,
+  value,
+  revisions,
+  onChange,
+}: {
+  label: string;
+  value: number | null;
+  revisions: WorkItemRevisionData[];
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="block text-sm">
+      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {label}
+      </span>
+      <select
+        value={value ?? ""}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+      >
+        {revisions.map((revision) => (
+          <option key={revision.id} value={revision.version}>
+            Version {revision.version} - {formatDate(revision.createdAt)}
+            {revision.changeReason ? ` - ${revision.changeReason}` : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function DiffValue({ value, muted }: { value: string; muted: boolean }) {
+  return (
+    <div
+      className={cn(
+        "min-w-0 whitespace-pre-wrap break-words px-3 py-2",
+        muted ? "text-muted-foreground" : "text-foreground"
+      )}
+    >
+      {value || "Empty"}
+    </div>
+  );
+}
+
+function buildSnapshotDiff(before: unknown, after: unknown): DiffRow[] {
+  const beforeValues = flattenSnapshot(normalizeSnapshot(before));
+  const afterValues = flattenSnapshot(normalizeSnapshot(after));
+  const paths = Array.from(new Set([...Object.keys(beforeValues), ...Object.keys(afterValues)])).sort();
+
+  return paths
+    .filter((path) => beforeValues[path] !== afterValues[path])
+    .map((path) => ({
+      path,
+      before: beforeValues[path] ?? "",
+      after: afterValues[path] ?? "",
+      type:
+        beforeValues[path] == null
+          ? "added"
+          : afterValues[path] == null
+            ? "removed"
+            : "changed",
+    }));
+}
+
+function normalizeSnapshot(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const key = getArrayIdentityKey(value);
+    if (key) {
+      return Object.fromEntries(
+        value
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+          .map((entry) => [String(entry[key]), normalizeSnapshot(entry)])
+      );
+    }
+    return value.map((entry) => normalizeSnapshot(entry));
+  }
+
+  if (value && typeof value === "object") {
+    const ignored = new Set([
+      "id",
+      "createdAt",
+      "updatedAt",
+      "uploadedAt",
+      "workRequestId",
+      "workRequestItemId",
+      "couponId",
+      "emailRequestId",
+      "skuId",
+    ]);
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([key]) => !ignored.has(key))
+        .map(([key, entry]) => [key, normalizeSnapshot(entry)])
+    );
+  }
+
+  return value;
+}
+
+function getArrayIdentityKey(value: unknown[]) {
+  const keys = ["culture", "cultureCode", "market", "recommendedSku", "accessorySku", "orderIndex"];
+  return keys.find((key) =>
+    value.every((entry) => entry && typeof entry === "object" && key in entry)
+  );
+}
+
+function flattenSnapshot(value: unknown, prefix = "", result: Record<string, string> = {}) {
+  if (value == null || typeof value !== "object") {
+    result[prefix || "value"] = formatSnapshotPrimitive(value);
+    return result;
+  }
+
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    flattenSnapshot(entry, prefix ? `${prefix}.${key}` : key, result);
+  }
+
+  return result;
+}
+
+function formatSnapshotPrimitive(value: unknown) {
+  if (value == null || value === "") return "";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  return String(value);
+}
+
+function formatDiffPath(path: string) {
+  return path
+    .replace(/\./g, " / ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function ChangeReasonField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block text-sm">
+      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        Change reason
+      </span>
+      <Textarea
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder="Optional note for version history"
+        className="min-h-20"
+      />
+    </label>
+  );
+}
+
+function OpenStockEditList({
+  items,
+  requestId,
+  onUpdated,
+  adoUpdatesEnabled,
+}: {
+  items: OpenStockDTO[];
+  requestId: string;
+  onUpdated: () => void;
+  adoUpdatesEnabled: boolean;
+}) {
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [form, setForm] = useState({
+    sku: "",
+    notes: "",
+    stamp: "",
+    offSaleMessage: "",
+    recommendedProducts: "",
+    accessories: "",
+    changeReason: "",
+  });
+
+  function startEdit(item: OpenStockDTO) {
+    setEditingId(item.id);
+    setForm({
+      sku: item.sku,
+      notes: item.notes ?? "",
+      stamp: item.stamp ?? "",
+      offSaleMessage: item.offSaleMessage ?? "",
+      recommendedProducts: item.recommendedProducts.map((entry) => entry.recommendedSku).join(", "),
+      accessories: item.accessories.map((entry) => entry.accessorySku).join(", "),
+      changeReason: "",
+    });
+  }
+
+  async function save(item: OpenStockDTO) {
+    setSavingId(item.id);
+    try {
+      const response = await fetch(`/api/workRequest/${requestId}/openStock/${item.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sku: form.sku,
+          notes: form.notes,
+          stamp: form.stamp || null,
+          offSaleMessage: form.offSaleMessage || null,
+          recommendedProducts: form.recommendedProducts.split(",").map((value) => value.trim()).filter(Boolean),
+          accessories: form.accessories.split(",").map((value) => value.trim()).filter(Boolean),
+          changeReason: form.changeReason,
+        }),
+      });
+
+      if (!response.ok) throw new Error("Unable to update Open Stock item");
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+      setEditingId(null);
+      onUpdated();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update Open Stock item.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  return (
+    <div className="mt-3 space-y-2">
+      {items.map((item) => {
+        const editing = editingId === item.id;
+        const saving = savingId === item.id;
+        return (
+          <div key={item.id} className="rounded-md border bg-background px-3 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold">{item.sku}</div>
+                <div className="text-xs text-muted-foreground">
+                  Version {item.history?.length + 1 || 1}
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <VersionButton
+                  open={versionPanelId === item.id}
+                  onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}
+                />
+                <EditActions
+                  editing={editing}
+                  saving={saving}
+                  onEdit={() => startEdit(item)}
+                  onCancel={() => setEditingId(null)}
+                />
+              </div>
+            </div>
+            {versionPanelId === item.id && (
+              <WorkItemVersionPanel
+                requestId={requestId}
+                entityType="open-stock-sku"
+                entityId={item.id}
+                onReverted={onUpdated}
+                adoUpdatesEnabled={adoUpdatesEnabled}
+              />
+            )}
+            {editing && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">SKU</span>
+                  <Input value={form.sku} onChange={(event) => setForm((current) => ({ ...current, sku: event.target.value }))} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Stamp</span>
+                  <select value={form.stamp} onChange={(event) => setForm((current) => ({ ...current, stamp: event.target.value }))} className="h-9 w-full rounded-md border bg-background px-3 text-sm">
+                    <option value="">None</option>
+                    <option value="NEW">New</option>
+                    <option value="LIMITED_TIME">Limited Time</option>
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Off Sale Messaging</span>
+                  <select value={form.offSaleMessage} onChange={(event) => setForm((current) => ({ ...current, offSaleMessage: event.target.value }))} className="h-9 w-full rounded-md border bg-background px-3 text-sm">
+                    <option value="">None</option>
+                    <option value="NOT_AVAILABLE">Not Available</option>
+                    <option value="LIMITED_TIME">Limited Time</option>
+                  </select>
+                </label>
+                <label className="block text-sm sm:col-span-2">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Recommended SKUs</span>
+                  <Input value={form.recommendedProducts} onChange={(event) => setForm((current) => ({ ...current, recommendedProducts: event.target.value }))} />
+                </label>
+                <label className="block text-sm sm:col-span-2">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Accessory SKUs</span>
+                  <Input value={form.accessories} onChange={(event) => setForm((current) => ({ ...current, accessories: event.target.value }))} />
+                </label>
+                <label className="block text-sm sm:col-span-2">
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notes</span>
+                  <Textarea value={form.notes} onChange={(event) => setForm((current) => ({ ...current, notes: event.target.value }))} />
+                </label>
+                <div className="sm:col-span-2">
+                  <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
+                </div>
+                <div className="sm:col-span-2">
+                  <Button type="button" className="bg-primaryCol text-white" disabled={saving} onClick={() => save(item)}>
+                    Save version
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function CouponsTable({
+  coupons,
+  requestId,
+  onUpdated,
+  adoUpdatesEnabled,
+}: {
+  coupons: CouponData[];
+  requestId: string;
+  onUpdated: () => void;
+  adoUpdatesEnabled: boolean;
+}) {
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [form, setForm] = useState({ couponCode: "", changeReason: "" });
+
+  function startEdit(coupon: CouponData) {
+    setEditingId(coupon.id);
+    setForm({ couponCode: coupon.couponCode, changeReason: "" });
+  }
+
+  async function save(coupon: CouponData) {
+    setSavingId(coupon.id);
+    try {
+      const response = await fetch(`/api/workRequest/${requestId}/coupons/${coupon.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          couponCode: form.couponCode,
+          cultures: coupon.cultures,
+          markets: coupon.markets,
+          changeReason: form.changeReason,
+        }),
+      });
+
+      if (!response.ok) throw new Error("Unable to update coupon");
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+      setEditingId(null);
+      onUpdated();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update coupon.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  return (
+    <div className="overflow-hidden rounded-md border">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50">
+          <tr>
+            <th className="p-3 text-left font-medium text-muted-foreground">Coupon Code</th>
+            <th className="p-3 text-left font-medium text-muted-foreground">Cultures</th>
+            <th className="p-3 text-left font-medium text-muted-foreground">Markets</th>
+            <th className="p-3 text-left font-medium text-muted-foreground">Created</th>
+            <th className="p-3 text-right font-medium text-muted-foreground">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {coupons.map((c) => (
+            <Fragment key={c.id}>
+              <tr className="border-t">
+                <td className="p-3 font-mono font-medium">{c.couponCode}</td>
+                <td className="p-3">
+                  <div className="flex flex-wrap gap-1">
+                    {c.cultures.map((cu) => (
+                      <span key={cu.cultureCode} className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                        {cu.cultureCode}
+                      </span>
+                    ))}
+                  </div>
+                </td>
+                <td className="p-3">
+                  <div className="flex flex-wrap gap-1">
+                    {c.markets.map((m) => (
+                      <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                        {MARKET_LABELS[m.market] ?? m.market}
+                        {m.savings && <span className="ml-1 text-muted-foreground">{m.currency}{m.savings}</span>}
+                      </span>
+                    ))}
+                  </div>
+                </td>
+                <td className="p-3 text-muted-foreground text-xs">{formatDate(c.createdAt)}</td>
+                <td className="p-3">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <VersionButton
+                      open={versionPanelId === c.id}
+                      onToggle={() => setVersionPanelId((current) => (current === c.id ? null : c.id))}
+                    />
+                    <EditActions
+                      editing={editingId === c.id}
+                      saving={savingId === c.id}
+                      onEdit={() => startEdit(c)}
+                      onCancel={() => setEditingId(null)}
+                    />
+                  </div>
+                </td>
+              </tr>
+              {versionPanelId === c.id && (
+                <tr className="border-t bg-muted/10">
+                  <td colSpan={5} className="p-3">
+                    <WorkItemVersionPanel
+                      requestId={requestId}
+                      entityType="coupon-promo"
+                      entityId={c.id}
+                      onReverted={onUpdated}
+                      adoUpdatesEnabled={adoUpdatesEnabled}
+                    />
+                  </td>
+                </tr>
+              )}
+              {editingId === c.id && (
+                <tr className="border-t bg-muted/20">
+                  <td colSpan={5} className="p-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          Coupon Code
+                        </span>
+                        <Input value={form.couponCode} onChange={(event) => setForm((current) => ({ ...current, couponCode: event.target.value }))} />
+                      </label>
+                      <div className="sm:col-span-2">
+                        <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Button type="button" className="bg-primaryCol text-white" disabled={savingId === c.id} onClick={() => save(c)}>
+                          Save version
+                        </Button>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ── Promo uploads table ───────────────────────────────────────────
+
+function PromoUploadsTable({
+  uploads,
+  requestId,
+  onUpdated,
+  adoUpdatesEnabled,
+}: {
+  uploads: PromoUpload[];
+  requestId: string;
+  onUpdated: () => void;
+  adoUpdatesEnabled: boolean;
+}) {
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [form, setForm] = useState({
+    fileName: "",
+    kind: "INCREMENTAL_PROMO",
+    changeReason: "",
+  });
+
+  function formatBytes(n: number) {
+    if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+    return `${n} B`;
+  }
+
+  function startEdit(upload: PromoUpload) {
+    setEditingId(upload.id);
+    setForm({
+      fileName: upload.fileName,
+      kind: upload.kind,
+      changeReason: "",
+    });
+  }
+
+  async function save(upload: PromoUpload) {
+    setSavingId(upload.id);
+    try {
+      const response = await fetch(`/api/workRequest/${requestId}/promotions/${upload.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+
+      if (!response.ok) throw new Error("Unable to update upload");
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+      setEditingId(null);
+      onUpdated();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update upload.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  return (
+    <div className="overflow-hidden rounded-md border">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50">
+          <tr>
+            <th className="p-3 text-left font-medium text-muted-foreground">File</th>
+            <th className="p-3 text-left font-medium text-muted-foreground">Size</th>
+            <th className="p-3 text-left font-medium text-muted-foreground">Uploaded</th>
+            <th className="p-3 text-left font-medium text-muted-foreground">Download</th>
+            <th className="p-3 text-right font-medium text-muted-foreground">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {uploads.map((u) => (
+            <Fragment key={u.id}>
+              <tr className="border-t">
+                <td className="p-3">
+                  <div className="flex items-center gap-2">
+                    <FileSpreadsheet className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <span className="font-medium">{u.fileName}</span>
+                  </div>
+                </td>
+                <td className="p-3 text-muted-foreground text-xs">{formatBytes(u.sizeBytes)}</td>
+                <td className="p-3 text-muted-foreground text-xs">{formatDate(u.uploadedAt)}</td>
+                <td className="p-3">
+                  <a
+                    href={`/api/workRequest/${requestId}/promotions/${u.id}/download`}
+                    className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-muted transition-colors"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download
+                  </a>
+                </td>
+                <td className="p-3">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <VersionButton
+                      open={versionPanelId === u.id}
+                      onToggle={() => setVersionPanelId((current) => (current === u.id ? null : u.id))}
+                    />
+                    <EditActions
+                      editing={editingId === u.id}
+                      saving={savingId === u.id}
+                      onEdit={() => startEdit(u)}
+                      onCancel={() => setEditingId(null)}
+                    />
+                  </div>
+                </td>
+              </tr>
+              {versionPanelId === u.id && (
+                <tr className="border-t bg-muted/10">
+                  <td colSpan={5} className="p-3">
+                    <WorkItemVersionPanel
+                      requestId={requestId}
+                      entityType="upload-promo"
+                      entityId={u.id}
+                      onReverted={onUpdated}
+                      adoUpdatesEnabled={adoUpdatesEnabled}
+                    />
+                  </td>
+                </tr>
+              )}
+              {editingId === u.id && (
+                <tr className="border-t bg-muted/20">
+                  <td colSpan={5} className="p-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          File Name
+                        </span>
+                        <Input value={form.fileName} onChange={(event) => setForm((current) => ({ ...current, fileName: event.target.value }))} />
+                      </label>
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          Upload Type
+                        </span>
+                        <select value={form.kind} onChange={(event) => setForm((current) => ({ ...current, kind: event.target.value }))} className="h-9 w-full rounded-md border bg-background px-3 text-sm">
+                          <option value="INCREMENTAL_PROMO">Incremental Promo</option>
+                        </select>
+                      </label>
+                      <div className="sm:col-span-2">
+                        <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Button type="button" className="bg-primaryCol text-white" disabled={savingId === u.id} onClick={() => save(u)}>
+                          Save version
+                        </Button>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ── Email request display ─────────────────────────────────────────
+
+function EmailRequestCard({
+  email,
+  requestId,
+  onUpdated,
+  adoUpdatesEnabled,
+}: {
+  email: EmailRequestData;
+  requestId: string;
+  onUpdated: () => void;
+  adoUpdatesEnabled: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    emailName: email.emailName,
+    subject: email.subject,
+    sendDateYMD: email.sendDate ? email.sendDate.slice(0, 10) : "",
+    preheader: email.preheader ?? "",
+    bodyCopy: email.bodyCopy ?? "",
+    deptBilled: email.deptBilled ?? "",
+    sendList: email.sendList ?? "",
+    sendFrom: email.sendFrom ?? "",
+    markets: email.markets.map((market) => market.market).join(", "),
+    cultures: email.cultures.map((culture) => culture.cultureCode).join(", "),
+    assets: email.assets.map((asset) => `${asset.imagePath ?? ""}|${asset.linkTo ?? ""}`).join("\n"),
+    changeReason: "",
+  });
+
+  function resetForm() {
+    setForm({
+      emailName: email.emailName,
+      subject: email.subject,
+      sendDateYMD: email.sendDate ? email.sendDate.slice(0, 10) : "",
+      preheader: email.preheader ?? "",
+      bodyCopy: email.bodyCopy ?? "",
+      deptBilled: email.deptBilled ?? "",
+      sendList: email.sendList ?? "",
+      sendFrom: email.sendFrom ?? "",
+      markets: email.markets.map((market) => market.market).join(", "),
+      cultures: email.cultures.map((culture) => culture.cultureCode).join(", "),
+      assets: email.assets.map((asset) => `${asset.imagePath ?? ""}|${asset.linkTo ?? ""}`).join("\n"),
+      changeReason: "",
+    });
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      const response = await fetch(`/api/workRequest/${requestId}/emailRequest`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          emailName: form.emailName,
+          subject: form.subject,
+          sendDateYMD: form.sendDateYMD,
+          preheader: form.preheader,
+          bodyCopy: form.bodyCopy,
+          deptBilled: form.deptBilled,
+          sendList: form.sendList,
+          sendFrom: form.sendFrom,
+          markets: form.markets.split(",").map((value) => value.trim()).filter(Boolean),
+          cultures: form.cultures.split(",").map((value) => value.trim()).filter(Boolean),
+          assets: form.assets
+            .split("\n")
+            .map((line) => {
+              const [imagePath = "", linkTo = ""] = line.split("|");
+              return { imagePath: imagePath.trim(), linkTo: linkTo.trim() };
+            })
+            .filter((asset) => asset.imagePath || asset.linkTo),
+          changeReason: form.changeReason,
+        }),
+      });
+
+      if (!response.ok) throw new Error("Unable to update email campaign");
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+      setEditing(false);
+      onUpdated();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update email campaign.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold">{email.emailName}</div>
+          <div className="text-xs text-muted-foreground">Versioned updates enabled</div>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2">
+          <VersionButton
+            open={versionsOpen}
+            onToggle={() => setVersionsOpen((current) => !current)}
+          />
+          <EditActions
+            editing={editing}
+            saving={saving}
+            onEdit={() => {
+              resetForm();
+              setEditing(true);
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        </div>
+      </div>
+
+      {versionsOpen && (
+        <WorkItemVersionPanel
+          requestId={requestId}
+          entityType="email-campaign"
+          entityId={email.id}
+          onReverted={onUpdated}
+          adoUpdatesEnabled={adoUpdatesEnabled}
+        />
+      )}
+
+      {editing && (
+        <div className="rounded-md border bg-background p-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Email Name
+              </span>
+              <Input value={form.emailName} onChange={(event) => setForm((current) => ({ ...current, emailName: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Send Date
+              </span>
+              <Input type="date" value={form.sendDateYMD} onChange={(event) => setForm((current) => ({ ...current, sendDateYMD: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Subject Line
+              </span>
+              <Input value={form.subject} onChange={(event) => setForm((current) => ({ ...current, subject: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Department Billed
+              </span>
+              <Input value={form.deptBilled} onChange={(event) => setForm((current) => ({ ...current, deptBilled: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Send From
+              </span>
+              <Input value={form.sendFrom} onChange={(event) => setForm((current) => ({ ...current, sendFrom: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Markets
+              </span>
+              <Input value={form.markets} onChange={(event) => setForm((current) => ({ ...current, markets: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Cultures
+              </span>
+              <Input value={form.cultures} onChange={(event) => setForm((current) => ({ ...current, cultures: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Send List
+              </span>
+              <Input value={form.sendList} onChange={(event) => setForm((current) => ({ ...current, sendList: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Pre-header
+              </span>
+              <Textarea value={form.preheader} onChange={(event) => setForm((current) => ({ ...current, preheader: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Body Copy
+              </span>
+              <Textarea value={form.bodyCopy} onChange={(event) => setForm((current) => ({ ...current, bodyCopy: event.target.value }))} className="min-h-28" />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Assets
+              </span>
+              <Textarea value={form.assets} onChange={(event) => setForm((current) => ({ ...current, assets: event.target.value }))} placeholder="image path | link URL, one asset per line" className="min-h-24 font-mono text-xs" />
+            </label>
+            <div className="sm:col-span-2">
+              <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
+            </div>
+            <div className="sm:col-span-2">
+              <Button type="button" className="bg-primaryCol text-white" disabled={saving} onClick={save}>
+                Save version
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3">
+        <DetailField label="Email Name" value={email.emailName} />
+        <DetailField label="Subject Line" value={email.subject} />
+        {email.sendDate && <DetailField label="Send Date" value={formatDate(email.sendDate)} />}
+        {email.deptBilled && <DetailField label="Department Billed" value={email.deptBilled} />}
+        {email.sendList && <DetailField label="Send List" value={email.sendList} />}
+        {email.sendFrom && <DetailField label="Send From" value={email.sendFrom} />}
+      </dl>
+
+      {(email.markets.length > 0 || email.cultures.length > 0) && (
+        <div className="grid grid-cols-2 gap-4 pt-3 border-t">
+          {email.markets.length > 0 && (
+            <div>
+              <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Countries</dt>
+              <div className="flex flex-wrap gap-1">
+                {email.markets.map((m) => (
+                  <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">{MARKET_LABELS[m.market] ?? m.market}</span>
+                ))}
+              </div>
+            </div>
+          )}
+          {email.cultures.length > 0 && (
+            <div>
+              <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Languages</dt>
+              <div className="flex flex-wrap gap-1">
+                {email.cultures.map((c) => (
+                  <span key={c.cultureCode} className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                    {CULTURE_LABELS[c.cultureCode as CultureCode] ?? c.cultureCode}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {email.preheader && (
+        <div className="pt-3 border-t">
+          <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Pre-header</dt>
+          <dd className="text-sm">{email.preheader}</dd>
+        </div>
+      )}
+
+      {email.bodyCopy && (
+        <div className="pt-3 border-t">
+          <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Body Copy</dt>
+          <dd className="text-sm whitespace-pre-wrap leading-relaxed">{email.bodyCopy}</dd>
+        </div>
+      )}
+
+      {email.assets.length > 0 && (
+        <div className="pt-3 border-t">
+          <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Assets</dt>
+          <div className="overflow-hidden rounded-md border">
+            <table className="w-full text-xs">
+              <thead className="bg-muted/50">
+                <tr>
+                  <th className="p-2 text-left font-medium text-muted-foreground">Image Path</th>
+                  <th className="p-2 text-left font-medium text-muted-foreground">Link To</th>
+                </tr>
+              </thead>
+              <tbody>
+                {email.assets.map((a) => (
+                  <tr key={a.id} className="border-t">
+                    <td className="p-2 font-mono">{a.imagePath || "—"}</td>
+                    <td className="p-2">
+                      {a.linkTo
+                        ? <a href={a.linkTo} className="text-primaryCol hover:underline break-all">{a.linkTo}</a>
+                        : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Work item type picker (wizard empty state) ────────────────────
+
+function WorkItemPicker({
+  requestId,
+  onNavigate,
+  visibleTypeIds,
+}: {
+  requestId: string;
+  onNavigate: (href: string) => void;
+  visibleTypeIds: WorkItemTypeId[];
+}) {
+  const visibleTypeIdSet = new Set(visibleTypeIds);
+  const available = REQUEST_TYPES.filter((t) => t.available && visibleTypeIdSet.has(t.id));
+
+  return (
+    <div>
+      <div className="flex gap-3 bg-muted/40 border rounded-lg px-4 py-4 mb-6">
+        <Info className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
+        <div className="text-sm leading-relaxed text-muted-foreground">
+          <span className="font-semibold text-foreground text-base">What is a work item?</span>
+          <br />
+          A work item tells the web marketing team exactly what you need — whether that&apos;s adding
+          a product to the website, running a promotion, or creating an email. One request can have
+          multiple work items.
+        </div>
+      </div>
+
+      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
+        Select a type to get started
+      </p>
+      <div className="flex flex-col gap-3">
+        {available.length > 0 ? (
+          available.map((type) => (
+            <button
+              key={type.id}
+              onClick={() => onNavigate(type.href(requestId))}
+              className="group flex items-center gap-5 w-full rounded-xl border-2 border-primaryCol bg-primaryCol/5 p-5 text-left hover:bg-primaryCol/10 hover:shadow-md transition-all cursor-pointer"
+            >
+              <div className="shrink-0 rounded-xl bg-primaryCol p-3 group-hover:scale-105 transition-transform">
+                <type.icon className="h-7 w-7 text-white" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-bold text-base mb-1">{type.label}</p>
+                <p className="text-sm text-muted-foreground leading-relaxed">{type.plainDescription}</p>
+              </div>
+              <div className="shrink-0 flex items-center gap-1.5 rounded-lg bg-primaryCol px-4 py-2 text-sm font-semibold text-white group-hover:bg-primaryCol/90 transition-colors">
+                Get started
+                <ArrowRight className="h-4 w-4 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
+          ))
+        ) : (
+          <div className="rounded-lg border bg-muted/30 px-4 py-5 text-sm text-muted-foreground">
+            No work item types are available for your selected department.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Add item dropdown (populated state) ───────────────────────────
+
+function AddItemDropdown({
+  requestId,
+  onNavigate,
+  visibleTypeIds,
+}: {
+  requestId: string;
+  onNavigate: (href: string) => void;
+  visibleTypeIds: WorkItemTypeId[];
+}) {
+  const visibleTypeIdSet = new Set(visibleTypeIds);
+  const available = REQUEST_TYPES.filter((t) => t.available && visibleTypeIdSet.has(t.id));
+  const comingSoon = REQUEST_TYPES.filter((t) => !t.available && visibleTypeIdSet.has(t.id));
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" className="bg-primaryCol text-white">
+          <Plus className="h-3.5 w-3.5" />
+          Add item
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">Available</DropdownMenuLabel>
+        {available.length > 0 ? (
+          available.map((type) => (
+            <DropdownMenuItem key={type.id} asChild>
+              <button
+                className="flex w-full items-center gap-2 cursor-pointer"
+                onClick={() => onNavigate(type.href(requestId))}
+              >
+                <type.icon className="h-4 w-4 shrink-0" />
+                <span>{type.label}</span>
+              </button>
+            </DropdownMenuItem>
+          ))
+        ) : (
+          <DropdownMenuItem disabled>No available item types</DropdownMenuItem>
+        )}
+        {comingSoon.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">Coming soon</DropdownMenuLabel>
+            {comingSoon.map((type) => (
+              <DropdownMenuItem key={type.id} disabled className="flex items-center gap-2">
+                <type.icon className="h-4 w-4 shrink-0" />
+                <span className="flex-1">{type.label}</span>
+                <span className="text-[10px] font-semibold uppercase tracking-wide bg-muted px-1 py-0.5 rounded">
+                  Soon
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+// ── Shared field component ────────────────────────────────────────
+
+function DetailField({ label, value }: { label: string; value: string | null | undefined }) {
+  return (
+    <div>
+      <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{label}</dt>
+      <dd className="text-sm font-medium break-words">
+        {value ?? <span className="text-muted-foreground font-normal">—</span>}
+      </dd>
+    </div>
+  );
+}

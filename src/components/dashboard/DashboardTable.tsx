@@ -2,9 +2,17 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { WorkRequest } from "@prisma/client";
 import Link from "next/link";
-import { ArrowRight, Plus, Search, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Clock3,
+  FileText,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import { DataTable } from "./data-table";
 import { columns } from "./columns";
 import { Button } from "@/components/ui/button";
@@ -12,6 +20,8 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/dateUtils";
+import { RequestStatusBadge } from "./requestStatus";
+import type { DashboardRequest } from "./types";
 
 const PAGE_SIZE = 25;
 
@@ -53,14 +63,18 @@ function matchesDueDateFilter(
 function MobileRequestCard({
   row,
   onOpen,
+  onPrefetch,
 }: {
-  row: WorkRequest;
+  row: DashboardRequest;
   onOpen: () => void;
+  onPrefetch: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onOpen}
+      onFocus={onPrefetch}
+      onMouseEnter={onPrefetch}
       className="rounded-md border bg-card p-4 text-left shadow-xs transition-colors hover:border-primaryCol/50 hover:bg-muted/30"
     >
       <div className="flex items-start justify-between gap-3">
@@ -79,6 +93,31 @@ function MobileRequestCard({
       </div>
 
       <div className="mt-4 grid gap-2 text-sm">
+        <div>
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Status
+          </span>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <RequestStatusBadge status={row.displayStatus} />
+            {row.pendingSyncCount > 0 && (
+              <span className="text-xs text-amber-700">
+                {row.pendingSyncCount} pending update{row.pendingSyncCount === 1 ? "" : "s"}
+              </span>
+            )}
+          </div>
+        </div>
+        <div>
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Work Items
+          </span>
+          <p>{row.itemSummary}</p>
+        </div>
+        <div>
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Last Activity
+          </span>
+          <p>{row.lastActivity ? row.lastActivity.title : "No activity yet"}</p>
+        </div>
         <div>
           <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Requester
@@ -102,7 +141,104 @@ function MobileRequestCard({
   );
 }
 
-export function DashboardTable({ data }: { data: WorkRequest[] }) {
+function getDashboardMetrics(data: DashboardRequest[]) {
+  const now = new Date();
+  const weekOut = new Date(now);
+  weekOut.setDate(now.getDate() + 7);
+
+  return {
+    total: data.length,
+    draft: data.filter((row) => row.submissionStatus === "DRAFT").length,
+    pendingAutomation: data.filter((row) => row.submissionStatus === "PENDING_AUTOMATION").length,
+    submitted: data.filter((row) => row.submissionStatus === "SUBMITTED").length,
+    pendingSync: data.filter((row) => row.pendingSyncCount > 0).length,
+    dueSoon: data.filter((row) => {
+      if (!row.dueDate) return false;
+      const due = new Date(row.dueDate);
+      return due >= now && due <= weekOut;
+    }).length,
+  };
+}
+
+function DashboardSummaryStrip({ data }: { data: DashboardRequest[] }) {
+  const metrics = getDashboardMetrics(data);
+  const cards = [
+    {
+      label: "Total requests",
+      value: metrics.total,
+      detail: "All active work requests",
+      icon: FileText,
+      tone: "default",
+    },
+    {
+      label: "Draft",
+      value: metrics.draft,
+      detail: "Not yet submitted",
+      icon: Clock3,
+      tone: "default",
+    },
+    {
+      label: "Pending automation",
+      value: metrics.pendingAutomation,
+      detail: "Waiting on Flow setup",
+      icon: AlertTriangle,
+      tone: "warning",
+    },
+    {
+      label: "Pending sync",
+      value: metrics.pendingSync,
+      detail: "Updates need ADO submit",
+      icon: AlertTriangle,
+      tone: "warning",
+    },
+    {
+      label: "Submitted",
+      value: metrics.submitted,
+      detail: "Created in ADO",
+      icon: CheckCircle2,
+      tone: "success",
+    },
+    {
+      label: "Due soon",
+      value: metrics.dueSoon,
+      detail: "Due in the next 7 days",
+      icon: Clock3,
+      tone: "default",
+    },
+  ];
+
+  return (
+    <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+      {cards.map((card) => (
+        <div
+          key={card.label}
+          className={cn(
+            "rounded-md border bg-background px-4 py-3",
+            card.tone === "warning" && card.value > 0 && "border-amber-500/30 bg-amber-50",
+            card.tone === "success" && card.value > 0 && "border-primaryCol/20 bg-primaryCol/5"
+          )}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {card.label}
+            </span>
+            <card.icon
+              className={cn(
+                "h-4 w-4 text-muted-foreground",
+                card.tone === "warning" && card.value > 0 && "text-amber-700",
+                card.tone === "success" && card.value > 0 && "text-primaryCol"
+              )}
+            />
+          </div>
+          <div className="mt-2 text-2xl font-semibold leading-none">{card.value}</div>
+          <div className="mt-1 text-xs text-muted-foreground">{card.detail}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function DashboardTable({ data }: { data: DashboardRequest[] }) {
   const router = useRouter();
 
   const [search, setSearch] = useState("");
@@ -119,9 +255,12 @@ export function DashboardTable({ data }: { data: WorkRequest[] }) {
     return data.filter((row) => {
       const matchesSearch =
         q === "" ||
+        String(row.id).includes(q) ||
         row.title?.toLowerCase().includes(q) ||
         row.requesterName?.toLowerCase().includes(q) ||
-        row.requesterEmail?.toLowerCase().includes(q);
+        row.requesterEmail?.toLowerCase().includes(q) ||
+        row.itemSummary.toLowerCase().includes(q) ||
+        row.lastActivity?.title.toLowerCase().includes(q);
 
       const matchesRequester =
         r === "" || row.requesterName?.toLowerCase().includes(r);
@@ -242,6 +381,17 @@ export function DashboardTable({ data }: { data: WorkRequest[] }) {
           </Button>
         </div>
 
+        <DashboardSummaryStrip data={data} />
+
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-semibold">Recent work requests</h3>
+            <p className="text-xs text-muted-foreground">
+              Sorted by newest request first. Use the left filters to narrow the queue.
+            </p>
+          </div>
+        </div>
+
         <div className="md:hidden">
           <div className="flex flex-col gap-3">
             {visible.length ? (
@@ -250,6 +400,7 @@ export function DashboardTable({ data }: { data: WorkRequest[] }) {
                   key={row.id}
                   row={row}
                   onOpen={() => router.push(`/workRequest/${row.id}`)}
+                  onPrefetch={() => router.prefetch(`/workRequest/${row.id}`)}
                 />
               ))
             ) : (
@@ -265,6 +416,7 @@ export function DashboardTable({ data }: { data: WorkRequest[] }) {
             columns={columns}
             data={visible}
             onRowClick={(row) => router.push(`/workRequest/${row.id}`)}
+            onRowPrefetch={(row) => router.prefetch(`/workRequest/${row.id}`)}
           />
         </div>
 

@@ -2,6 +2,7 @@ import { ModeToggle } from "../ui/themeswitch";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { LayoutDashboard } from "lucide-react";
+import { UserProfileMenu } from "@/components/global/UserProfileMenu";
 
 export default function NavBar() {
   return (
@@ -19,6 +20,7 @@ export default function NavBar() {
         <Button variant="ghost" size="sm" asChild>
           <Link href="/">Dashboard</Link>
         </Button>
+        <UserProfileMenu />
         <ModeToggle />
       </div>
     </nav>

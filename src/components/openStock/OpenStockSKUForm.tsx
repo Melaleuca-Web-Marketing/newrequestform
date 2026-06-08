@@ -18,13 +18,13 @@ import {
   SelectItem,
   SelectValue,
 } from "../ui/select";
-import { useForm, SubmitHandler, Controller, useWatch } from "react-hook-form";
+import { useForm, SubmitHandler, SubmitErrorHandler, Controller, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { OpenStockSKUFormSchema, OpenStockSKUFormData } from "./OpenStockTypes";
 import { toTitleCase } from "@/lib/textUtils";
 import { DatePicker } from "@/components/ui/datepicker";
 import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
-import { Check, ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
+import { AlertCircle, Check, ChevronLeft, ChevronRight, Loader2, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /* ── Wizard steps ────────────────────────────────────────────────────────── */
@@ -49,13 +49,13 @@ const STEPS: {
   {
     label: "Descriptions",
     subtitle: "Copy that appears on the product page.",
-    hint: "The tagline is a short sentence shown near the top of the product page. The full description supports rich formatting — use bullet lists, bold, and italics to highlight key features.",
+    hint: "The short description is shown near the top of the product page. The Text Long Description supports rich formatting — use bullet lists, bold, and italics to highlight key features.",
     validateFields: ["shortDescriptionenUS", "longDescription"],
   },
   {
     label: "Pricing",
     subtitle: "Market-specific pricing and availability.",
-    hint: "All fields are optional — leave any blank if it doesn't apply. Package size controls how the size displays on the page (e.g. '8 fl oz'). Member Savings is the discount amount shown at checkout.",
+    hint: "All fields are optional — leave any blank if it doesn't apply. Unit of Measure controls how the size displays on the page (e.g. '8 fl oz'). Savings Amount is the discount amount shown at checkout.",
     validateFields: [],
   },
   {
@@ -67,7 +67,7 @@ const STEPS: {
   {
     label: "Finalize",
     subtitle: "Review optional settings before saving.",
-    hint: "A stamp adds a small badge next to the product name on the page. The off-sale message is displayed when this product runs out of stock.",
+    hint: "A stamp adds a small label next to the product name on the page. Off Sale Messaging is displayed when this product runs out of stock.",
     validateFields: [],
   },
 ];
@@ -210,11 +210,13 @@ function MarketDetailBlock({
   control,
   register,
   watch,
+  setValue,
 }: {
   culture: string;
   control: ReturnType<typeof useForm<OpenStockSKUFormData>>["control"];
   register: ReturnType<typeof useForm<OpenStockSKUFormData>>["register"];
   watch: ReturnType<typeof useForm<OpenStockSKUFormData>>["watch"];
+  setValue: ReturnType<typeof useForm<OpenStockSKUFormData>>["setValue"];
 }) {
   const country = countries.find((c) => c.cultureCode === culture);
   const uomValueField = `unitOfMeasureValue${culture}` as keyof OpenStockSKUFormData;
@@ -227,6 +229,10 @@ function MarketDetailBlock({
   const uomTitle = watch(uomTitleField) as string | undefined;
   const uomPreview = [uomValue, uomTitle].filter(Boolean).join(" ");
   const currencyCode = country?.currency ?? "";
+  const [customUom, setCustomUom] = useState(
+    Boolean(uomTitle && !UNIT_OF_MEASURE_TITLES.includes(uomTitle))
+  );
+  const [ongoing, setOngoing] = useState(false);
 
   return (
     <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
@@ -244,9 +250,9 @@ function MarketDetailBlock({
         <span className="text-xs text-muted-foreground">{currencyCode}</span>
       </div>
 
-      {/* Package size */}
+      {/* Unit of measure */}
       <div>
-        <FieldLabel optional>Package Size</FieldLabel>
+        <FieldLabel optional>Unit of Measure</FieldLabel>
         <p className="text-xs text-muted-foreground mb-2">
           How the size displays on the page — e.g.,{" "}
           <span className="font-medium">8 fl oz</span> or{" "}
@@ -265,8 +271,16 @@ function MarketDetailBlock({
               defaultValue=""
               render={({ field }) => (
                 <Select
-                  value={(field.value ?? "") as string}
-                  onValueChange={field.onChange}
+                  value={customUom ? "__custom" : ((field.value ?? "") as string)}
+                  onValueChange={(value) => {
+                    if (value === "__custom") {
+                      setCustomUom(true);
+                      field.onChange("");
+                      return;
+                    }
+                    setCustomUom(false);
+                    field.onChange(value);
+                  }}
                 >
                   <SelectTrigger className="w-32 text-sm">
                     <SelectValue placeholder="unit" />
@@ -275,11 +289,19 @@ function MarketDetailBlock({
                     {UNIT_OF_MEASURE_TITLES.map((u) => (
                       <SelectItem key={u} value={u}>{u}</SelectItem>
                     ))}
+                    <SelectItem value="__custom">Custom...</SelectItem>
                   </SelectContent>
                 </Select>
               )}
             />
           </div>
+          {customUom && (
+            <Input
+              className="w-36 text-sm"
+              placeholder="Custom unit"
+              {...register(uomTitleField)}
+            />
+          )}
           {uomPreview && (
             <span className="text-xs text-muted-foreground bg-background border rounded px-2 py-1">
               Shows as:{" "}
@@ -291,7 +313,7 @@ function MarketDetailBlock({
 
       {/* Savings */}
       <div>
-        <FieldLabel optional>Member Savings</FieldLabel>
+        <FieldLabel optional>Savings Amount</FieldLabel>
         <div className="flex items-center gap-1.5">
           <span className="text-sm text-muted-foreground">$</span>
           <Input
@@ -308,10 +330,25 @@ function MarketDetailBlock({
 
       {/* Sale dates */}
       <div>
-        <FieldLabel optional>Sale Window</FieldLabel>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <FieldLabel optional>On Sale Start / End</FieldLabel>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+            <Switch
+              checked={ongoing}
+              onCheckedChange={(checked) => {
+                setOngoing(checked);
+                if (checked) {
+                  setValue(offSaleField, "", { shouldValidate: true });
+                }
+              }}
+              className="scale-75"
+            />
+            Ongoing
+          </label>
+        </div>
+        <div className={cn("grid gap-3", ongoing ? "grid-cols-1" : "grid-cols-2")}>
           <div>
-            <p className="text-xs text-muted-foreground mb-1">On sale from</p>
+            <p className="text-xs text-muted-foreground mb-1">On sale start</p>
             <Controller
               control={control}
               name={onSaleField}
@@ -323,19 +360,21 @@ function MarketDetailBlock({
               )}
             />
           </div>
-          <div>
-            <p className="text-xs text-muted-foreground mb-1">Off sale after</p>
-            <Controller
-              control={control}
-              name={offSaleField}
-              render={({ field }) => (
-                <DatePicker
-                  date={field.value ? new Date(field.value as string) : undefined}
-                  setDate={(d) => field.onChange(d ? d.toISOString().slice(0, 10) : "")}
-                />
-              )}
-            />
-          </div>
+          {!ongoing && (
+            <div>
+              <p className="text-xs text-muted-foreground mb-1">On sale end</p>
+              <Controller
+                control={control}
+                name={offSaleField}
+                render={({ field }) => (
+                  <DatePicker
+                    date={field.value ? new Date(field.value as string) : undefined}
+                    setDate={(d) => field.onChange(d ? d.toISOString().slice(0, 10) : "")}
+                  />
+                )}
+              />
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -385,8 +424,10 @@ export default function OpenStockSKUForm({
   const cultures = watch("cultures") || [];
   const [recommendedProducts, setRecommendedProducts] = useState<string[]>([]);
   const [accessories, setAccessories] = useState<string[]>([]);
-  const [separateCATagline, setSeparateCATagline] = useState(false);
+  const [separateCAShortDescription, setSeparateCAShortDescription] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
 
   const watchedValues = useWatch({ control });
   useEffect(() => {
@@ -397,6 +438,8 @@ export default function OpenStockSKUForm({
 
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = async (data) => {
     setSubmitting(true);
+    setSaveState("saving");
+    setSaveMessage("Saving this SKU to the work request...");
     try {
       const res = await fetch(`/api/workRequest/${workRequestId}/openStock`, {
         method: "POST",
@@ -407,12 +450,30 @@ export default function OpenStockSKUForm({
         const json = await res.json().catch(() => ({}));
         throw new Error(json.message || `HTTP ${res.status}`);
       }
+      setSaveState("saved");
+      setSaveMessage("SKU saved. Returning to the work request...");
+      toast.success("SKU saved.");
       router.push(`/workRequest/${workRequestId}`);
     } catch (e: unknown) {
-      toast.error((e as Error)?.message || "Failed to save SKU.");
+      const message = (e as Error)?.message || "Failed to save SKU.";
+      setSaveState("error");
+      setSaveMessage(message);
+      toast.error(message);
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const onInvalid: SubmitErrorHandler<OpenStockSKUFormData> = (formErrors) => {
+    const errorKeys = Object.keys(formErrors) as (keyof OpenStockSKUFormData)[];
+    const firstStepWithError = STEPS.findIndex((wizardStep) =>
+      wizardStep.validateFields.some((field) => errorKeys.includes(field))
+    );
+    if (firstStepWithError >= 0) setStep(firstStepWithError);
+
+    setSaveState("error");
+    setSaveMessage("Some required fields need attention before this SKU can be saved.");
+    toast.error("Some required fields need attention before saving.");
   };
 
   async function advance() {
@@ -440,7 +501,7 @@ export default function OpenStockSKUForm({
 
   return (
     <form
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={handleSubmit(onSubmit, onInvalid)}
       onFocus={handleFormFocus}
       onBlur={handleFormBlur}
       className="flex min-w-0 flex-col"
@@ -528,34 +589,34 @@ export default function OpenStockSKUForm({
           <div className="space-y-5">
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <FieldLabel>Tagline</FieldLabel>
+                <FieldLabel>Short Description</FieldLabel>
                 {bothUSandCA && (
                   <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
                     <Switch
-                      checked={separateCATagline}
-                      onCheckedChange={setSeparateCATagline}
+                      checked={separateCAShortDescription}
+                      onCheckedChange={setSeparateCAShortDescription}
                       className="scale-75"
                     />
-                    Different tagline for Canada
+                    Different short description for Canada
                   </label>
                 )}
               </div>
-              {separateCATagline && bothUSandCA && (
+              {separateCAShortDescription && bothUSandCA && (
                 <p className="text-xs font-medium text-muted-foreground mb-1">United States</p>
               )}
               <Textarea
                 className="min-h-20 text-sm"
                 placeholder="e.g. Restore, replenish, and rejuvenate your skin's moisture."
-                {...register("shortDescriptionenUS", { required: "Tagline is required" })}
+                {...register("shortDescriptionenUS", { required: "Short description is required" })}
               />
               <FieldError message={errors.shortDescriptionenUS?.message} />
 
-              {separateCATagline && bothUSandCA && (
+              {separateCAShortDescription && bothUSandCA && (
                 <div className="mt-3">
                   <p className="text-xs font-medium text-muted-foreground mb-1">Canada</p>
                   <Textarea
                     className="min-h-20 text-sm"
-                    placeholder="Canadian tagline (if different)"
+                    placeholder="Canadian short description (if different)"
                     {...register("shortDescriptionenCA")}
                   />
                 </div>
@@ -563,11 +624,11 @@ export default function OpenStockSKUForm({
             </div>
 
             <div>
-              <FieldLabel>Full Description</FieldLabel>
+              <FieldLabel>Text Long Description</FieldLabel>
               <Controller
                 control={control}
                 name="longDescription"
-                rules={{ required: "Full description is required" }}
+                rules={{ required: "Text Long Description is required" }}
                 render={({ field }) => (
                   <RichTextEditor
                     value={field.value ?? ""}
@@ -594,6 +655,7 @@ export default function OpenStockSKUForm({
                   control={control}
                   register={register}
                   watch={watch}
+                  setValue={setValue}
                 />
               ))}
             </div>
@@ -637,7 +699,7 @@ export default function OpenStockSKUForm({
           <div className="space-y-5">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div data-field="stamp">
-                <FieldLabel optional>Badge / Stamp</FieldLabel>
+                <FieldLabel optional>Stamp</FieldLabel>
                 <p className="text-xs text-muted-foreground mb-1.5">
                   Small label shown near the product title.
                 </p>
@@ -659,7 +721,7 @@ export default function OpenStockSKUForm({
               </div>
 
               <div data-field="offSaleMessage">
-                <FieldLabel optional>When It Sells Out</FieldLabel>
+                <FieldLabel optional>Off Sale Messaging</FieldLabel>
                 <p className="text-xs text-muted-foreground mb-1.5">
                   Message shown when stock is unavailable.
                 </p>
@@ -680,28 +742,35 @@ export default function OpenStockSKUForm({
                 </Select>
               </div>
             </div>
-
-            <div className="pt-2 border-t">
-              <FieldLabel optional>Related Work Request #</FieldLabel>
-              <Input
-                className="max-w-xs"
-                placeholder="e.g. 1042"
-                {...register("pdpWorkRequest")}
-              />
-              <p className="text-xs text-muted-foreground mt-1.5">
-                Work Request number for an associated PDP build or update.
-              </p>
-            </div>
           </div>
         )}
       </div>
 
       {/* ── Navigation footer ─────────────────────────────────────────────── */}
+      {saveMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            "mt-4 flex items-start gap-2 rounded-lg border px-4 py-3 text-sm",
+            saveState === "saving" && "border-primaryCol/25 bg-primaryCol/5 text-primaryCol",
+            saveState === "saved" && "border-primaryCol/25 bg-primaryCol/5 text-primaryCol",
+            saveState === "error" && "border-destructive/25 bg-destructive/10 text-destructive"
+          )}
+        >
+          {saveState === "saving" && <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />}
+          {saveState === "saved" && <Check className="mt-0.5 h-4 w-4 shrink-0" />}
+          {saveState === "error" && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+          <span>{saveMessage}</span>
+        </div>
+      )}
+
       <div className="mt-4 flex flex-col gap-3 rounded-xl bg-primaryCol px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <Button
           type="button"
           variant="ghost"
           className="gap-1 text-white hover:bg-white/10 hover:text-white"
+          disabled={submitting}
           onClick={
             step === 0
               ? () => router.push(`/workRequest/${workRequestId}`)
@@ -727,6 +796,7 @@ export default function OpenStockSKUForm({
             <Button
               type="button"
               onClick={advance}
+              disabled={submitting}
               className="bg-white text-primaryCol hover:bg-white/90 gap-1 font-semibold"
             >
               Next
@@ -736,7 +806,7 @@ export default function OpenStockSKUForm({
             <Button
               type="submit"
               disabled={submitting}
-              className="bg-white text-primaryCol hover:bg-white/90 font-semibold"
+              className="gap-2 bg-white text-primaryCol hover:bg-white/90 font-semibold"
             >
               {submitting ? "Saving…" : "Save SKU"}
             </Button>

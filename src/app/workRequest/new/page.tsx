@@ -12,7 +12,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Select,
@@ -35,6 +35,7 @@ import {
   FileText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 
 // ── Steps sidebar ─────────────────────────────────────────────────
 
@@ -148,6 +149,7 @@ function ProcessSidebar() {
 
 export default function NewWorkRequest() {
   const router = useRouter();
+  const { loaded: profileLoaded, profile } = useUserProfilePreferences();
 
   const {
     register,
@@ -155,10 +157,23 @@ export default function NewWorkRequest() {
     control,
     watch,
     setValue,
+    getValues,
     formState: { errors },
   } = useForm<WorkRequestFormData>();
 
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!profileLoaded) return;
+
+    if (profile.name && !getValues("requesterName")) {
+      setValue("requesterName", profile.name);
+    }
+
+    if (profile.email && !getValues("requesterEmail")) {
+      setValue("requesterEmail", profile.email);
+    }
+  }, [getValues, profile.email, profile.name, profileLoaded, setValue]);
 
   const onSubmit: SubmitHandler<WorkRequestFormData> = async (data) => {
     setSaving(true);

@@ -1,6 +1,8 @@
 import prisma from "../../../../../../lib/prisma";
 import { NextResponse } from "next/server";
 import type { Culture, Stamp, OffSaleMessage } from "@prisma/client";
+import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import { createWorkItemRevision } from "@/lib/workItemRevisions";
 
 export async function GET(
   request: Request,
@@ -78,7 +80,7 @@ export async function POST(
 
     const openStock = await prisma.$transaction(async (tx) => {
       const item = await tx.workRequestItem.create({ data: { workRequestId } });
-      return tx.openStock.create({
+      const created = await tx.openStock.create({
         data: {
           sku: data.skuNumber as string,
           stamp: (data.stamp as Stamp | undefined) || null,
@@ -99,7 +101,43 @@ export async function POST(
               .map((s) => ({ accessorySku: s })),
           },
         },
+        include: {
+          content: true,
+          accessories: true,
+          recommendedProducts: true,
+        },
       });
+
+      const revision = await createWorkItemRevision(
+        {
+          workRequestId,
+          entityType: "open-stock-sku",
+          entityId: created.id,
+          snapshot: created,
+          changeReason: "Initial Open Stock SKU",
+        },
+        tx
+      );
+
+      await logWorkRequestActivity(
+        {
+          workRequestId,
+          action: "work-item.created",
+          entityType: "open-stock-sku",
+          entityId: created.id,
+          title: "Open Stock SKU added",
+          description: String(data.skuNumber),
+          metadata: {
+            sku: data.skuNumber,
+            productName: data.productName,
+            cultures,
+            version: revision.version,
+          },
+        },
+        tx
+      );
+
+      return created;
     });
 
     return NextResponse.json(openStock, { status: 201 });

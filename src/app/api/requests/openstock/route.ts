@@ -1,5 +1,7 @@
 import prisma from "../../../../../lib/prisma";
 import { NextResponse } from "next/server";
+import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import { createWorkItemRevision } from "@/lib/workItemRevisions";
 
 export async function POST(request: Request) {
   try {
@@ -44,29 +46,67 @@ export async function POST(request: Request) {
       }
     );
 
-    const newOpenStock = await prisma.openStock.create({
-      data: {
-        sku: body.data.skuNumber,
-        stamp: body.data.stamp,
-        offSaleMessage: body.data.offSaleMessage,
-        pdpWorkRequest: body.data.pdpWorkRequest || null,
-        status: "NEW",
-        notes: body.data.notes || "",
-        content: {
-          create: cultureContext,
-        },
-        recommendedProducts: {
-          create: newOpenStockRecommended,
-        },
-        accessories: {
-          create: newOpenStockAccessories,
-        },
-        workRequestItem: {
-          create: {
-            workRequestId: body.workRequestNumber,
+    const newOpenStock = await prisma.$transaction(async (tx) => {
+      const created = await tx.openStock.create({
+        data: {
+          sku: body.data.skuNumber,
+          stamp: body.data.stamp,
+          offSaleMessage: body.data.offSaleMessage,
+          pdpWorkRequest: body.data.pdpWorkRequest || null,
+          status: "NEW",
+          notes: body.data.notes || "",
+          content: {
+            create: cultureContext,
+          },
+          recommendedProducts: {
+            create: newOpenStockRecommended,
+          },
+          accessories: {
+            create: newOpenStockAccessories,
+          },
+          workRequestItem: {
+            create: {
+              workRequestId: body.workRequestNumber,
+            },
           },
         },
-      },
+        include: {
+          content: true,
+          accessories: true,
+          recommendedProducts: true,
+        },
+      });
+
+      const revision = await createWorkItemRevision(
+        {
+          workRequestId: Number(body.workRequestNumber),
+          entityType: "open-stock-sku",
+          entityId: created.id,
+          snapshot: created,
+          changeReason: "Initial Open Stock SKU",
+        },
+        tx
+      );
+
+      await logWorkRequestActivity(
+        {
+          workRequestId: Number(body.workRequestNumber),
+          action: "work-item.created",
+          entityType: "open-stock-sku",
+          entityId: created.id,
+          title: "Open Stock SKU added",
+          description: String(body.data.skuNumber),
+          metadata: {
+            sku: body.data.skuNumber,
+            productName: body.data.productName,
+            cultures: body.data.cultures || [],
+            version: revision.version,
+          },
+        },
+        tx
+      );
+
+      return created;
     });
 
     return NextResponse.json(
@@ -83,14 +123,73 @@ export async function PUT(request: Request) {
   try {
     const data = await request.json();
 
-    const update = await prisma.openStock.update({
-      where: {
-        id: data.id,
-      },
-      data: {
-        status: data.status,
-      },
+    const update = await prisma.$transaction(async (tx) => {
+      const existing = await tx.openStock.findUnique({
+        where: {
+          id: data.id,
+        },
+        include: {
+          workRequestItem: true,
+          content: true,
+          accessories: true,
+          recommendedProducts: true,
+        },
+      });
+
+      if (!existing) return null;
+
+      const updated = await tx.openStock.update({
+        where: {
+          id: data.id,
+        },
+        data: {
+          status: data.status,
+        },
+        include: {
+          workRequestItem: true,
+        },
+      });
+
+      const revision = updated.workRequestItem
+        ? await createWorkItemRevision(
+            {
+              workRequestId: updated.workRequestItem.workRequestId,
+              entityType: "open-stock-sku",
+              entityId: updated.id,
+              snapshot: updated,
+              changeReason: "Status changed",
+            },
+            tx
+          )
+        : null;
+
+      if (updated.workRequestItem) {
+        await logWorkRequestActivity(
+          {
+            workRequestId: updated.workRequestItem.workRequestId,
+            action: "work-item.status-changed",
+            entityType: "open-stock-sku",
+            entityId: updated.id,
+            title: "Open Stock status changed",
+            description: `${updated.sku} moved to ${updated.status}`,
+            metadata: {
+              sku: updated.sku,
+              status: updated.status,
+              version: revision?.version,
+            },
+          },
+          tx
+        );
+      }
+
+      return updated;
     });
+
+    if (!update) {
+      return new NextResponse(JSON.stringify({ message: "Not found" }), {
+        status: 404,
+      });
+    }
 
     return new NextResponse(JSON.stringify(update), { status: 200 });
   } catch (error) {

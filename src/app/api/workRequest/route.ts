@@ -1,5 +1,7 @@
 import prisma from "../../../../lib/prisma";
 import { NextResponse } from "next/server";
+import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import { createWorkItemRevision } from "@/lib/workItemRevisions";
 
 type CreateWorkRequestPayload = {
   data?: {
@@ -36,19 +38,51 @@ export async function POST(request: Request) {
       );
     }
 
-    const createdRequest = await prisma.workRequest.create({
-      data: {
-        title: data.title?.trim() ? data.title.trim() : null,
-        requesterName: data.requesterName.trim(),
-        requesterEmail: data.requesterEmail.trim(),
-        dueDate: parseOptionalDate(data.mandatoryDate),
-        notes: data.notes?.trim() ? data.notes.trim() : null,
-        adoRequest: data.adoRequest?.trim() ? data.adoRequest.trim() : null,
-        userStory: data.userStory?.trim() ? data.userStory.trim() : null,
-      },
-      select: {
-        id: true,
-      },
+    const requesterName = data.requesterName.trim();
+    const requesterEmail = data.requesterEmail.trim();
+
+    const createdRequest = await prisma.$transaction(async (tx) => {
+      const created = await tx.workRequest.create({
+        data: {
+          title: data.title?.trim() ? data.title.trim() : null,
+          requesterName,
+          requesterEmail,
+          dueDate: parseOptionalDate(data.mandatoryDate),
+          notes: data.notes?.trim() ? data.notes.trim() : null,
+          adoRequest: data.adoRequest?.trim() ? data.adoRequest.trim() : null,
+          userStory: data.userStory?.trim() ? data.userStory.trim() : null,
+        },
+      });
+
+      const revision = await createWorkItemRevision(
+        {
+          workRequestId: created.id,
+          entityType: "request-details",
+          entityId: created.id,
+          snapshot: created,
+          changeReason: "Initial request details",
+          createdByName: requesterName,
+          createdByEmail: requesterEmail,
+        },
+        tx
+      );
+
+      await logWorkRequestActivity(
+        {
+          workRequestId: created.id,
+          action: "request.created",
+          entityType: "request-details",
+          entityId: created.id,
+          title: "Request details set",
+          description: data.title?.trim() || "Initial request details were set.",
+          actorName: requesterName,
+          actorEmail: requesterEmail,
+          metadata: { version: revision.version },
+        },
+        tx
+      );
+
+      return { id: created.id };
     });
 
     return NextResponse.json(createdRequest, { status: 201 });

@@ -4,6 +4,8 @@ import { NextResponse } from "next/server";
 import prisma from "../../../../../../lib/prisma";
 import { promises as fs } from "fs";
 import path from "path";
+import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import { createWorkItemRevision } from "@/lib/workItemRevisions";
 
 export async function GET(
   _req: Request,
@@ -56,15 +58,48 @@ export async function POST(
     const outPath = path.join(uploadDir, outName);
     await fs.writeFile(outPath, buffer);
 
-    const rec = await prisma.promotionUpload.create({
-      data: {
-        workRequestId,
-        kind: kind as "INCREMENTAL_PROMO",
-        fileName: file.name,
-        mimeType: file.type || "application/octet-stream",
-        sizeBytes: buffer.length,
-        storagePath: outPath,
-      },
+    const rec = await prisma.$transaction(async (tx) => {
+      const upload = await tx.promotionUpload.create({
+        data: {
+          workRequestId,
+          kind: kind as "INCREMENTAL_PROMO",
+          fileName: file.name,
+          mimeType: file.type || "application/octet-stream",
+          sizeBytes: buffer.length,
+          storagePath: outPath,
+        },
+      });
+
+      const revision = await createWorkItemRevision(
+        {
+          workRequestId,
+          entityType: "upload-promo",
+          entityId: upload.id,
+          snapshot: upload,
+          changeReason: "Initial promo upload",
+        },
+        tx
+      );
+
+      await logWorkRequestActivity(
+        {
+          workRequestId,
+          action: "work-item.created",
+          entityType: "upload-promo",
+          entityId: upload.id,
+          title: "Incremental promo uploaded",
+          description: upload.fileName,
+          metadata: {
+            kind: upload.kind,
+            fileName: upload.fileName,
+            sizeBytes: upload.sizeBytes,
+            version: revision.version,
+          },
+        },
+        tx
+      );
+
+      return upload;
     });
 
     return NextResponse.json({ ok: true, upload: rec }, { status: 201 });

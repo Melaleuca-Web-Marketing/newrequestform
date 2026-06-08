@@ -30,6 +30,23 @@ enum SubmissionStatus {
   COMPLETE
 }
 
+enum WorkRequestSubmissionStatus {
+  DRAFT
+  READY_TO_SUBMIT
+  SUBMITTING
+  PENDING_AUTOMATION
+  SUBMITTED
+  SUBMISSION_FAILED
+  CANCELLED
+}
+
+enum AdoSyncStatus {
+  PENDING_AUTOMATION
+  SYNCING
+  SYNCED
+  FAILED
+}
+
 enum Country {
   ALL_COUNTRIES
   ALL_COUNTRIES_EXCLUDING_CHINA
@@ -97,15 +114,82 @@ model WorkRequest {
   notes            String?
   adoRequest       String?
   userStory        String?
+  submissionStatus WorkRequestSubmissionStatus @default(DRAFT)
+  submittedAt      DateTime?
+  submissionError  String?
+  powerAutomateRunId String?
+  adoWorkRequestId String?
+  adoWorkRequestUrl String?
   workRequestItems WorkRequestItem[]
   coupons          Coupon[]
   promoUploads     PromotionUpload[]
   emailRequest     EmailRequest?
+  activities       WorkRequestActivity[]
+  revisions        WorkItemRevision[]
+  revisionSyncs    WorkRequestRevisionSync[]
 
   @@index([dueDate])
+  @@index([submissionStatus])
+}
+
+model WorkRequestActivity {
+  id             Int         @id @default(autoincrement())
+  workRequestId  Int
+  workRequest    WorkRequest @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  createdAt      DateTime    @default(now())
+  actorName      String?
+  actorEmail     String?
+  action         String
+  entityType     String
+  entityId       String?
+  title          String
+  description    String?
+  metadataJson   String?
+
+  @@index([workRequestId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action])
+}
+
+model WorkItemRevision {
+  id             Int         @id @default(autoincrement())
+  workRequestId  Int
+  workRequest    WorkRequest @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  entityType     String
+  entityId       String
+  version        Int
+  snapshotJson   String
+  changeReason   String?
+  createdAt      DateTime    @default(now())
+  createdByName  String?
+  createdByEmail String?
+  syncs          WorkRequestRevisionSync[]
+
+  @@unique([entityType, entityId, version])
+  @@index([workRequestId, createdAt])
+  @@index([entityType, entityId])
 }
 
 // ── Coupon / Promo ────────────────────────────────────────────────
+
+model WorkRequestRevisionSync {
+  id                 Int              @id @default(autoincrement())
+  workRequestId      Int
+  workRequest        WorkRequest      @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  revisionId         Int
+  revision           WorkItemRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  status             AdoSyncStatus    @default(PENDING_AUTOMATION)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  syncedAt           DateTime?
+  error              String?
+  powerAutomateRunId String?
+  adoWorkRequestId   String?
+
+  @@unique([revisionId])
+  @@index([workRequestId, status])
+  @@index([createdAt])
+}
 
 model Coupon {
   id            Int               @id @default(autoincrement())

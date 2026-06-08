@@ -1,0 +1,360 @@
+import { NextResponse } from "next/server";
+import type { Culture, Market, OffSaleMessage, PromotionKind, Stamp } from "@prisma/client";
+import prisma from "../../../../../../../../lib/prisma";
+import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import { createWorkItemRevision } from "@/lib/workItemRevisions";
+
+type SnapshotRecord = Record<string, unknown>;
+
+const MARKETS = new Set(["US", "CA", "MX", "GB", "IE", "NL", "DE", "PL", "LT"]);
+const PROMOTION_KINDS = new Set(["INCREMENTAL_PROMO"]);
+const STAMPS = new Set(["NONE", "NEW", "LIMITED_TIME"]);
+const OFF_SALE_MESSAGES = new Set(["NOT_AVAILABLE", "LIMITED_TIME"]);
+
+function parseSnapshot(value: string): SnapshotRecord {
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === "object" ? (parsed as SnapshotRecord) : {};
+  } catch {
+    return {};
+  }
+}
+
+function text(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function nullableText(value: unknown) {
+  const cleaned = text(value);
+  return cleaned ? cleaned : null;
+}
+
+function list(value: unknown) {
+  return Array.isArray(value) ? value.filter((entry) => entry && typeof entry === "object") as SnapshotRecord[] : [];
+}
+
+function dateOrNull(value: unknown) {
+  if (typeof value !== "string" || !value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export async function POST(
+  _request: Request,
+  { params }: { params: Promise<{ id: string; revisionId: string }> }
+) {
+  try {
+    const { id, revisionId } = await params;
+    const workRequestId = Number(id);
+    const targetRevisionId = Number(revisionId);
+
+    if (!Number.isInteger(workRequestId) || workRequestId <= 0 || !Number.isInteger(targetRevisionId)) {
+      return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+    }
+
+    const reverted = await prisma.$transaction(async (tx) => {
+      const revision = await tx.workItemRevision.findFirst({
+        where: { id: targetRevisionId, workRequestId },
+      });
+
+      if (!revision) return null;
+
+      const snapshot = parseSnapshot(revision.snapshotJson);
+      const entityId = Number(revision.entityId);
+      if (!Number.isInteger(entityId)) return null;
+
+      switch (revision.entityType) {
+        case "open-stock-sku": {
+          const existing = await tx.openStock.findFirst({
+            where: { id: entityId, workRequestItem: { workRequestId } },
+          });
+          if (!existing) return null;
+
+          const stamp = text(snapshot.stamp);
+          const offSaleMessage = text(snapshot.offSaleMessage);
+          const next = await tx.openStock.update({
+            where: { id: entityId },
+            data: {
+              sku: text(snapshot.sku) || existing.sku,
+              stamp: STAMPS.has(stamp) && stamp !== "NONE" ? (stamp as Stamp) : null,
+              offSaleMessage: OFF_SALE_MESSAGES.has(offSaleMessage)
+                ? (offSaleMessage as OffSaleMessage)
+                : null,
+              pdpWorkRequest: nullableText(snapshot.pdpWorkRequest),
+              notes: nullableText(snapshot.notes),
+              recommendedProducts: {
+                deleteMany: {},
+                create: list(snapshot.recommendedProducts)
+                  .map((entry) => text(entry.recommendedSku))
+                  .filter(Boolean)
+                  .map((recommendedSku) => ({ recommendedSku })),
+              },
+              accessories: {
+                deleteMany: {},
+                create: list(snapshot.accessories)
+                  .map((entry) => text(entry.accessorySku))
+                  .filter(Boolean)
+                  .map((accessorySku) => ({ accessorySku })),
+              },
+              content: {
+                deleteMany: {},
+                create: list(snapshot.content)
+                  .filter((entry) => text(entry.culture))
+                  .map((entry) => ({
+                    culture: text(entry.culture) as Culture,
+                    productName: text(entry.productName),
+                    shortDescription: nullableText(entry.shortDescription),
+                    longDescription: nullableText(entry.longDescription),
+                    savingsAmount: Number(entry.savingsAmount ?? 0),
+                    onSaleDate: dateOrNull(entry.onSaleDate),
+                    offSaleDate: dateOrNull(entry.offSaleDate),
+                    unitOfMeasureTitle: nullableText(entry.unitOfMeasureTitle),
+                    unitOfMeasureValue: nullableText(entry.unitOfMeasureValue),
+                  })),
+              },
+            },
+            include: {
+              content: true,
+              accessories: true,
+              recommendedProducts: true,
+            },
+          });
+
+          const nextRevision = await createWorkItemRevision(
+            {
+              workRequestId,
+              entityType: revision.entityType,
+              entityId,
+              snapshot: next,
+              changeReason: `Reverted to Version ${revision.version}`,
+            },
+            tx
+          );
+
+          await logWorkRequestActivity(
+            {
+              workRequestId,
+              action: "work-item.reverted",
+              entityType: revision.entityType,
+              entityId,
+              title: "Open Stock SKU reverted",
+              description: `${next.sku} restored from version ${revision.version}`,
+              metadata: {
+                sku: next.sku,
+                version: nextRevision.version,
+                revertedFromVersion: revision.version,
+              },
+            },
+            tx
+          );
+
+          return { revision: nextRevision };
+        }
+        case "coupon-promo": {
+          const existing = await tx.coupon.findFirst({
+            where: { id: entityId, workRequestId },
+          });
+          if (!existing) return null;
+
+          const next = await tx.coupon.update({
+            where: { id: entityId },
+            data: {
+              couponCode: text(snapshot.couponCode) || existing.couponCode,
+              cultures: {
+                deleteMany: {},
+                create: list(snapshot.cultures)
+                  .filter((entry) => text(entry.cultureCode))
+                  .map((entry) => ({
+                    cultureCode: text(entry.cultureCode),
+                    name: text(entry.name),
+                    shortDescription: nullableText(entry.shortDescription),
+                  })),
+              },
+              markets: {
+                deleteMany: {},
+                create: list(snapshot.markets)
+                  .filter((entry) => MARKETS.has(text(entry.market)))
+                  .map((entry) => ({
+                    market: text(entry.market) as Market,
+                    savings: nullableText(entry.savings),
+                    currency: nullableText(entry.currency),
+                  })),
+              },
+            },
+            include: { cultures: true, markets: true },
+          });
+
+          const nextRevision = await createWorkItemRevision(
+            {
+              workRequestId,
+              entityType: revision.entityType,
+              entityId,
+              snapshot: next,
+              changeReason: `Reverted to Version ${revision.version}`,
+            },
+            tx
+          );
+
+          await logWorkRequestActivity(
+            {
+              workRequestId,
+              action: "work-item.reverted",
+              entityType: revision.entityType,
+              entityId,
+              title: "Coupon / Promo reverted",
+              description: `${next.couponCode} restored from version ${revision.version}`,
+              metadata: {
+                couponCode: next.couponCode,
+                version: nextRevision.version,
+                revertedFromVersion: revision.version,
+              },
+            },
+            tx
+          );
+
+          return { revision: nextRevision };
+        }
+        case "upload-promo": {
+          const existing = await tx.promotionUpload.findFirst({
+            where: { id: entityId, workRequestId },
+          });
+          if (!existing) return null;
+
+          const kind = text(snapshot.kind);
+          const next = await tx.promotionUpload.update({
+            where: { id: entityId },
+            data: {
+              fileName: text(snapshot.fileName) || existing.fileName,
+              kind: PROMOTION_KINDS.has(kind) ? (kind as PromotionKind) : existing.kind,
+            },
+          });
+
+          const nextRevision = await createWorkItemRevision(
+            {
+              workRequestId,
+              entityType: revision.entityType,
+              entityId,
+              snapshot: next,
+              changeReason: `Reverted to Version ${revision.version}`,
+            },
+            tx
+          );
+
+          await logWorkRequestActivity(
+            {
+              workRequestId,
+              action: "work-item.reverted",
+              entityType: revision.entityType,
+              entityId,
+              title: "Incremental promo upload reverted",
+              description: `${next.fileName} restored from version ${revision.version}`,
+              metadata: {
+                fileName: next.fileName,
+                version: nextRevision.version,
+                revertedFromVersion: revision.version,
+              },
+            },
+            tx
+          );
+
+          return { revision: nextRevision };
+        }
+        case "email-campaign": {
+          const existing = await tx.emailRequest.findFirst({
+            where: { id: entityId, workRequestId },
+          });
+          if (!existing) return null;
+
+          const next = await tx.emailRequest.update({
+            where: { id: entityId },
+            data: {
+              emailName: text(snapshot.emailName) || existing.emailName,
+              subject: text(snapshot.subject) || existing.subject,
+              sendDate: dateOrNull(snapshot.sendDate),
+              preheader: nullableText(snapshot.preheader),
+              bodyCopy: nullableText(snapshot.bodyCopy),
+              deptBilled: nullableText(snapshot.deptBilled),
+              sendList: nullableText(snapshot.sendList),
+              sendFrom: nullableText(snapshot.sendFrom),
+              markets: {
+                deleteMany: {},
+                create: list(snapshot.markets)
+                  .map((entry) => text(entry.market))
+                  .filter((market) => MARKETS.has(market))
+                  .map((market) => ({ market: market as Market })),
+              },
+              cultures: {
+                deleteMany: {},
+                create: list(snapshot.cultures)
+                  .map((entry) => text(entry.cultureCode))
+                  .filter(Boolean)
+                  .map((cultureCode) => ({ cultureCode })),
+              },
+              assets: {
+                deleteMany: {},
+                create: list(snapshot.assets).map((entry, orderIndex) => ({
+                  orderIndex: Number(entry.orderIndex ?? orderIndex),
+                  imagePath: nullableText(entry.imagePath),
+                  linkTo: nullableText(entry.linkTo),
+                })),
+              },
+            },
+            include: {
+              markets: true,
+              cultures: true,
+              assets: { orderBy: { orderIndex: "asc" } },
+            },
+          });
+
+          const nextRevision = await createWorkItemRevision(
+            {
+              workRequestId,
+              entityType: revision.entityType,
+              entityId,
+              snapshot: next,
+              changeReason: `Reverted to Version ${revision.version}`,
+            },
+            tx
+          );
+
+          await logWorkRequestActivity(
+            {
+              workRequestId,
+              action: "work-item.reverted",
+              entityType: revision.entityType,
+              entityId,
+              title: "Email campaign reverted",
+              description: `${next.emailName} restored from version ${revision.version}`,
+              metadata: {
+                subject: next.subject,
+                version: nextRevision.version,
+                revertedFromVersion: revision.version,
+              },
+            },
+            tx
+          );
+
+          return { revision: nextRevision };
+        }
+        default:
+          return null;
+      }
+    });
+
+    if (!reverted) {
+      return NextResponse.json({ error: "Revision or work item not found" }, { status: 404 });
+    }
+
+    return NextResponse.json({
+      ok: true,
+      revision: {
+        id: reverted.revision.id,
+        version: reverted.revision.version,
+        createdAt: reverted.revision.createdAt.toISOString(),
+      },
+    });
+  } catch (error) {
+    console.error("Revert work item revision error:", error);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}

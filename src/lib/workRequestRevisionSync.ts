@@ -1,5 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "../../lib/prisma";
+import {
+  extractRichTextImages,
+  richTextToPlainText,
+  sanitizeRichTextHtml,
+} from "@/lib/richText";
 
 type RevisionSyncClient = Prisma.TransactionClient | typeof prisma;
 
@@ -112,6 +117,10 @@ export function buildRevisionSyncPayload({
     title: string | null;
     requesterName: string | null;
     requesterEmail: string | null;
+    country?: string | null;
+    department?: string | null;
+    channel?: string | null;
+    dueDate?: Date | string | null;
     adoWorkRequestId: string | null;
     adoWorkRequestUrl: string | null;
     adoRequest: string | null;
@@ -119,6 +128,9 @@ export function buildRevisionSyncPayload({
   revisions: RevisionSyncItem[];
   sourceUrl: string;
 }) {
+  const appBaseUrl = sourceUrl.replace(/\/workRequest\/\d+$/, "");
+  const startDate = formatAdoDate(workRequest.dueDate);
+
   return {
     eventType: "work-request.revision",
     requestId: workRequest.id,
@@ -127,9 +139,27 @@ export function buildRevisionSyncPayload({
       name: workRequest.requesterName,
       email: workRequest.requesterEmail,
     },
+    adoFields: {
+      country: workRequest.country ?? null,
+      department: workRequest.department ?? null,
+      channel: workRequest.channel ?? null,
+      linkUrl: sourceUrl,
+      startDate,
+      goLiveDate: startDate,
+      endDate: null,
+      requestType: null,
+      requestTypes: [],
+    },
     adoWorkRequestId: workRequest.adoWorkRequestId ?? workRequest.adoRequest,
     adoWorkRequestUrl: workRequest.adoWorkRequestUrl,
     sourceUrl,
+    adoDescriptionHtml: buildRevisionDescriptionHtml({
+      title: workRequest.title,
+      requesterName: workRequest.requesterName,
+      requesterEmail: workRequest.requesterEmail,
+      sourceUrl,
+      discussionComment: buildRevisionDiscussion(revisions),
+    }),
     discussionComment: buildRevisionDiscussion(revisions),
     revisions: revisions.map((revision) => ({
       revisionId: revision.id,
@@ -138,7 +168,11 @@ export function buildRevisionSyncPayload({
       version: revision.version,
       changeReason: revision.changeReason,
       createdAt: revision.createdAt.toISOString(),
-      snapshot: parseSnapshot(revision.snapshotJson),
+      snapshot: buildRevisionSnapshotForPayload({
+        revision,
+        requestId: workRequest.id,
+        appBaseUrl,
+      }),
     })),
   };
 }
@@ -236,6 +270,136 @@ function parseSnapshot(value: string) {
   } catch {
     return value;
   }
+}
+
+function formatAdoDate(value: Date | string | null | undefined) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
+}
+
+function buildRevisionDescriptionHtml({
+  title,
+  requesterName,
+  requesterEmail,
+  sourceUrl,
+  discussionComment,
+}: {
+  title: string | null;
+  requesterName: string | null;
+  requesterEmail: string | null;
+  sourceUrl: string;
+  discussionComment: string;
+}) {
+  const requester = [requesterName, requesterEmail ? `&lt;${escapeHtml(requesterEmail)}&gt;` : null]
+    .filter(Boolean)
+    .join(" ");
+
+  return [
+    `<p><strong>Request:</strong> ${escapeHtml(title || "Untitled request")}</p>`,
+    `<p><strong>Requester:</strong> ${requester || "Not provided"}</p>`,
+    `<p><strong>Source request:</strong> <a href="${escapeHtml(sourceUrl)}">Open request in app</a></p>`,
+    `<pre>${escapeHtml(discussionComment)}</pre>`,
+  ].join("");
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function buildRevisionSnapshotForPayload({
+  revision,
+  requestId,
+  appBaseUrl,
+}: {
+  revision: RevisionSyncItem;
+  requestId: number;
+  appBaseUrl: string;
+}) {
+  const snapshot = parseSnapshot(revision.snapshotJson);
+
+  const isWorkbookRevision =
+    revision.entityType === "upload-promo" || revision.entityType === "coupon-promo-workbook";
+
+  if (!isWorkbookRevision || !snapshot || typeof snapshot !== "object") {
+    if (revision.entityType === "request-details" && snapshot && typeof snapshot === "object") {
+      return buildRequestDetailsSnapshotForPayload(snapshot as Record<string, unknown>);
+    }
+
+    if (revision.entityType === "general-web-request" && snapshot && typeof snapshot === "object") {
+      return buildGeneralWebSnapshotForPayload({
+        snapshot: snapshot as Record<string, unknown>,
+        requestId,
+        appBaseUrl,
+      });
+    }
+
+    return snapshot;
+  }
+
+  const safeSnapshot = { ...(snapshot as Record<string, unknown>) };
+  delete safeSnapshot.storagePath;
+
+  return {
+    ...safeSnapshot,
+    downloadUrl: `${appBaseUrl}/api/workRequest/${requestId}/workItemRevisions/${revision.id}/download`,
+  };
+}
+
+function buildRequestDetailsSnapshotForPayload(snapshot: Record<string, unknown>) {
+  const notes = typeof snapshot.notes === "string" ? snapshot.notes : null;
+  const notesHtml = sanitizeRichTextHtml(notes);
+  const notesText = richTextToPlainText(notes);
+
+  return {
+    ...snapshot,
+    notes: notesText || null,
+    notesHtml: notesHtml || null,
+    notesText: notesText || null,
+    notesImages: extractRichTextImages(notes),
+  };
+}
+
+function buildGeneralWebSnapshotForPayload({
+  snapshot,
+  requestId,
+  appBaseUrl,
+}: {
+  snapshot: Record<string, unknown>;
+  requestId: number;
+  appBaseUrl: string;
+}) {
+  const detailsHtml = typeof snapshot.detailsHtml === "string" ? snapshot.detailsHtml : null;
+  const entityId = typeof snapshot.id === "number" || typeof snapshot.id === "string" ? String(snapshot.id) : "";
+  const attachments = Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
+
+  return {
+    ...snapshot,
+    detailsHtml: sanitizeRichTextHtml(detailsHtml) || null,
+    detailsText: richTextToPlainText(detailsHtml) || null,
+    detailsImages: extractRichTextImages(detailsHtml),
+    attachments: attachments
+      .map((attachment) => {
+        if (!attachment || typeof attachment !== "object") return null;
+        const safeAttachment = { ...(attachment as Record<string, unknown>) };
+        const attachmentId = safeAttachment.id;
+        delete safeAttachment.storagePath;
+
+        return {
+          ...safeAttachment,
+          downloadUrl:
+            entityId && (typeof attachmentId === "number" || typeof attachmentId === "string")
+              ? `${appBaseUrl}/api/workRequest/${requestId}/generalWeb/${entityId}/attachments/${attachmentId}/download`
+              : null,
+        };
+      })
+      .filter(Boolean),
+  };
 }
 
 function formatEntityType(entityType: string) {

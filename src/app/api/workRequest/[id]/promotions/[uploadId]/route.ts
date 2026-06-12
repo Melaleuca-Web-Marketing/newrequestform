@@ -6,11 +6,51 @@ import {
   createWorkItemRevision,
   normalizeRevisionReason,
 } from "@/lib/workItemRevisions";
+import {
+  buildPromoWorkbookSnapshot,
+  storePromoWorkbookFile,
+} from "@/lib/promoWorkbookFiles";
 
-const PROMOTION_KINDS = new Set(["INCREMENTAL_PROMO"]);
+const PROMOTION_KINDS = new Set(["INCREMENTAL_PROMO", "COUPON_PROMO"]);
+
+function getWorkbookRevisionEntityType(kind: string) {
+  return kind === "COUPON_PROMO" ? "coupon-promo-workbook" : "upload-promo";
+}
+
+function getWorkbookUpdatedTitle(kind: string, fileReplaced: boolean) {
+  if (kind === "COUPON_PROMO") {
+    return fileReplaced ? "Coupon / Promo workbook replaced" : "Coupon / Promo workbook updated";
+  }
+
+  return fileReplaced ? "Incremental promo workbook replaced" : "Incremental promo upload updated";
+}
 
 function cleanText(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+async function readUpdateRequest(req: Request) {
+  const contentType = req.headers.get("content-type") ?? "";
+
+  if (contentType.includes("multipart/form-data")) {
+    const form = await req.formData();
+    const fileValue = form.get("file");
+
+    return {
+      fileName: cleanText(form.get("fileName")),
+      kind: cleanText(form.get("kind")),
+      changeReason: normalizeRevisionReason(form.get("changeReason")),
+      file: fileValue instanceof File ? fileValue : null,
+    };
+  }
+
+  const body = await req.json();
+  return {
+    fileName: cleanText(body?.fileName),
+    kind: cleanText(body?.kind),
+    changeReason: normalizeRevisionReason(body?.changeReason),
+    file: null,
+  };
 }
 
 export async function PUT(
@@ -26,17 +66,22 @@ export async function PUT(
       return NextResponse.json({ error: "Invalid id" }, { status: 400 });
     }
 
-    const body = await req.json();
-    const fileName = cleanText(body?.fileName);
-    const kind = cleanText(body?.kind);
-    const changeReason = normalizeRevisionReason(body?.changeReason);
+    const update = await readUpdateRequest(req);
 
-    if (!fileName) {
+    if (!update.fileName && !update.file) {
       return NextResponse.json({ error: "fileName is required" }, { status: 400 });
     }
-    if (!PROMOTION_KINDS.has(kind)) {
+    if (!PROMOTION_KINDS.has(update.kind)) {
       return NextResponse.json({ error: "Invalid kind" }, { status: 400 });
     }
+
+    const storedFile = update.file
+      ? await storePromoWorkbookFile({
+          workRequestId,
+          kind: update.kind as PromotionKind,
+          file: update.file,
+        })
+      : null;
 
     const updated = await prisma.$transaction(async (tx) => {
       const existing = await tx.promotionUpload.findFirst({
@@ -44,22 +89,33 @@ export async function PUT(
       });
 
       if (!existing) return null;
+      if (update.kind !== existing.kind) {
+        throw new Error("Upload type cannot be changed.");
+      }
 
       const next = await tx.promotionUpload.update({
         where: { id: itemId },
         data: {
-          fileName,
-          kind: kind as PromotionKind,
+          fileName: storedFile?.fileName ?? update.fileName,
+          kind: update.kind as PromotionKind,
+          ...(storedFile
+            ? {
+                mimeType: storedFile.mimeType,
+                sizeBytes: storedFile.sizeBytes,
+                storagePath: storedFile.storagePath,
+                uploadedAt: new Date(),
+              }
+            : {}),
         },
       });
 
       const revision = await createWorkItemRevision(
         {
           workRequestId,
-          entityType: "upload-promo",
+          entityType: getWorkbookRevisionEntityType(next.kind),
           entityId: itemId,
-          snapshot: next,
-          changeReason,
+          snapshot: buildPromoWorkbookSnapshot(next),
+          changeReason: update.changeReason,
         },
         tx
       );
@@ -68,15 +124,16 @@ export async function PUT(
         {
           workRequestId,
           action: "work-item.updated",
-          entityType: "upload-promo",
+          entityType: getWorkbookRevisionEntityType(next.kind),
           entityId: itemId,
-          title: "Incremental promo upload updated",
+          title: getWorkbookUpdatedTitle(next.kind, Boolean(storedFile)),
           description: `${next.fileName} saved as version ${revision.version}`,
           metadata: {
             kind: next.kind,
             fileName: next.fileName,
+            sizeBytes: next.sizeBytes,
             version: revision.version,
-            changeReason,
+            changeReason: update.changeReason,
           },
         },
         tx
@@ -95,6 +152,9 @@ export async function PUT(
     });
   } catch (error) {
     console.error("Update upload metadata error:", error);
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Server error" },
+      { status: 500 }
+    );
   }
 }

@@ -33,6 +33,9 @@ yarn-error.log*
 # local UI audit artifacts
 .codex-ui-audit/
 
+# uploaded work request artifacts
+/uploads/
+
 # env files (can opt-in for committing if needed)
 .env*
 

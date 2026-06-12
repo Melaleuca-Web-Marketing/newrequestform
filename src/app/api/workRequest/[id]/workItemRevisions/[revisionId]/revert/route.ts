@@ -3,11 +3,13 @@ import type { Culture, Market, OffSaleMessage, PromotionKind, Stamp } from "@pri
 import prisma from "../../../../../../../../lib/prisma";
 import { logWorkRequestActivity } from "@/lib/workRequestActivity";
 import { createWorkItemRevision } from "@/lib/workItemRevisions";
+import { buildPromoWorkbookSnapshot } from "@/lib/promoWorkbookFiles";
+import { buildGeneralWebRequestSnapshot } from "@/lib/generalWebRequestFiles";
 
 type SnapshotRecord = Record<string, unknown>;
 
 const MARKETS = new Set(["US", "CA", "MX", "GB", "IE", "NL", "DE", "PL", "LT"]);
-const PROMOTION_KINDS = new Set(["INCREMENTAL_PROMO"]);
+const PROMOTION_KINDS = new Set(["INCREMENTAL_PROMO", "COUPON_PROMO"]);
 const STAMPS = new Set(["NONE", "NEW", "LIMITED_TIME"]);
 const OFF_SALE_MESSAGES = new Set(["NOT_AVAILABLE", "LIMITED_TIME"]);
 
@@ -221,11 +223,16 @@ export async function POST(
           if (!existing) return null;
 
           const kind = text(snapshot.kind);
+          const uploadedAt = dateOrNull(snapshot.uploadedAt) ?? existing.uploadedAt;
           const next = await tx.promotionUpload.update({
             where: { id: entityId },
             data: {
               fileName: text(snapshot.fileName) || existing.fileName,
               kind: PROMOTION_KINDS.has(kind) ? (kind as PromotionKind) : existing.kind,
+              mimeType: text(snapshot.mimeType) || existing.mimeType,
+              sizeBytes: Number(snapshot.sizeBytes ?? existing.sizeBytes),
+              storagePath: text(snapshot.storagePath) || existing.storagePath,
+              uploadedAt,
             },
           });
 
@@ -234,7 +241,7 @@ export async function POST(
               workRequestId,
               entityType: revision.entityType,
               entityId,
-              snapshot: next,
+              snapshot: buildPromoWorkbookSnapshot(next),
               changeReason: `Reverted to Version ${revision.version}`,
             },
             tx
@@ -247,6 +254,56 @@ export async function POST(
               entityType: revision.entityType,
               entityId,
               title: "Incremental promo upload reverted",
+              description: `${next.fileName} restored from version ${revision.version}`,
+              metadata: {
+                fileName: next.fileName,
+                version: nextRevision.version,
+                revertedFromVersion: revision.version,
+              },
+            },
+            tx
+          );
+
+          return { revision: nextRevision };
+        }
+        case "coupon-promo-workbook": {
+          const existing = await tx.promotionUpload.findFirst({
+            where: { id: entityId, workRequestId },
+          });
+          if (!existing) return null;
+
+          const kind = text(snapshot.kind);
+          const uploadedAt = dateOrNull(snapshot.uploadedAt) ?? existing.uploadedAt;
+          const next = await tx.promotionUpload.update({
+            where: { id: entityId },
+            data: {
+              fileName: text(snapshot.fileName) || existing.fileName,
+              kind: PROMOTION_KINDS.has(kind) ? (kind as PromotionKind) : existing.kind,
+              mimeType: text(snapshot.mimeType) || existing.mimeType,
+              sizeBytes: Number(snapshot.sizeBytes ?? existing.sizeBytes),
+              storagePath: text(snapshot.storagePath) || existing.storagePath,
+              uploadedAt,
+            },
+          });
+
+          const nextRevision = await createWorkItemRevision(
+            {
+              workRequestId,
+              entityType: revision.entityType,
+              entityId,
+              snapshot: buildPromoWorkbookSnapshot(next),
+              changeReason: `Reverted to Version ${revision.version}`,
+            },
+            tx
+          );
+
+          await logWorkRequestActivity(
+            {
+              workRequestId,
+              action: "work-item.reverted",
+              entityType: revision.entityType,
+              entityId,
+              title: "Coupon / Promo workbook reverted",
               description: `${next.fileName} restored from version ${revision.version}`,
               metadata: {
                 fileName: next.fileName,
@@ -327,6 +384,64 @@ export async function POST(
               description: `${next.emailName} restored from version ${revision.version}`,
               metadata: {
                 subject: next.subject,
+                version: nextRevision.version,
+                revertedFromVersion: revision.version,
+              },
+            },
+            tx
+          );
+
+          return { revision: nextRevision };
+        }
+        case "general-web-request": {
+          const existing = await tx.generalWebRequest.findFirst({
+            where: { id: entityId, workRequestId },
+          });
+          if (!existing) return null;
+
+          const next = await tx.generalWebRequest.update({
+            where: { id: entityId },
+            data: {
+              title: text(snapshot.title) || existing.title,
+              detailsHtml: nullableText(snapshot.detailsHtml),
+              imagePaths: nullableText(snapshot.imagePaths),
+              attachments: {
+                deleteMany: {},
+                create: list(snapshot.attachments)
+                  .filter((entry) => text(entry.fileName) && text(entry.storagePath))
+                  .map((entry) => ({
+                    fileName: text(entry.fileName),
+                    mimeType: text(entry.mimeType) || "application/octet-stream",
+                    sizeBytes: Number(entry.sizeBytes ?? 0),
+                    storagePath: text(entry.storagePath),
+                    uploadedAt: dateOrNull(entry.uploadedAt) ?? new Date(),
+                  })),
+              },
+            },
+            include: { attachments: { orderBy: { uploadedAt: "desc" } } },
+          });
+
+          const nextRevision = await createWorkItemRevision(
+            {
+              workRequestId,
+              entityType: revision.entityType,
+              entityId,
+              snapshot: buildGeneralWebRequestSnapshot(next),
+              changeReason: `Reverted to Version ${revision.version}`,
+            },
+            tx
+          );
+
+          await logWorkRequestActivity(
+            {
+              workRequestId,
+              action: "work-item.reverted",
+              entityType: revision.entityType,
+              entityId,
+              title: "General web request reverted",
+              description: `${next.title} restored from version ${revision.version}`,
+              metadata: {
+                title: next.title,
                 version: nextRevision.version,
                 revertedFromVersion: revision.version,
               },

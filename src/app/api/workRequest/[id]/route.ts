@@ -2,11 +2,16 @@ import prisma from "../../../../../lib/prisma";
 import { NextResponse } from "next/server";
 import { createWorkItemRevision, normalizeRevisionReason } from "@/lib/workItemRevisions";
 import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import { sanitizeRichTextHtml } from "@/lib/richText";
+import { DEFAULT_WORK_REQUEST_DEPARTMENT } from "@/lib/workRequestMetadata";
 
 type UpdateWorkRequestPayload = {
   title?: string | null;
   requesterName?: string | null;
   requesterEmail?: string | null;
+  country?: string | null;
+  department?: string | null;
+  channel?: string | null;
   dueDate?: string | null;
   notes?: string | null;
   changeReason?: string | null;
@@ -92,6 +97,10 @@ export async function PUT(
     const body = (await request.json()) as UpdateWorkRequestPayload;
     const requesterName = cleanNullableString(body.requesterName);
     const requesterEmail = cleanNullableString(body.requesterEmail);
+    const country = cleanNullableString(body.country);
+    const department = cleanNullableString(body.department) ?? DEFAULT_WORK_REQUEST_DEPARTMENT;
+    const channel = cleanNullableString(body.channel);
+    const notesHtml = sanitizeRichTextHtml(body.notes);
 
     if (!requesterName || !requesterEmail) {
       return NextResponse.json(
@@ -115,8 +124,11 @@ export async function PUT(
           title: cleanNullableString(body.title),
           requesterName,
           requesterEmail,
+          country,
+          department,
+          channel,
           dueDate: parseNullableDate(body.dueDate),
-          notes: cleanNullableString(body.notes),
+          notes: notesHtml || null,
         },
       });
 

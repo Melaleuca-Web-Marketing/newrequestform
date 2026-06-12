@@ -1,19 +1,163 @@
 "use client";
 
-import { useEditor, EditorContent } from "@tiptap/react";
+import {
+  useEditor,
+  EditorContent,
+  NodeViewWrapper,
+  ReactNodeViewRenderer,
+  type NodeViewProps,
+} from "@tiptap/react";
+import { Node, mergeAttributes, type Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
-import { useEffect, useCallback } from "react";
+import { useEffect, useCallback, useRef } from "react";
 import { cn } from "@/lib/utils";
 import {
   Bold,
+  Image as ImageIcon,
   Italic,
   List,
   ListOrdered,
   Link as LinkIcon,
   Unlink,
 } from "lucide-react";
+
+function ResizableImageNodeView({ node, selected, updateAttributes }: NodeViewProps) {
+  const imageRef = useRef<HTMLImageElement>(null);
+  const width = typeof node.attrs.width === "string" ? node.attrs.width : null;
+
+  function startResize(event: React.MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startX = event.clientX;
+    const startWidth =
+      imageRef.current?.getBoundingClientRect().width ??
+      Number.parseInt(width ?? "", 10) ??
+      320;
+
+    function handleMouseMove(moveEvent: MouseEvent) {
+      const nextWidth = Math.max(80, Math.round(startWidth + moveEvent.clientX - startX));
+      updateAttributes({ width: String(nextWidth) });
+    }
+
+    function stopResize() {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", stopResize);
+    }
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", stopResize);
+  }
+
+  return (
+    <NodeViewWrapper
+      as="span"
+      className={cn(
+        "group relative my-2 inline-block max-w-full align-top",
+        selected && "ring-2 ring-primaryCol ring-offset-2"
+      )}
+      contentEditable={false}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- User-pasted editor images are dynamic data URLs, not static optimized assets. */}
+      <img
+        ref={imageRef}
+        src={node.attrs.src}
+        alt={node.attrs.alt ?? ""}
+        title={node.attrs.title ?? undefined}
+        width={width ? Number.parseInt(width, 10) : undefined}
+        className="h-auto max-w-full rounded-md border"
+        draggable
+      />
+      <button
+        type="button"
+        aria-label="Resize image"
+        title="Drag to resize"
+        onMouseDown={startResize}
+        className={cn(
+          "absolute bottom-0 right-0 size-4 translate-x-1/2 translate-y-1/2 rounded-sm border border-primaryCol bg-background shadow-sm",
+          "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100",
+          selected && "opacity-100"
+        )}
+      />
+    </NodeViewWrapper>
+  );
+}
+
+const InlineImage = Node.create({
+  name: "image",
+  group: "block",
+  atom: true,
+  selectable: true,
+  draggable: true,
+
+  addAttributes() {
+    return {
+      src: { default: null },
+      alt: { default: null },
+      title: { default: null },
+      width: {
+        default: null,
+        parseHTML: (element) =>
+          element.getAttribute("width") ??
+          element.style.width?.replace("px", "") ??
+          null,
+        renderHTML: (attributes) =>
+          attributes.width ? { width: String(attributes.width) } : {},
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: "img[src]" }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return [
+      "img",
+      mergeAttributes(HTMLAttributes, {
+        class: "max-w-full rounded-md border",
+      }),
+    ];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(ResizableImageNodeView);
+  },
+});
+
+function getImageFiles(files: FileList | File[] | null | undefined) {
+  return Array.from(files ?? []).filter((file) => file.type.startsWith("image/"));
+}
+
+function insertImageFiles(editor: Editor | null, files: FileList | File[] | null | undefined) {
+  const imageFiles = getImageFiles(files);
+  if (!editor || imageFiles.length === 0) return false;
+
+  imageFiles.forEach((file) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = typeof reader.result === "string" ? reader.result : "";
+      if (!src) return;
+      editor
+        .chain()
+        .focus()
+        .insertContent({
+          type: "image",
+          attrs: {
+            src,
+            alt: file.name,
+            title: file.name,
+          },
+        })
+        .run();
+    };
+    reader.readAsDataURL(file);
+  });
+
+  return true;
+}
 
 type ToolbarButtonProps = {
   onClick: () => void;
@@ -60,9 +204,12 @@ export default function RichTextEditor({
   onFocus,
   onBlur,
 }: RichTextEditorProps) {
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<Editor | null>(null);
   const editor = useEditor({
     extensions: [
       StarterKit,
+      InlineImage,
       Link.configure({ openOnClick: false, HTMLAttributes: { rel: "noopener noreferrer" } }),
       Placeholder.configure({ placeholder }),
     ],
@@ -79,9 +226,20 @@ export default function RichTextEditor({
         focus: () => { onFocus?.(); return false; },
         blur:  () => { onBlur?.();  return false; },
       },
+      handlePaste: (_view, event) => {
+        const pastedImages = getImageFiles(event.clipboardData?.files);
+        if (pastedImages.length === 0) return false;
+
+        event.preventDefault();
+        return insertImageFiles(editorRef.current, pastedImages);
+      },
     },
     immediatelyRender: false,
   });
+
+  useEffect(() => {
+    editorRef.current = editor;
+  }, [editor]);
 
   // Sync external value changes (e.g. form reset)
   useEffect(() => {
@@ -102,6 +260,14 @@ export default function RichTextEditor({
       return;
     }
     editor.chain().focus().setLink({ href: url }).run();
+  }, [editor]);
+
+  const insertImages = useCallback((files: FileList | null) => {
+    insertImageFiles(editor, files);
+
+    if (imageInputRef.current) {
+      imageInputRef.current.value = "";
+    }
   }, [editor]);
 
   return (
@@ -152,6 +318,22 @@ export default function RichTextEditor({
         >
           <Unlink className="h-3.5 w-3.5" />
         </ToolbarButton>
+        <div className="mx-1 h-4 w-px bg-border" />
+        <ToolbarButton
+          onClick={() => imageInputRef.current?.click()}
+          active={false}
+          title="Insert image"
+        >
+          <ImageIcon className="h-3.5 w-3.5" />
+        </ToolbarButton>
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden"
+          onChange={(event) => insertImages(event.currentTarget.files)}
+        />
       </div>
 
       {/* Editor area */}

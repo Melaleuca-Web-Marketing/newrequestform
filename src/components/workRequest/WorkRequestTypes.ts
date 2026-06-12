@@ -1,14 +1,13 @@
 import z from "zod";
-import type { Prisma } from "@prisma/client";
 
 export const WorkRequestSchema = z.object({
-  title: z.string(),
-  requesterName: z.string(),
-  requesterEmail: z.string(),
-  country: z.string(),
-  department: z.string(),
-  mandatoryDate: z.string(),
-  channel: z.string(),
+  title: z.string().min(1),
+  requesterName: z.string().min(1),
+  requesterEmail: z.string().min(1),
+  country: z.string().min(1),
+  department: z.string().min(1),
+  mandatoryDate: z.string().min(1),
+  channel: z.string().min(1),
   notes: z.string(),
 });
 export type WorkRequestFormData = z.infer<typeof WorkRequestSchema>;

@@ -1,210 +1,391 @@
-"use client";
-
-import { useParams } from "next/navigation";
-import { useState, useEffect } from "react";
-import { OpenStockDTO } from "@/components/openStock/OpenStockTypes";
-import { Card } from "@/components/ui/card";
-import { toTitleCase, formatPrice } from "@/lib/textUtils";
-import { formatDate } from "@/lib/dateUtils";
-import { Button } from "@/components/ui/button";
+import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import {
+  ArrowLeft,
+  CalendarDays,
+  CheckCircle2,
+  Clock3,
+  History,
+  Package,
+  Sparkles,
+  Tag,
+} from "lucide-react";
+import prisma from "../../../../../lib/prisma";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { CULTURE_LABELS, type CultureCode } from "@/lib/cultures";
+import { formatDate } from "@/lib/dateUtils";
+import { sanitizeRichTextHtml } from "@/lib/richText";
+import { cn } from "@/lib/utils";
+import { formatPrice, toTitleCase } from "@/lib/textUtils";
 
-export default function OpenStockInfo() {
-  const { id } = useParams<{ id: string }>();
+type PageProps = {
+  params: Promise<{ id: string }>;
+};
 
-  const [skuData, setSKUData] = useState<OpenStockDTO | null>();
+export const dynamic = "force-dynamic";
 
-  useEffect(() => {
-    if (!id) return;
+export default async function OpenStockInfo({ params }: PageProps) {
+  const { id } = await params;
+  const openStockId = Number(id);
 
-    const fetchData = async () => {
-      try {
-        const skuInfo = await fetch(`/api/requests/openStock/${id}`);
-        const skuJSON: OpenStockDTO = await skuInfo.json();
-        setSKUData(skuJSON);
-      } catch (err) {
-        console.log(err);
-      }
-    };
+  if (!Number.isInteger(openStockId) || openStockId <= 0) {
+    notFound();
+  }
 
-    fetchData();
-  }, [id]);
+  const [skuData, revisions] = await Promise.all([
+    prisma.openStock.findUnique({
+      where: { id: openStockId },
+      include: {
+        recommendedProducts: true,
+        accessories: true,
+        content: { orderBy: { culture: "asc" } },
+        OpenStockSKUHistory: { orderBy: { version: "desc" } },
+        workRequestItem: {
+          include: {
+            workRequest: true,
+          },
+        },
+      },
+    }),
+    prisma.workItemRevision.findMany({
+      where: {
+        entityType: "open-stock-sku",
+        entityId: String(openStockId),
+      },
+      orderBy: { version: "desc" },
+      take: 5,
+    }),
+  ]);
+
+  if (!skuData) {
+    notFound();
+  }
+
+  const productName = skuData.content[0]?.productName || "Untitled product";
+  const request = skuData.workRequestItem?.workRequest ?? null;
+  const requestHref = request ? `/workRequest/${request.id}` : "/";
+  const currentVersion = revisions[0]?.version ?? skuData.OpenStockSKUHistory[0]?.version ?? 1;
+  const latestRevision = revisions[0] ?? null;
+  const marketCount = skuData.content.length;
+  const relatedCount = skuData.recommendedProducts.length + skuData.accessories.length;
 
   return (
-    <main className="px-4">
-      <div className="flex justify-between">
-        <div>
-          <h1 className="text-3xl font-bold pb-2">
-            SKU Details:&nbsp;
-            {skuData?.sku || ""}
-          </h1>
-          <Link
-            href={`/workRequest/${skuData?.workRequestItem?.workRequest.id}`}
-          >
-            <Button>
-              <ArrowLeft /> 
+    <main className="min-h-[calc(100vh-57px)] bg-background">
+      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <Link href="/" className="hover:text-foreground">Dashboard</Link>
+              <span>/</span>
+              <Link href={requestHref} className="hover:text-foreground">
+                {request ? `Request #${request.id}` : "Work Request"}
+              </Link>
+              <span>/</span>
+              <span>Open Stock SKU</span>
+            </div>
+            <div className="flex min-w-0 items-start gap-4">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primaryCol/10 text-primaryCol">
+                <Package className="h-6 w-6" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="truncate text-3xl font-bold leading-tight">{productName}</h1>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className="rounded-full border bg-muted px-3 py-1 font-mono text-xs font-semibold">
+                    SKU {skuData.sku}
+                  </span>
+                  <StatusBadge value={skuData.status} />
+                  <span className="rounded-full border border-primaryCol/25 bg-primaryCol/10 px-3 py-1 text-xs font-semibold text-primaryCol">
+                    Version {currentVersion} current
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <Button asChild variant="outline" className="w-fit">
+            <Link href={requestHref}>
+              <ArrowLeft className="h-4 w-4" />
               Return to Work Request
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
 
-        <Card className="gap-2 p-4 mb-4 flex flex-row">
-          <div className="flex flex-col gap-2">
-            <p className="font-bold">History</p>
-            <Button>View change history</Button>
-            <Button>Propose new version</Button>
-          </div>
-          <div className="flex flex-col gap-2">
-            <p className="font-bold">Translations</p>
-            <Button>Upload strings to Smartling</Button>
-            <Button>Retrieve Smartlng translations</Button>
-          </div>
-        </Card>
-      </div>
-
-      <Card className="gap-0 p-6">
-        <h2 className="text-2xl font-bold border-b-2 pb-2 mb-6 text-gray-800 dark:text-gray-100">
-          Core Information
-        </h2>
-        <table className="w-full text-base">
-          {/* Only render information to the table if there is SKU data to be shown*/}
-          {skuData && (
-            <tbody className="divide-y">
-              <tr className="group hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-                <td className="w-1/4 py-4 px-4 font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800/60 rounded-tl-lg">
-                  {skuData.content[0].culture} Product Name
-                </td>
-                <td className="py-4 px-6 text-gray-800 dark:text-gray-100 rounded-tr-lg">
-                  {skuData.content[0].productName}
-                </td>
-              </tr>
-              <tr className="group hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-                <td className="w-1/4 py-4 px-4 font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800/60">
-                  SKU #
-                </td>
-                <td className="py-4 px-6 text-gray-800 dark:text-gray-100">
-                  {skuData?.sku}
-                </td>
-              </tr>
-              <tr className="group hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-                <td className="w-1/4 py-4 px-4 font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800/60 rounded-bl-lg">
-                  Version
-                </td>
-                <td className="py-4 px-6 text-gray-800 dark:text-gray-100 rounded-br-lg">
-                  {skuData.OpenStockSKUHistory?.length + 1 || "1"}
-                </td>
-              </tr>
-            </tbody>
-          )}
-        </table>
-
-        <h2 className="text-2xl font-bold border-b-2 pb-2 my-6 text-gray-800 dark:text-gray-100">
-          Marketing Information
-        </h2>
-        <table className="w-full text-base">
-          {/* Only render information to the table if there is SKU data to be shown*/}
-          {skuData && (
-            <tbody className="divide-y">
-              <tr className="group hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-                <td className="w-1/4 py-4 px-4 font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800/60 rounded-tl-lg">
-                  Stamp
-                </td>
-                <td className="py-4 px-6 text-gray-800 dark:text-gray-100 rounded-tr-lg">
-                  {toTitleCase(skuData.stamp ?? "None")}
-                </td>
-              </tr>
-              <tr className="group hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-                <td className="w-1/4 py-4 px-4 font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800/60">
-                  Off Sale Messaging
-                </td>
-                <td className="py-4 px-6 text-gray-800 dark:text-gray-100">
-                  {toTitleCase(skuData.offSaleMessage ?? "None")}
-                </td>
-              </tr>
-            </tbody>
-          )}
-        </table>
-        <h2 className="text-2xl font-bold border-b-2 pb-2 mt-6 text-gray-800 dark:text-gray-100">
-          Individual Market Information
-        </h2>
-
-        <div className="flex gap-4 py-4">
-          {skuData?.content.map((culture) => (
-            <Card className="py-0 w-full rounded-lg" key={culture.culture}>
-              <table className="w-full text-base" key={culture.culture}>
-                <tbody className="divide-y">
-                  <TableRow
-                    rowTitle="Culture"
-                    rowData={culture.culture}
-                    className="rounded-tl-lg"
-                  />
-                  <TableRow
-                    rowTitle="Product Name"
-                    rowData={culture.productName}
-                  />
-                  <TableRow
-                    rowTitle="Short Description"
-                    rowData={culture.shortDescription ?? ""}
-                  />
-                  <TableRow
-                    rowTitle="Text Long Description"
-                    rowData={culture.longDescription ?? ""}
-                  />
-                  <TableRow
-                    rowTitle="Savings Amount"
-                    rowData={formatPrice(Number(culture.savingsAmount))}
-                  />
-                  <TableRow
-                    rowTitle="On Sale Start"
-                    rowData={
-                      culture.onSaleDate
-                        ? formatDate(culture.onSaleDate)
-                        : "N/A"
-                    }
-                  />
-                  <TableRow
-                    rowTitle="On Sale End"
-                    rowData={
-                      culture.offSaleDate
-                        ? formatDate(culture.offSaleDate)
-                        : "Ongoing"
-                    }
-                  />
-                  <TableRow
-                    rowTitle="Unit of Measure"
-                    rowData={[culture.unitOfMeasureValue, culture.unitOfMeasureTitle].filter(Boolean).join(" ")}
-                    className="rounded-bl-lg"
-                  />
-                </tbody>
-              </table>
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0 space-y-5">
+            <Card className="px-5 py-5">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <SummaryMetric label="Markets" value={String(marketCount)} icon={Tag} />
+                <SummaryMetric label="Related SKUs" value={String(relatedCount)} icon={Sparkles} />
+                <SummaryMetric label="Created" value={safeFormatDate(skuData.createdAt)} icon={CalendarDays} />
+                <SummaryMetric label="Updated" value={safeFormatDate(skuData.updatedAt)} icon={Clock3} />
+              </div>
             </Card>
-          ))}
-        </div>
 
-        <p className="mt-2">
-          Created: {formatDate(skuData?.createdAt ?? "Date unavailable")}
-        </p>
-      </Card>
+            <Card className="px-5 py-5">
+              <SectionTitle icon={Package} title="SKU Summary" />
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <DetailItem label="SKU Number" value={skuData.sku} mono />
+                <DetailItem label="Product Title" value={productName} />
+                <DetailItem label="Stamp" value={skuData.stamp ? toTitleCase(skuData.stamp) : "None"} />
+                <DetailItem label="Off Sale Messaging" value={skuData.offSaleMessage ? toTitleCase(skuData.offSaleMessage) : "None"} />
+                <DetailItem label="PDP Work Request" value={skuData.pdpWorkRequest || "Not requested"} />
+                <DetailItem label="Current Version" value={`Version ${currentVersion}`} />
+              </div>
+              {skuData.notes && (
+                <div className="mt-5 border-t pt-4">
+                  <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Notes
+                  </div>
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed">{skuData.notes}</p>
+                </div>
+              )}
+            </Card>
+
+            <section className="space-y-3">
+              <SectionTitle icon={Tag} title="Market Content" count={skuData.content.length} />
+              <div className="grid gap-4 lg:grid-cols-2">
+                {skuData.content.map((culture) => (
+                  <MarketContentCard
+                    key={culture.culture}
+                    culture={formatCulture(culture.culture)}
+                    productName={culture.productName}
+                    shortDescription={culture.shortDescription}
+                    longDescription={culture.longDescription}
+                    savingsAmount={culture.savingsAmount?.toString() ?? null}
+                    onSaleDate={culture.onSaleDate}
+                    offSaleDate={culture.offSaleDate}
+                    unitOfMeasureTitle={culture.unitOfMeasureTitle}
+                    unitOfMeasureValue={culture.unitOfMeasureValue}
+                  />
+                ))}
+              </div>
+            </section>
+
+            <Card className="px-5 py-5">
+              <SectionTitle icon={Sparkles} title="Related Products" />
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <SkuList
+                  title="Recommended Products"
+                  items={skuData.recommendedProducts.map((item) => item.recommendedSku)}
+                />
+                <SkuList
+                  title="Accessories"
+                  items={skuData.accessories.map((item) => item.accessorySku)}
+                />
+              </div>
+            </Card>
+          </div>
+
+          <aside className="space-y-5 xl:sticky xl:top-20 xl:self-start">
+            <Card className="px-5 py-5">
+              <SectionTitle icon={CheckCircle2} title="Request Context" />
+              <div className="mt-4 space-y-4">
+                <DetailItem label="Work Request" value={request ? `#${request.id}` : "Unavailable"} />
+                <DetailItem label="Request Title" value={request?.title || "Untitled request"} />
+                <DetailItem label="Requester" value={request?.requesterName || "Unknown"} />
+                <DetailItem label="Due Date" value={request?.dueDate ? safeFormatDate(request.dueDate) : "No due date"} />
+              </div>
+            </Card>
+
+            <Card className="px-5 py-5">
+              <SectionTitle icon={History} title="Version Snapshot" />
+              <div className="mt-4 rounded-lg border border-primaryCol/25 bg-primaryCol/5 px-4 py-3">
+                <div className="text-sm font-semibold text-primaryCol">Version {currentVersion}</div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Current submitted content for this SKU.
+                </p>
+              </div>
+              <div className="mt-4 space-y-3">
+                {latestRevision ? (
+                  revisions.map((revision) => (
+                    <div key={revision.id} className="rounded-lg border px-3 py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold">Version {revision.version}</span>
+                        {revision.version === currentVersion && (
+                          <span className="rounded-full bg-primaryCol/10 px-2 py-0.5 text-xs font-semibold text-primaryCol">
+                            Current
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        {safeFormatDate(revision.createdAt)}
+                      </div>
+                      {revision.changeReason && (
+                        <p className="mt-2 text-sm leading-relaxed">{revision.changeReason}</p>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-sm text-muted-foreground">No version records are available yet.</p>
+                )}
+              </div>
+            </Card>
+          </aside>
+        </div>
+      </div>
     </main>
   );
 }
 
-type TableRowProps = {
-  rowTitle: string;
-  rowData: string;
-  className?: string;
-};
-
-function TableRow({ rowTitle, rowData, className }: TableRowProps) {
+function SectionTitle({
+  icon: Icon,
+  title,
+  count,
+}: {
+  icon: typeof Package;
+  title: string;
+  count?: number;
+}) {
   return (
-    <tr className="group hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-      <td
-        className={`w-1/4 py-4 px-4 font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800/60 ${className}`}
-      >
-        {rowTitle}
-      </td>
-      <td className="py-4 px-6 text-gray-800 dark:text-gray-100">{rowData}</td>
-    </tr>
+    <div className="flex items-center gap-2">
+      <Icon className="h-5 w-5 text-primaryCol" />
+      <h2 className="text-xl font-semibold">{title}</h2>
+      {count !== undefined && (
+        <span className="text-sm font-normal text-muted-foreground">({count})</span>
+      )}
+    </div>
   );
+}
+
+function SummaryMetric({
+  label,
+  value,
+  icon: Icon,
+}: {
+  label: string;
+  value: string;
+  icon: typeof Package;
+}) {
+  return (
+    <div className="rounded-lg border bg-muted/20 px-4 py-3">
+      <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <Icon className="h-3.5 w-3.5" />
+        {label}
+      </div>
+      <div className="truncate text-lg font-semibold">{value}</div>
+    </div>
+  );
+}
+
+function DetailItem({
+  label,
+  value,
+  mono,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className={cn("mt-1 break-words text-sm font-medium", mono && "font-mono")}>{value}</div>
+    </div>
+  );
+}
+
+function MarketContentCard({
+  culture,
+  productName,
+  shortDescription,
+  longDescription,
+  savingsAmount,
+  onSaleDate,
+  offSaleDate,
+  unitOfMeasureTitle,
+  unitOfMeasureValue,
+}: {
+  culture: string;
+  productName: string;
+  shortDescription: string | null;
+  longDescription: string | null;
+  savingsAmount: string | null;
+  onSaleDate: Date | null;
+  offSaleDate: Date | null;
+  unitOfMeasureTitle: string | null;
+  unitOfMeasureValue: string | null;
+}) {
+  const uom = [unitOfMeasureValue, unitOfMeasureTitle].filter(Boolean).join(" ");
+  const sanitizedDescription = sanitizeRichTextHtml(longDescription);
+
+  return (
+    <Card className="overflow-hidden px-0 py-0">
+      <div className="border-b bg-muted/20 px-5 py-4">
+        <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Market</div>
+        <h3 className="mt-1 text-lg font-semibold">{culture}</h3>
+      </div>
+      <div className="space-y-4 px-5 py-5">
+        <DetailItem label="Product Title" value={productName} />
+        <DetailItem label="Short Description" value={shortDescription || "Not provided"} />
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Text Long Description
+          </div>
+          {sanitizedDescription ? (
+            <div
+              className={cn(
+                "mt-2 text-sm leading-relaxed",
+                "[&_a]:font-medium [&_a]:text-primaryCol [&_a]:underline",
+                "[&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground",
+                "[&_img]:mt-3 [&_img]:h-auto [&_img]:max-h-80 [&_img]:max-w-full [&_img]:rounded-md [&_img]:border",
+                "[&_li]:ml-4 [&_ol]:list-decimal [&_p]:mb-2 [&_ul]:list-disc"
+              )}
+              dangerouslySetInnerHTML={{ __html: sanitizedDescription }}
+            />
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">Not provided</p>
+          )}
+        </div>
+        <div className="grid gap-4 border-t pt-4 sm:grid-cols-2">
+          <DetailItem
+            label="Savings Amount"
+            value={savingsAmount ? formatPrice(Number(savingsAmount)) : "None"}
+          />
+          <DetailItem label="Unit of Measure" value={uom || "Not provided"} />
+          <DetailItem label="On Sale Start" value={onSaleDate ? safeFormatDate(onSaleDate) : "Not scheduled"} />
+          <DetailItem label="On Sale End" value={offSaleDate ? safeFormatDate(offSaleDate) : "Ongoing"} />
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function SkuList({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div className="rounded-lg border bg-muted/10 px-4 py-4">
+      <div className="text-sm font-semibold">{title}</div>
+      {items.length > 0 ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {items.map((sku) => (
+            <span key={sku} className="rounded-full border bg-background px-3 py-1 font-mono text-xs font-semibold">
+              {sku}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <p className="mt-2 text-sm text-muted-foreground">None added.</p>
+      )}
+    </div>
+  );
+}
+
+function StatusBadge({ value }: { value: string }) {
+  return (
+    <span className="rounded-full border bg-background px-3 py-1 text-xs font-semibold">
+      {toTitleCase(value)}
+    </span>
+  );
+}
+
+function safeFormatDate(value: Date | string | null | undefined) {
+  if (!value) return "Not available";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not available";
+  return formatDate(date.toISOString());
+}
+
+function formatCulture(value: string) {
+  const normalized = value.replace(/^([a-z]{2})([A-Z]{2})$/, "$1-$2") as CultureCode;
+  return CULTURE_LABELS[normalized] ?? value;
 }

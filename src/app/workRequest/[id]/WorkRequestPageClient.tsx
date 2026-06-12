@@ -1,10 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useState, useCallback } from "react";
+import { Fragment, useEffect, useRef, useState, useCallback } from "react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import type { WorkRequest, WorkRequestSubmissionStatus } from "@prisma/client";
 import {
   DropdownMenu,
@@ -34,10 +41,12 @@ import {
   AlertCircle,
   Clock3,
   ExternalLink,
+  Eye,
   History,
   Dot,
-  Pencil,
   X,
+  Globe2,
+  Paperclip,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -45,8 +54,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/dateUtils";
 import { OpenStockDTO } from "@/components/openStock/OpenStockTypes";
-import { OpenStockTable } from "@/components/workRequests/OpenStockTable";
-import { openStockColumns } from "@/components/workRequests/OpenStockColumns";
+import RichTextEditor from "@/components/ui/rich-text-editor";
 import { MARKET_LABELS, CULTURE_LABELS, type CultureCode } from "@/lib/cultures";
 import {
   getDepartmentLabel,
@@ -54,6 +62,11 @@ import {
   type WorkItemTypeId,
 } from "@/lib/userPreferences";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
+import { sanitizeRichTextHtml } from "@/lib/richText";
+import {
+  DEFAULT_WORK_REQUEST_DEPARTMENT,
+  WORK_REQUEST_CHANNELS,
+} from "@/lib/workRequestMetadata";
 
 // ── Request type registry ─────────────────────────────────────────
 
@@ -84,9 +97,9 @@ const REQUEST_TYPES: RequestType[] = [
     id: "coupon-promo",
     label: "Coupon / Promo",
     shortLabel: "Coupon / Promo",
-    description: "Promotional pricing, coupon codes, or discount requests.",
+    description: "Store the promo team's coupon or discount workbook.",
     plainDescription:
-      "Use this when you have a coupon code or promotional discount that needs to appear on the website across one or more markets.",
+      "Use this when the promo team provides a coupon or discount workbook that should be stored and versioned without parsing rows into the dashboard.",
     icon: Tag,
     href: (id) => `/workItems/coupon/new?requestId=${id}`,
     available: true,
@@ -95,9 +108,9 @@ const REQUEST_TYPES: RequestType[] = [
     id: "upload-promo",
     label: "Upload Incremental Promo",
     shortLabel: "Upload Promo",
-    description: "Upload a promotional pricing file to the product store.",
+    description: "Store the promo team's source workbook for setup.",
     plainDescription:
-      "Use this when you have an Excel spreadsheet with incremental promotional pricing for multiple SKUs across cultures.",
+      "Use this when the promo team provides an Excel workbook that should be stored and versioned without parsing rows into the dashboard.",
     icon: Upload,
     href: (id) => `/workItems/uploadPromo/new?requestId=${id}`,
     available: true,
@@ -111,6 +124,17 @@ const REQUEST_TYPES: RequestType[] = [
       "Use this when you need the team to create or send a marketing email — including subject line, body copy, send date, and assets.",
     icon: Mail,
     href: (id) => `/workItems/emailRequest/new?requestId=${id}`,
+    available: true,
+  },
+  {
+    id: "general-web",
+    label: "General Web Request",
+    shortLabel: "General Web",
+    description: "Flexible web request with details, image references, and attachments.",
+    plainDescription:
+      "Use this when your request does not fit another work item type and needs supporting details, screenshots, image paths, or documents.",
+    icon: Globe2,
+    href: (id) => `/workItems/generalWeb/new?requestId=${id}`,
     available: true,
   },
   {
@@ -158,6 +182,26 @@ type EmailRequestData = {
   assets: { id: number; imagePath?: string | null; linkTo?: string | null; orderIndex: number }[];
 };
 
+type GeneralWebRequestAttachmentData = {
+  id: number;
+  generalWebRequestId: number;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+};
+
+type GeneralWebRequestData = {
+  id: number;
+  workRequestId: number;
+  title: string;
+  detailsHtml?: string | null;
+  imagePaths?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  attachments: GeneralWebRequestAttachmentData[];
+};
+
 export type WorkRequestDetailData = Omit<
   WorkRequest,
   "createdAt" | "updatedAt" | "dueDate" | "submittedAt"
@@ -176,6 +220,7 @@ type SubmissionReadiness = {
     coupons: number;
     promoUploads: number;
     emailRequests: number;
+    generalWebRequests: number;
     total: number;
   };
 };
@@ -205,8 +250,10 @@ type RevisionSyncSummary = {
 type RevisionEntityType =
   | "open-stock-sku"
   | "coupon-promo"
+  | "coupon-promo-workbook"
   | "upload-promo"
-  | "email-campaign";
+  | "email-campaign"
+  | "general-web-request";
 
 type WorkItemRevisionData = {
   id: number;
@@ -234,6 +281,7 @@ export type WorkRequestPageInitialData = {
   skus: OpenStockDTO[];
   coupons: CouponData[];
   promoUploads: PromoUpload[];
+  generalWebRequests: GeneralWebRequestData[];
   emailRequest: EmailRequestData | null;
   submissionReadiness: SubmissionReadiness;
   displaySubmissionStatus: WorkRequestSubmissionStatus;
@@ -278,6 +326,9 @@ export default function WorkRequestPageClient({
   const [promoUploads, setPromoUploads] = useState<PromoUpload[]>(
     initialData.promoUploads
   );
+  const [generalWebRequests, setGeneralWebRequests] = useState<GeneralWebRequestData[]>(
+    initialData.generalWebRequests
+  );
   const [emailRequest, setEmailRequest] = useState<EmailRequestData | null>(
     initialData.emailRequest
   );
@@ -299,6 +350,9 @@ export default function WorkRequestPageClient({
     title: initialData.request.title ?? "",
     requesterName: initialData.request.requesterName ?? "",
     requesterEmail: initialData.request.requesterEmail ?? "",
+    country: initialData.request.country ?? "",
+    department: initialData.request.department || DEFAULT_WORK_REQUEST_DEPARTMENT,
+    channel: initialData.request.channel ?? "",
     dueDate: initialData.request.dueDate ? initialData.request.dueDate.slice(0, 10) : "",
     notes: initialData.request.notes ?? "",
     changeReason: "",
@@ -321,11 +375,13 @@ export default function WorkRequestPageClient({
       fetch(`/api/workRequest/${id}/openStock`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/coupons`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/promotions`).then((r) => r.json()),
+      fetch(`/api/workRequest/${id}/generalWeb`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/emailRequest`).then((r) => r.json()),
-    ]).then(([skus, coups, promos, email]) => {
+    ]).then(([skus, coups, promos, generalWeb, email]) => {
       setSkuData(skus ?? []);
       setCoupons(Array.isArray(coups) ? coups : []);
       setPromoUploads(Array.isArray(promos) ? promos : []);
+      setGeneralWebRequests(Array.isArray(generalWeb) ? generalWeb : []);
       setEmailRequest(email ?? null);
     });
   }, [id]);
@@ -347,10 +403,14 @@ export default function WorkRequestPageClient({
     refetchRevisionSyncSummary();
   }, [refetchActivities, refetchRevisionSyncSummary, refetchWorkItems]);
 
+  const couponWorkbookUploads = promoUploads.filter((upload) => upload.kind === "COUPON_PROMO");
+  const incrementalPromoUploads = promoUploads.filter((upload) => upload.kind === "INCREMENTAL_PROMO");
   const hasItems =
     (skuData?.length ?? 0) > 0 ||
     coupons.length > 0 ||
-    promoUploads.length > 0 ||
+    couponWorkbookUploads.length > 0 ||
+    incrementalPromoUploads.length > 0 ||
+    generalWebRequests.length > 0 ||
     emailRequest !== null;
   const visibleWorkItemTypeIds = getVisibleWorkItemTypeIds(profile.department);
   const departmentLabel = getDepartmentLabel(profile.department);
@@ -480,6 +540,9 @@ export default function WorkRequestPageClient({
       title: data.title ?? "",
       requesterName: data.requesterName ?? "",
       requesterEmail: data.requesterEmail ?? "",
+      country: data.country ?? "",
+      department: data.department || DEFAULT_WORK_REQUEST_DEPARTMENT,
+      channel: data.channel ?? "",
       dueDate: data.dueDate ? data.dueDate.slice(0, 10) : "",
       notes: data.notes ?? "",
       changeReason: "",
@@ -545,6 +608,7 @@ export default function WorkRequestPageClient({
             <EditActions
               editing={editingRequestDetails}
               saving={savingRequestDetails}
+              label="Update details"
               onEdit={startRequestDetailsEdit}
               onCancel={() => setEditingRequestDetails(false)}
             />
@@ -571,15 +635,52 @@ export default function WorkRequestPageClient({
               </label>
               <label className="block text-sm">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Due Date
+                  Go-Live Date
                 </span>
                 <Input type="date" value={requestDetailsForm.dueDate} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, dueDate: event.target.value }))} />
               </label>
               <label className="block text-sm">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Notes
+                  Country
                 </span>
-                <Textarea value={requestDetailsForm.notes} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, notes: event.target.value }))} />
+                <Input value={requestDetailsForm.country} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, country: event.target.value }))} />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Department
+                </span>
+                <Input readOnly className="bg-muted/40" value={requestDetailsForm.department} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, department: event.target.value }))} />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Channel
+                </span>
+                <Select
+                  value={requestDetailsForm.channel}
+                  onValueChange={(channel) => setRequestDetailsForm((current) => ({ ...current, channel }))}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Select channel" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {WORK_REQUEST_CHANNELS.map((channel) => (
+                      <SelectItem key={channel} value={channel}>
+                        {channel}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Description
+                </span>
+                <RichTextEditor
+                  value={requestDetailsForm.notes}
+                  onChange={(notes) => setRequestDetailsForm((current) => ({ ...current, notes }))}
+                  placeholder="Add a description, formatting, links, or images for the ADO handoff..."
+                  className="overflow-hidden"
+                />
               </label>
               <ChangeReasonField
                 value={requestDetailsForm.changeReason}
@@ -599,15 +700,18 @@ export default function WorkRequestPageClient({
               <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
                 <DetailField label="Requester" value={data.requesterName} />
                 <DetailField label="Email" value={data.requesterEmail} />
-                <DetailField label="Due Date" value={formatDate(data.dueDate?.toString() || "") || null} />
+                <DetailField label="Go-Live Date" value={formatDate(data.dueDate?.toString() || "") || null} />
+                <DetailField label="Country" value={data.country} />
+                <DetailField label="Department" value={data.department || DEFAULT_WORK_REQUEST_DEPARTMENT} />
+                <DetailField label="Channel" value={data.channel} />
                 <DetailField label="Created" value={formatDate(data.createdAt?.toString() || "")} />
                 {data.adoRequest && <DetailField label="ADO Work Request #" value={data.adoRequest} />}
                 {data.userStory && <DetailField label="User Story #" value={data.userStory} />}
               </dl>
               {data.notes && (
                 <div className="mt-5 pt-5 border-t">
-                  <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Notes</dt>
-                  <dd className="text-sm leading-relaxed whitespace-pre-wrap">{data.notes}</dd>
+                  <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Description</dt>
+                  <RichTextDisplay html={data.notes} />
                 </div>
               )}
             </>
@@ -675,7 +779,6 @@ export default function WorkRequestPageClient({
             <div className="flex flex-col gap-6">
               {(skuData?.length ?? 0) > 0 && (
                 <WorkItemSection label="Open Stock SKUs" icon={Package} count={skuData!.length}>
-                  <OpenStockTable columns={openStockColumns} data={skuData!} refetch={refetchWorkItems} />
                   <OpenStockEditList
                     items={skuData!}
                     requestId={id}
@@ -684,20 +787,53 @@ export default function WorkRequestPageClient({
                   />
                 </WorkItemSection>
               )}
-              {coupons.length > 0 && (
-                <WorkItemSection label="Coupons / Promos" icon={Tag} count={coupons.length}>
-                  <CouponsTable
-                    coupons={coupons}
+              {(coupons.length > 0 || couponWorkbookUploads.length > 0) && (
+                <WorkItemSection
+                  label="Coupons / Promos"
+                  icon={Tag}
+                  count={coupons.length + couponWorkbookUploads.length}
+                >
+                  {couponWorkbookUploads.length > 0 && (
+                    <WorkbookUploadsTable
+                      uploads={couponWorkbookUploads}
+                      requestId={id}
+                      onUpdated={handleWorkItemUpdated}
+                      adoUpdatesEnabled={adoUpdatesEnabled}
+                      entityType="coupon-promo-workbook"
+                      kindLabel="Coupon / Promo"
+                    />
+                  )}
+                  {coupons.length > 0 && (
+                    <div className={couponWorkbookUploads.length > 0 ? "mt-4" : undefined}>
+                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Legacy structured coupon records
+                      </div>
+                      <CouponsTable
+                        coupons={coupons}
+                        requestId={id}
+                        onUpdated={handleWorkItemUpdated}
+                        adoUpdatesEnabled={adoUpdatesEnabled}
+                      />
+                    </div>
+                  )}
+                </WorkItemSection>
+              )}
+              {incrementalPromoUploads.length > 0 && (
+                <WorkItemSection label="Incremental Promo Workbooks" icon={Upload} count={incrementalPromoUploads.length}>
+                  <WorkbookUploadsTable
+                    uploads={incrementalPromoUploads}
                     requestId={id}
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
+                    entityType="upload-promo"
+                    kindLabel="Incremental Promo"
                   />
                 </WorkItemSection>
               )}
-              {promoUploads.length > 0 && (
-                <WorkItemSection label="Incremental Promo Uploads" icon={Upload} count={promoUploads.length}>
-                  <PromoUploadsTable
-                    uploads={promoUploads}
+              {generalWebRequests.length > 0 && (
+                <WorkItemSection label="General Web Requests" icon={Globe2} count={generalWebRequests.length}>
+                  <GeneralWebRequestsList
+                    items={generalWebRequests}
                     requestId={id}
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
@@ -1193,6 +1329,7 @@ function ReviewSubmitPanel({
         <SummaryCount label="Coupons" value={readiness.itemCounts.coupons} />
         <SummaryCount label="Uploads" value={readiness.itemCounts.promoUploads} />
         <SummaryCount label="Email" value={readiness.itemCounts.emailRequests} />
+        <SummaryCount label="General Web" value={readiness.itemCounts.generalWebRequests} />
       </div>
 
       {!readiness.isReady && (
@@ -1375,11 +1512,13 @@ function WorkItemSection({
 function EditActions({
   editing,
   saving,
+  label = "New version",
   onEdit,
   onCancel,
 }: {
   editing: boolean;
   saving: boolean;
+  label?: string;
   onEdit: () => void;
   onCancel: () => void;
 }) {
@@ -1394,8 +1533,8 @@ function EditActions({
 
   return (
     <Button type="button" variant="outline" size="sm" onClick={onEdit}>
-      <Pencil className="h-3.5 w-3.5" />
-      Edit
+      <Plus className="h-3.5 w-3.5" />
+      {label}
     </Button>
   );
 }
@@ -1413,6 +1552,12 @@ function VersionButton({
       {open ? "Hide versions" : "Versions"}
     </Button>
   );
+}
+
+function formatBytes(n: number) {
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
 }
 
 function WorkItemVersionPanel({
@@ -1464,6 +1609,7 @@ function WorkItemVersionPanel({
   const fromRevision = revisions.find((revision) => revision.version === fromVersion) ?? null;
   const toRevision = revisions.find((revision) => revision.version === toVersion) ?? null;
   const latestVersion = revisions.at(-1)?.version ?? null;
+  const isWorkbookRevision = entityType === "upload-promo" || entityType === "coupon-promo-workbook";
   const diffRows = fromRevision && toRevision ? buildSnapshotDiff(fromRevision.snapshot, toRevision.snapshot) : [];
 
   async function revertToRevision(revision: WorkItemRevisionData) {
@@ -1495,52 +1641,119 @@ function WorkItemVersionPanel({
   }
 
   return (
-    <div className="mt-3 rounded-md border bg-muted/20 p-3">
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="text-sm font-semibold">Version history</div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Compare saved versions for this specific work item.
-          </p>
+    <div className="rounded-lg border bg-background shadow-sm">
+      <div className="border-b bg-muted/20 px-4 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primaryCol/10 text-primaryCol">
+              <History className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="text-sm font-semibold">Version history</div>
+                {!loading && latestVersion && (
+                  <span className="rounded-full border border-primaryCol/25 bg-primaryCol/10 px-2 py-0.5 text-xs font-semibold text-primaryCol">
+                    Version {latestVersion} current
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+            {isWorkbookRevision
+              ? "Compare and download saved workbook versions for this specific promo item."
+              : "Compare saved versions for this specific work item."}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!fromRevision || fromRevision.version === latestVersion || revertingId !== null}
+            onClick={() => fromRevision && revertToRevision(fromRevision)}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {revertingId === fromRevision?.id ? "Restoring..." : "Restore from version"}
+          </Button>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!fromRevision || fromRevision.version === latestVersion || revertingId !== null}
-          onClick={() => fromRevision && revertToRevision(fromRevision)}
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          {revertingId === fromRevision?.id ? "Restoring..." : "Restore from version"}
-        </Button>
       </div>
 
       {loading ? (
-        <div className="rounded-md border border-dashed bg-background px-3 py-4 text-sm text-muted-foreground">
+        <div className="m-4 rounded-md border border-dashed bg-muted/20 px-3 py-4 text-sm text-muted-foreground">
           Loading versions...
         </div>
       ) : revisions.length === 0 ? (
-        <div className="rounded-md border border-dashed bg-background px-3 py-4 text-sm text-muted-foreground">
+        <div className="m-4 rounded-md border border-dashed bg-muted/20 px-3 py-4 text-sm text-muted-foreground">
           No versions have been recorded for this item yet.
         </div>
       ) : (
-        <div className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <VersionSelect
-              label="From"
-              value={fromVersion}
-              revisions={revisions}
-              onChange={setFromVersion}
-            />
-            <VersionSelect
-              label="To"
-              value={toVersion}
-              revisions={revisions}
-              onChange={setToVersion}
-            />
+        <div className="space-y-4 p-4">
+          <div className="flex flex-wrap gap-2">
+            {revisions.map((revision) => {
+              const selected = revision.version === fromVersion || revision.version === toVersion;
+              return (
+                <button
+                  key={revision.id}
+                  type="button"
+                  className={cn(
+                    "rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
+                    revision.version === latestVersion
+                      ? "border-primaryCol/25 bg-primaryCol/10 text-primaryCol"
+                      : selected
+                      ? "border-foreground/20 bg-muted text-foreground"
+                      : "bg-background text-muted-foreground hover:bg-muted"
+                  )}
+                  onClick={() => setFromVersion(revision.version)}
+                >
+                  Version {revision.version}
+                  {revision.version === latestVersion ? " current" : ""}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="overflow-hidden rounded-md border bg-background">
+          <div className="rounded-lg border bg-muted/10 p-3">
+            <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Compare versions
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <VersionSelect
+                label="From"
+                value={fromVersion}
+                revisions={revisions}
+                onChange={setFromVersion}
+              />
+              <VersionSelect
+                label="To"
+                value={toVersion}
+                revisions={revisions}
+                onChange={setToVersion}
+              />
+            </div>
+          </div>
+
+          {isWorkbookRevision && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {fromRevision && (
+                <WorkbookRevisionCard
+                  requestId={requestId}
+                  revision={fromRevision}
+                  label="From workbook"
+                />
+              )}
+              {toRevision && (
+                <WorkbookRevisionCard
+                  requestId={requestId}
+                  revision={toRevision}
+                  label="To workbook"
+                />
+              )}
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-lg border bg-background">
+            <div className="border-b bg-muted/20 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Changed fields
+            </div>
             <div className="grid grid-cols-[minmax(120px,1fr)_minmax(120px,1.2fr)_minmax(120px,1.2fr)] border-b bg-muted/50 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               <div className="px-3 py-2">Field</div>
               <div className="px-3 py-2">From</div>
@@ -1564,24 +1777,6 @@ function WorkItemVersionPanel({
             )}
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {revisions.map((revision) => (
-              <button
-                key={revision.id}
-                type="button"
-                className={cn(
-                  "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
-                  revision.version === latestVersion
-                    ? "border-primaryCol/25 bg-primaryCol/10 text-primaryCol"
-                    : "bg-background hover:bg-muted"
-                )}
-                onClick={() => setFromVersion(revision.version)}
-              >
-                Version {revision.version}
-                {revision.version === latestVersion ? " current" : ""}
-              </button>
-            ))}
-          </div>
         </div>
       )}
     </div>
@@ -1617,6 +1812,52 @@ function VersionSelect({
         ))}
       </select>
     </label>
+  );
+}
+
+function WorkbookRevisionCard({
+  requestId,
+  revision,
+  label,
+}: {
+  requestId: string;
+  revision: WorkItemRevisionData;
+  label: string;
+}) {
+  const snapshot = revision.snapshot && typeof revision.snapshot === "object"
+    ? (revision.snapshot as Record<string, unknown>)
+    : {};
+  const fileName = typeof snapshot.fileName === "string" && snapshot.fileName.trim()
+    ? snapshot.fileName
+    : `Version ${revision.version} workbook`;
+  const sizeBytes = typeof snapshot.sizeBytes === "number" ? snapshot.sizeBytes : null;
+  const uploadedAt = typeof snapshot.uploadedAt === "string" ? snapshot.uploadedAt : revision.createdAt;
+
+  return (
+    <div className="rounded-md border bg-background p-3">
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {label}
+          </div>
+          <div className="mt-1 truncate text-sm font-medium">{fileName}</div>
+        </div>
+        <span className="shrink-0 rounded-full border bg-muted px-2 py-0.5 text-xs font-medium">
+          Version {revision.version}
+        </span>
+      </div>
+      <div className="mb-3 grid gap-1 text-xs text-muted-foreground">
+        {sizeBytes !== null && <span>{formatBytes(sizeBytes)}</span>}
+        <span>{formatDate(uploadedAt)}</span>
+      </div>
+      <a
+        href={`/api/workRequest/${requestId}/workItemRevisions/${revision.id}/download`}
+        className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-muted transition-colors"
+      >
+        <Download className="h-3.5 w-3.5" />
+        Download workbook
+      </a>
+    </div>
   );
 }
 
@@ -1672,6 +1913,7 @@ function normalizeSnapshot(value: unknown): unknown {
       "createdAt",
       "updatedAt",
       "uploadedAt",
+      "storagePath",
       "workRequestId",
       "workRequestItemId",
       "couponId",
@@ -1809,43 +2051,96 @@ function OpenStockEditList({
   }
 
   return (
-    <div className="mt-3 space-y-2">
+    <div className="space-y-4">
       {items.map((item) => {
         const editing = editingId === item.id;
         const saving = savingId === item.id;
+        const productName = item.content[0]?.productName || "Untitled product";
+        const cultures = item.content.map((content) => content.culture);
+        const currentVersion = item.history?.length + 1 || 1;
+
         return (
-          <div key={item.id} className="rounded-md border bg-background px-3 py-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-semibold">{item.sku}</div>
-                <div className="text-xs text-muted-foreground">
-                  Version {item.history?.length + 1 || 1}
+          <div
+            key={item.id}
+            className={cn(
+              "overflow-hidden rounded-lg border bg-background shadow-sm",
+              versionPanelId === item.id && "border-primaryCol/30 ring-1 ring-primaryCol/10"
+            )}
+          >
+            <div className="border-b bg-muted/20 px-4 py-4">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div className="min-w-0">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <span className="rounded-full border border-primaryCol/25 bg-primaryCol/10 px-2.5 py-1 text-xs font-semibold text-primaryCol">
+                      Current version
+                    </span>
+                    <span className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                      Version {currentVersion}
+                    </span>
+                    <span className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                      {formatOpenStockStatus(item.status)}
+                    </span>
+                  </div>
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primaryCol/10 text-primaryCol">
+                      <Package className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="truncate text-base font-semibold">{productName}</h4>
+                      <p className="mt-1 font-mono text-sm text-muted-foreground">SKU {item.sku}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 lg:justify-end">
+                  <Button type="button" variant="outline" size="sm" asChild>
+                    <Link href={`/workItems/openStock/${item.id}`}>
+                      <Eye className="h-3.5 w-3.5" />
+                      View details
+                    </Link>
+                  </Button>
+                  <VersionButton
+                    open={versionPanelId === item.id}
+                    onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}
+                  />
+                  <EditActions
+                    editing={editing}
+                    saving={saving}
+                    onEdit={() => startEdit(item)}
+                    onCancel={() => setEditingId(null)}
+                  />
                 </div>
               </div>
-              <div className="flex flex-wrap justify-end gap-2">
-                <VersionButton
-                  open={versionPanelId === item.id}
-                  onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}
-                />
-                <EditActions
-                  editing={editing}
-                  saving={saving}
-                  onEdit={() => startEdit(item)}
-                  onCancel={() => setEditingId(null)}
+            </div>
+
+            <div className="grid gap-0 border-b sm:grid-cols-4">
+              <OpenStockSummaryCell label="SKU Number" value={item.sku} mono />
+              <OpenStockSummaryCell label="Product Title" value={productName} className="sm:col-span-2" />
+              <OpenStockSummaryCell label="Markets" value={cultures.length ? cultures.map(formatCultureCode).join(", ") : "None"} />
+            </div>
+
+            {versionPanelId === item.id && (
+              <div className="px-4 py-4">
+                <WorkItemVersionPanel
+                  requestId={requestId}
+                  entityType="open-stock-sku"
+                  entityId={item.id}
+                  onReverted={onUpdated}
+                  adoUpdatesEnabled={adoUpdatesEnabled}
                 />
               </div>
-            </div>
-            {versionPanelId === item.id && (
-              <WorkItemVersionPanel
-                requestId={requestId}
-                entityType="open-stock-sku"
-                entityId={item.id}
-                onReverted={onUpdated}
-                adoUpdatesEnabled={adoUpdatesEnabled}
-              />
             )}
             {editing && (
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="border-t bg-muted/10 px-4 py-4">
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold">Create a new version</div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Save changes here to preserve the current values in version history.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block text-sm">
                   <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">SKU</span>
                   <Input value={form.sku} onChange={(event) => setForm((current) => ({ ...current, sku: event.target.value }))} />
@@ -1887,12 +2182,44 @@ function OpenStockEditList({
                   </Button>
                 </div>
               </div>
+              </div>
             )}
           </div>
         );
       })}
     </div>
   );
+}
+
+function OpenStockSummaryCell({
+  label,
+  value,
+  mono,
+  className,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={cn("min-w-0 border-b px-4 py-3 last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0", className)}>
+      <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className={cn("mt-1 truncate text-sm font-medium", mono && "font-mono")}>{value}</div>
+    </div>
+  );
+}
+
+function formatOpenStockStatus(status: string) {
+  return status
+    .toLowerCase()
+    .split("_")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+function formatCultureCode(value: string) {
+  return CULTURE_LABELS[value as CultureCode] ?? value;
 }
 
 function CouponsTable({
@@ -2038,31 +2365,30 @@ function CouponsTable({
 
 // ── Promo uploads table ───────────────────────────────────────────
 
-function PromoUploadsTable({
+function WorkbookUploadsTable({
   uploads,
   requestId,
   onUpdated,
   adoUpdatesEnabled,
+  entityType,
+  kindLabel,
 }: {
   uploads: PromoUpload[];
   requestId: string;
   onUpdated: () => void;
   adoUpdatesEnabled: boolean;
+  entityType: Extract<RevisionEntityType, "upload-promo" | "coupon-promo-workbook">;
+  kindLabel: string;
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
   const [savingId, setSavingId] = useState<number | null>(null);
+  const replacementFileRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState({
     fileName: "",
     kind: "INCREMENTAL_PROMO",
     changeReason: "",
   });
-
-  function formatBytes(n: number) {
-    if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-    if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
-    return `${n} B`;
-  }
 
   function startEdit(upload: PromoUpload) {
     setEditingId(upload.id);
@@ -2071,18 +2397,29 @@ function PromoUploadsTable({
       kind: upload.kind,
       changeReason: "",
     });
+    if (replacementFileRef.current) replacementFileRef.current.value = "";
   }
 
   async function save(upload: PromoUpload) {
     setSavingId(upload.id);
     try {
+      const body = new FormData();
+      body.append("fileName", form.fileName);
+      body.append("kind", form.kind);
+      body.append("changeReason", form.changeReason);
+
+      const replacementFile = replacementFileRef.current?.files?.[0] ?? null;
+      if (replacementFile) body.append("file", replacementFile);
+
       const response = await fetch(`/api/workRequest/${requestId}/promotions/${upload.id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body,
       });
 
-      if (!response.ok) throw new Error("Unable to update upload");
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(typeof result?.error === "string" ? result.error : "Unable to update upload");
+      }
       toast.success(getVersionSavedToast(adoUpdatesEnabled));
       setEditingId(null);
       onUpdated();
@@ -2098,9 +2435,9 @@ function PromoUploadsTable({
       <table className="w-full text-sm">
         <thead className="bg-muted/50">
           <tr>
-            <th className="p-3 text-left font-medium text-muted-foreground">File</th>
+            <th className="p-3 text-left font-medium text-muted-foreground">Latest Workbook</th>
             <th className="p-3 text-left font-medium text-muted-foreground">Size</th>
-            <th className="p-3 text-left font-medium text-muted-foreground">Uploaded</th>
+            <th className="p-3 text-left font-medium text-muted-foreground">Latest Upload</th>
             <th className="p-3 text-left font-medium text-muted-foreground">Download</th>
             <th className="p-3 text-right font-medium text-muted-foreground">Actions</th>
           </tr>
@@ -2123,7 +2460,7 @@ function PromoUploadsTable({
                     className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-muted transition-colors"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Download
+                    Download latest
                   </a>
                 </td>
                 <td className="p-3">
@@ -2146,7 +2483,7 @@ function PromoUploadsTable({
                   <td colSpan={5} className="p-3">
                     <WorkItemVersionPanel
                       requestId={requestId}
-                      entityType="upload-promo"
+                      entityType={entityType}
                       entityId={u.id}
                       onReverted={onUpdated}
                       adoUpdatesEnabled={adoUpdatesEnabled}
@@ -2160,24 +2497,38 @@ function PromoUploadsTable({
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="block text-sm">
                         <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                          File Name
+                          Current File Name
                         </span>
                         <Input value={form.fileName} onChange={(event) => setForm((current) => ({ ...current, fileName: event.target.value }))} />
                       </label>
                       <label className="block text-sm">
                         <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                          Upload Type
+                          Workbook Type
                         </span>
                         <select value={form.kind} onChange={(event) => setForm((current) => ({ ...current, kind: event.target.value }))} className="h-9 w-full rounded-md border bg-background px-3 text-sm">
-                          <option value="INCREMENTAL_PROMO">Incremental Promo</option>
+                          <option value={form.kind}>{kindLabel}</option>
                         </select>
+                      </label>
+                      <label className="block text-sm sm:col-span-2">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          Replacement Workbook
+                        </span>
+                        <input
+                          ref={replacementFileRef}
+                          type="file"
+                          accept=".xlsx,.xls,.xlsm"
+                          className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-muted/80 transition-colors"
+                        />
+                        <span className="mt-1.5 block text-xs text-muted-foreground">
+                          Optional. Choose the updated promo workbook to save it as the next version.
+                        </span>
                       </label>
                       <div className="sm:col-span-2">
                         <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
                       </div>
                       <div className="sm:col-span-2">
                         <Button type="button" className="bg-primaryCol text-white" disabled={savingId === u.id} onClick={() => save(u)}>
-                          Save version
+                          Save workbook version
                         </Button>
                       </div>
                     </div>
@@ -2477,6 +2828,222 @@ function EmailRequestCard({
 
 // ── Work item type picker (wizard empty state) ────────────────────
 
+function GeneralWebRequestsList({
+  items,
+  requestId,
+  onUpdated,
+  adoUpdatesEnabled,
+}: {
+  items: GeneralWebRequestData[];
+  requestId: string;
+  onUpdated: () => void;
+  adoUpdatesEnabled: boolean;
+}) {
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [form, setForm] = useState({
+    title: "",
+    detailsHtml: "",
+    imagePaths: "",
+    changeReason: "",
+  });
+
+  function startEdit(item: GeneralWebRequestData) {
+    setEditingId(item.id);
+    setForm({
+      title: item.title,
+      detailsHtml: item.detailsHtml ?? "",
+      imagePaths: item.imagePaths ?? "",
+      changeReason: "",
+    });
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  async function save(item: GeneralWebRequestData) {
+    setSavingId(item.id);
+    try {
+      const body = new FormData();
+      body.append("title", form.title);
+      body.append("detailsHtml", form.detailsHtml);
+      body.append("imagePaths", form.imagePaths);
+      body.append("changeReason", form.changeReason);
+      Array.from(fileRef.current?.files ?? []).forEach((file) => body.append("files", file));
+
+      const response = await fetch(`/api/workRequest/${requestId}/generalWeb/${item.id}`, {
+        method: "PUT",
+        body,
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(typeof result?.error === "string" ? result.error : "Unable to update request");
+      }
+
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+      setEditingId(null);
+      onUpdated();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update general web request.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {items.map((item) => {
+        const imagePathList = splitImagePaths(item.imagePaths);
+        return (
+          <div key={item.id} className="rounded-lg border bg-muted/20 p-4">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold">{item.title}</div>
+                <div className="text-xs text-muted-foreground">
+                  {item.attachments.length} attachment{item.attachments.length === 1 ? "" : "s"} - updated {formatDate(item.updatedAt)}
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <VersionButton
+                  open={versionPanelId === item.id}
+                  onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}
+                />
+                <EditActions
+                  editing={editingId === item.id}
+                  saving={savingId === item.id}
+                  onEdit={() => startEdit(item)}
+                  onCancel={() => setEditingId(null)}
+                />
+              </div>
+            </div>
+
+            {versionPanelId === item.id && (
+              <WorkItemVersionPanel
+                requestId={requestId}
+                entityType="general-web-request"
+                entityId={item.id}
+                onReverted={onUpdated}
+                adoUpdatesEnabled={adoUpdatesEnabled}
+              />
+            )}
+
+            {editingId === item.id && (
+              <div className="mb-4 rounded-md border bg-background p-3">
+                <div className="grid gap-3">
+                  <label className="block text-sm">
+                    <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Title
+                    </span>
+                    <Input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} />
+                  </label>
+                  <div>
+                    <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Details
+                    </span>
+                    <RichTextEditor value={form.detailsHtml} onChange={(value) => setForm((current) => ({ ...current, detailsHtml: value }))} />
+                  </div>
+                  <label className="block text-sm">
+                    <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Image Paths
+                    </span>
+                    <Textarea
+                      value={form.imagePaths}
+                      onChange={(event) => setForm((current) => ({ ...current, imagePaths: event.target.value }))}
+                      className="min-h-24 font-mono text-xs"
+                      placeholder="One image path or URL per line"
+                    />
+                  </label>
+                  <label className="block text-sm">
+                    <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Add Attachments
+                    </span>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      multiple
+                      className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-muted/80 transition-colors"
+                    />
+                    <span className="mt-1.5 block text-xs text-muted-foreground">
+                      Existing attachments stay available. New files are added to this version.
+                    </span>
+                  </label>
+                  <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
+                  <div>
+                    <Button type="button" className="bg-primaryCol text-white" disabled={savingId === item.id} onClick={() => save(item)}>
+                      Save version
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-4">
+              {item.detailsHtml && (
+                <div className="rounded-md border bg-background px-3 py-3">
+                  <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Details
+                  </dt>
+                  <RichTextDisplay html={item.detailsHtml} />
+                </div>
+              )}
+
+              {imagePathList.length > 0 && (
+                <div className="rounded-md border bg-background px-3 py-3">
+                  <dt className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Image Paths
+                  </dt>
+                  <div className="flex flex-col gap-1.5">
+                    {imagePathList.map((path) => (
+                      <code key={path} className="break-all rounded bg-muted px-2 py-1 text-xs">
+                        {path}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {item.attachments.length > 0 && (
+                <div className="rounded-md border bg-background">
+                  <div className="flex items-center gap-2 border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    <Paperclip className="h-3.5 w-3.5" />
+                    Attachments
+                  </div>
+                  <div className="divide-y">
+                    {item.attachments.map((attachment) => (
+                      <div key={attachment.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                        <div className="min-w-0">
+                          <div className="break-all font-medium">{attachment.fileName}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {formatBytes(attachment.sizeBytes)} - uploaded {formatDate(attachment.uploadedAt)}
+                          </div>
+                        </div>
+                        <a
+                          href={`/api/workRequest/${requestId}/generalWeb/${item.id}/attachments/${attachment.id}/download`}
+                          className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Download
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function splitImagePaths(value: string | null | undefined) {
+  return (value ?? "")
+    .split(/\r?\n|,/)
+    .map((path) => path.trim())
+    .filter(Boolean);
+}
+
 function WorkItemPicker({
   requestId,
   onNavigate,
@@ -2606,5 +3173,22 @@ function DetailField({ label, value }: { label: string; value: string | null | u
         {value ?? <span className="text-muted-foreground font-normal">—</span>}
       </dd>
     </div>
+  );
+}
+
+function RichTextDisplay({ html }: { html: string }) {
+  const sanitizedHtml = sanitizeRichTextHtml(html);
+
+  return (
+    <dd
+      className={cn(
+        "text-sm leading-relaxed text-foreground",
+        "[&_a]:font-medium [&_a]:text-primaryCol [&_a]:underline",
+        "[&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground",
+        "[&_img]:mt-3 [&_img]:h-auto [&_img]:max-h-80 [&_img]:max-w-full [&_img]:rounded-md [&_img]:border",
+        "[&_li]:ml-4 [&_ol]:list-decimal [&_p]:mb-2 [&_ul]:list-disc"
+      )}
+      dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+    />
   );
 }

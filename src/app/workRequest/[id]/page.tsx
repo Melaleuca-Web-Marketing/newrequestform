@@ -107,6 +107,24 @@ export default async function WorkRequestPage({ params }: PageProps) {
       }))
     );
 
+  const generalWebRequestsPromise = prisma.generalWebRequest
+    .findMany({
+      where: { workRequestId },
+      orderBy: { createdAt: "desc" },
+      include: { attachments: { orderBy: { uploadedAt: "desc" } } },
+    })
+    .then((items) =>
+      items.map((item) => ({
+        ...item,
+        createdAt: item.createdAt.toISOString(),
+        updatedAt: item.updatedAt.toISOString(),
+        attachments: item.attachments.map((attachment) => ({
+          ...attachment,
+          uploadedAt: attachment.uploadedAt.toISOString(),
+        })),
+      }))
+    );
+
   const emailRequestPromise = prisma.emailRequest
     .findUnique({
       where: { workRequestId },
@@ -131,6 +149,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
     skus,
     coupons,
     promoUploads,
+    generalWebRequests,
     emailRequest,
     activities,
     revisionSyncSummary,
@@ -141,6 +160,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
       skusPromise,
       couponsPromise,
       promoUploadsPromise,
+      generalWebRequestsPromise,
       emailRequestPromise,
       activitiesPromise,
       revisionSyncSummaryPromise,
@@ -163,6 +183,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
         skus,
         coupons,
         promoUploads,
+        generalWebRequests,
         emailRequest,
         submissionReadiness,
         displaySubmissionStatus: getDisplaySubmissionStatus(

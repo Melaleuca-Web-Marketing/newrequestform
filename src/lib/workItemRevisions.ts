@@ -7,8 +7,10 @@ export type WorkItemRevisionEntityType =
   | "request-details"
   | "open-stock-sku"
   | "coupon-promo"
+  | "coupon-promo-workbook"
   | "upload-promo"
-  | "email-campaign";
+  | "email-campaign"
+  | "general-web-request";
 
 export type CreateWorkItemRevisionInput = {
   workRequestId: number;

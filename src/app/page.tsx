@@ -11,8 +11,11 @@ export default async function Home() {
         select: {
           workRequestItems: true,
           coupons: true,
-          promoUploads: true,
+          generalWebRequests: true,
         },
+      },
+      promoUploads: {
+        select: { kind: true },
       },
       emailRequest: {
         select: { id: true },
@@ -34,20 +37,26 @@ export default async function Home() {
     workRequests.map(async (request) => {
       const {
         _count,
+        promoUploads,
         emailRequest,
         activities,
         ...workRequest
       } = request;
+      const couponWorkbookCount = promoUploads.filter((upload) => upload.kind === "COUPON_PROMO").length;
+      const incrementalPromoUploadCount = promoUploads.filter((upload) => upload.kind === "INCREMENTAL_PROMO").length;
       const itemCounts = {
         openStock: _count.workRequestItems,
-        coupons: _count.coupons,
-        promoUploads: _count.promoUploads,
+        coupons: _count.coupons + couponWorkbookCount,
+        promoUploads: incrementalPromoUploadCount,
         emailRequests: emailRequest ? 1 : 0,
+        generalWebRequests: _count.generalWebRequests,
         total:
           _count.workRequestItems +
           _count.coupons +
-          _count.promoUploads +
-          (emailRequest ? 1 : 0),
+          couponWorkbookCount +
+          incrementalPromoUploadCount +
+          (emailRequest ? 1 : 0) +
+          _count.generalWebRequests,
       };
       const pendingSyncCount =
         request.submissionStatus === "SUBMITTED"
@@ -76,6 +85,7 @@ function formatItemSummary(counts: DashboardRequest["itemCounts"]) {
     counts.coupons > 0 && `${counts.coupons} Coupon${counts.coupons === 1 ? "" : "s"}`,
     counts.promoUploads > 0 && `${counts.promoUploads} Upload${counts.promoUploads === 1 ? "" : "s"}`,
     counts.emailRequests > 0 && `${counts.emailRequests} Email`,
+    counts.generalWebRequests > 0 && `${counts.generalWebRequests} General Web`,
   ].filter(Boolean);
 
   return parts.length ? parts.join(", ") : "No work items";

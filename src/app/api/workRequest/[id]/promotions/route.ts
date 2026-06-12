@@ -2,10 +2,30 @@ export const runtime = "nodejs";
 
 import { NextResponse } from "next/server";
 import prisma from "../../../../../../lib/prisma";
-import { promises as fs } from "fs";
-import path from "path";
 import { logWorkRequestActivity } from "@/lib/workRequestActivity";
 import { createWorkItemRevision } from "@/lib/workItemRevisions";
+import {
+  buildPromoWorkbookSnapshot,
+  storePromoWorkbookFile,
+} from "@/lib/promoWorkbookFiles";
+
+const PROMOTION_KINDS = new Set(["INCREMENTAL_PROMO", "COUPON_PROMO"]);
+
+function getWorkbookRevisionEntityType(kind: string) {
+  return kind === "COUPON_PROMO" ? "coupon-promo-workbook" : "upload-promo";
+}
+
+function getWorkbookLabels(kind: string) {
+  return kind === "COUPON_PROMO"
+    ? {
+        initialReason: "Initial coupon / promo workbook upload",
+        title: "Coupon / Promo workbook uploaded",
+      }
+    : {
+        initialReason: "Initial workbook upload",
+        title: "Incremental promo workbook uploaded",
+      };
+}
 
 export async function GET(
   _req: Request,
@@ -43,40 +63,36 @@ export async function POST(
     if (!file) {
       return NextResponse.json({ error: "Missing file" }, { status: 400 });
     }
-    if (!["INCREMENTAL_PROMO"].includes(kind)) {
+    if (!PROMOTION_KINDS.has(kind)) {
       return NextResponse.json({ error: "Invalid kind" }, { status: 400 });
     }
+    const labels = getWorkbookLabels(kind);
 
-    const uploadDir = path.join(process.cwd(), "uploads");
-    await fs.mkdir(uploadDir, { recursive: true });
-
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    const safeName = file.name.replace(/[^\w.\-]+/g, "_");
-    const outName = `${workRequestId}_${kind}_${Date.now()}_${safeName}`;
-    const outPath = path.join(uploadDir, outName);
-    await fs.writeFile(outPath, buffer);
+    const storedFile = await storePromoWorkbookFile({
+      workRequestId,
+      kind: kind as "INCREMENTAL_PROMO" | "COUPON_PROMO",
+      file,
+    });
 
     const rec = await prisma.$transaction(async (tx) => {
       const upload = await tx.promotionUpload.create({
         data: {
           workRequestId,
-          kind: kind as "INCREMENTAL_PROMO",
-          fileName: file.name,
-          mimeType: file.type || "application/octet-stream",
-          sizeBytes: buffer.length,
-          storagePath: outPath,
+          kind: kind as "INCREMENTAL_PROMO" | "COUPON_PROMO",
+          fileName: storedFile.fileName,
+          mimeType: storedFile.mimeType,
+          sizeBytes: storedFile.sizeBytes,
+          storagePath: storedFile.storagePath,
         },
       });
 
       const revision = await createWorkItemRevision(
         {
           workRequestId,
-          entityType: "upload-promo",
+          entityType: getWorkbookRevisionEntityType(kind),
           entityId: upload.id,
-          snapshot: upload,
-          changeReason: "Initial promo upload",
+          snapshot: buildPromoWorkbookSnapshot(upload),
+          changeReason: labels.initialReason,
         },
         tx
       );
@@ -85,10 +101,10 @@ export async function POST(
         {
           workRequestId,
           action: "work-item.created",
-          entityType: "upload-promo",
+          entityType: getWorkbookRevisionEntityType(kind),
           entityId: upload.id,
-          title: "Incremental promo uploaded",
-          description: upload.fileName,
+          title: labels.title,
+          description: `${upload.fileName} saved as version ${revision.version}`,
           metadata: {
             kind: upload.kind,
             fileName: upload.fileName,
@@ -105,6 +121,9 @@ export async function POST(
     return NextResponse.json({ ok: true, upload: rec }, { status: 201 });
   } catch (err) {
     console.error("Upload error", err);
-    return NextResponse.json({ error: "Upload failed" }, { status: 500 });
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Upload failed" },
+      { status: 500 }
+    );
   }
 }

@@ -140,6 +140,22 @@ function StepHint({ children }: { children: React.ReactNode }) {
 }
 
 /* ── Chip input for SKU lists ────────────────────────────────────────────── */
+function FormSectionHeader({ step }: { step: number }) {
+  const section = STEPS[step];
+
+  return (
+    <div className="mb-4 border-b pb-3">
+      <div className="flex items-center gap-2">
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primaryCol text-xs font-bold text-white">
+          {step + 1}
+        </span>
+        <h2 className="text-base font-semibold">{section.label}</h2>
+      </div>
+      <p className="mt-1 text-sm text-muted-foreground">{section.subtitle}</p>
+    </div>
+  );
+}
+
 function SkuChipInput({
   value,
   onChange,
@@ -398,6 +414,7 @@ export default function OpenStockSKUForm({
 }: OpenStockFormParams) {
   const countryCultureMap = { US: "enUS", CA: "enCA", MX: "esMX" } as const;
   const [step, setStep] = useState(0);
+  const [viewMode, setViewMode] = useState<"wizard" | "full">("wizard");
   const router = useRouter();
 
   const {
@@ -498,6 +515,7 @@ export default function OpenStockSKUForm({
 
   const bothUSandCA = cultures.includes("enUS") && cultures.includes("enCA");
   const current = STEPS[step];
+  const isFullPage = viewMode === "full";
 
   return (
     <form
@@ -507,18 +525,62 @@ export default function OpenStockSKUForm({
       className="flex min-w-0 flex-col"
     >
       {/* ── Progress ──────────────────────────────────────────────────────── */}
-      <StepIndicator step={step} />
+      <div className="mb-5 flex flex-col gap-3 rounded-xl border bg-muted/30 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold">Form view</p>
+          <p className="text-xs text-muted-foreground">
+            {isFullPage
+              ? "All fields are visible on one screen."
+              : "Step through the request with guided sections."}
+          </p>
+        </div>
+        <div className="grid grid-cols-2 rounded-lg border bg-background p-1 text-sm">
+          <button
+            type="button"
+            aria-pressed={!isFullPage}
+            className={cn(
+              "rounded-md px-3 py-1.5 font-medium transition-colors",
+              !isFullPage
+                ? "bg-primaryCol text-white shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+            onClick={() => setViewMode("wizard")}
+          >
+            Wizard
+          </button>
+          <button
+            type="button"
+            aria-pressed={isFullPage}
+            className={cn(
+              "rounded-md px-3 py-1.5 font-medium transition-colors",
+              isFullPage
+                ? "bg-primaryCol text-white shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+            onClick={() => setViewMode("full")}
+          >
+            Full page
+          </button>
+        </div>
+      </div>
+
+      {!isFullPage && <StepIndicator step={step} />}
 
       {/* ── Step content ──────────────────────────────────────────────────── */}
       <div className="min-w-0 pb-2">
-        <div className="mb-4">
-          <h2 className="text-lg font-semibold leading-tight">{current.subtitle}</h2>
-        </div>
-        <StepHint>{current.hint}</StepHint>
+        {!isFullPage && (
+          <>
+            <div className="mb-4">
+              <h2 className="text-lg font-semibold leading-tight">{current.subtitle}</h2>
+            </div>
+            <StepHint>{current.hint}</StepHint>
+          </>
+        )}
 
         {/* Step 0 — Markets */}
-        {step === 0 && (
-          <div>
+        {(isFullPage || step === 0) && (
+          <div className={cn(isFullPage && "rounded-xl border bg-background p-5")}>
+            {isFullPage && <FormSectionHeader step={0} />}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {countries.map((country) => {
                 const cultureValue =
@@ -566,8 +628,9 @@ export default function OpenStockSKUForm({
         )}
 
         {/* Step 1 — Product Info */}
-        {step === 1 && (
-          <div className="space-y-4">
+        {(isFullPage || step === 1) && (
+          <div className={cn("space-y-4", isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
+            {isFullPage && <FormSectionHeader step={1} />}
             <div>
               <FieldLabel>SKU Number</FieldLabel>
               <Input placeholder="e.g. 60113" {...register("skuNumber")} />
@@ -585,8 +648,9 @@ export default function OpenStockSKUForm({
         )}
 
         {/* Step 2 — Descriptions */}
-        {step === 2 && (
-          <div className="space-y-5">
+        {(isFullPage || step === 2) && (
+          <div className={cn("space-y-5", isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
+            {isFullPage && <FormSectionHeader step={2} />}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <FieldLabel>Short Description</FieldLabel>
@@ -645,33 +709,45 @@ export default function OpenStockSKUForm({
         )}
 
         {/* Step 3 — Pricing (Market Details) */}
-        {step === 3 && (
-          cultures.length > 0 ? (
-            <div className="flex flex-col gap-4">
-              {cultures.map((culture) => (
-                <MarketDetailBlock
-                  key={culture}
-                  culture={culture}
-                  control={control}
-                  register={register}
-                  watch={watch}
-                  setValue={setValue}
-                />
-              ))}
-            </div>
-          ) : (
-            <Card className="flex flex-col items-center gap-3 p-10 text-center border-dashed">
-              <p className="text-sm text-muted-foreground">No markets selected.</p>
-              <Button type="button" variant="outline" size="sm" onClick={() => setStep(0)}>
-                Go back and select markets
-              </Button>
-            </Card>
-          )
+        {(isFullPage || step === 3) && (
+          <div className={cn(isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
+            {isFullPage && <FormSectionHeader step={3} />}
+            {cultures.length > 0 ? (
+              <div className="flex flex-col gap-4">
+                {cultures.map((culture) => (
+                  <MarketDetailBlock
+                    key={culture}
+                    culture={culture}
+                    control={control}
+                    register={register}
+                    watch={watch}
+                    setValue={setValue}
+                  />
+                ))}
+              </div>
+            ) : (
+              <Card className="flex flex-col items-center gap-3 p-10 text-center border-dashed">
+                <p className="text-sm text-muted-foreground">No markets selected.</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setStep(0);
+                    setViewMode("wizard");
+                  }}
+                >
+                  Go back and select markets
+                </Button>
+              </Card>
+            )}
+          </div>
         )}
 
         {/* Step 4 — Related Products */}
-        {step === 4 && (
-          <div className="space-y-5">
+        {(isFullPage || step === 4) && (
+          <div className={cn("space-y-5", isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
+            {isFullPage && <FormSectionHeader step={4} />}
             <div>
               <FieldLabel optional>Recommended Products</FieldLabel>
               <SkuChipInput
@@ -695,8 +771,9 @@ export default function OpenStockSKUForm({
         )}
 
         {/* Step 5 — Finalize */}
-        {step === 5 && (
-          <div className="space-y-5">
+        {(isFullPage || step === 5) && (
+          <div className={cn("space-y-5", isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
+            {isFullPage && <FormSectionHeader step={5} />}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div data-field="stamp">
                 <FieldLabel optional>Stamp</FieldLabel>
@@ -772,12 +849,12 @@ export default function OpenStockSKUForm({
           className="gap-1 text-white hover:bg-white/10 hover:text-white"
           disabled={submitting}
           onClick={
-            step === 0
+            isFullPage || step === 0
               ? () => router.push(`/workRequest/${workRequestId}`)
               : () => setStep((s) => s - 1)
           }
         >
-          {step === 0 ? (
+          {isFullPage || step === 0 ? (
             "Cancel"
           ) : (
             <>
@@ -789,10 +866,10 @@ export default function OpenStockSKUForm({
 
         <div className="flex items-center justify-between gap-4 sm:justify-end">
           <span className="text-xs text-white/70">
-            Step {step + 1} of {STEPS.length}
+            {isFullPage ? "Full page view" : `Step ${step + 1} of ${STEPS.length}`}
           </span>
 
-          {step < STEPS.length - 1 ? (
+          {!isFullPage && step < STEPS.length - 1 ? (
             <Button
               type="button"
               onClick={advance}

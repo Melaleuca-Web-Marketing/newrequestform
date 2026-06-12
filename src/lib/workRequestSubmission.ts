@@ -1,5 +1,10 @@
 import type { Prisma, WorkRequestSubmissionStatus } from "@prisma/client";
 import prisma from "../../lib/prisma";
+import {
+  extractRichTextImages,
+  richTextToPlainText,
+  sanitizeRichTextHtml,
+} from "@/lib/richText";
 
 export type SubmissionReadiness = {
   isReady: boolean;
@@ -9,6 +14,7 @@ export type SubmissionReadiness = {
     coupons: number;
     promoUploads: number;
     emailRequests: number;
+    generalWebRequests: number;
     total: number;
   };
 };
@@ -20,11 +26,27 @@ export type SubmissionPayload = {
     name: string | null;
     email: string | null;
   };
+  adoFields: {
+    country: string | null;
+    department: string | null;
+    channel: string | null;
+    linkUrl: string;
+    startDate: string | null;
+    goLiveDate: string | null;
+    endDate: string | null;
+    requestType: string | null;
+    requestTypes: string[];
+  };
   dueDate: string | null;
+  adoDueDate: string | null;
+  adoDescriptionHtml: string;
   notes: string | null;
+  notesHtml: string | null;
+  notesText: string | null;
+  notesImages: ReturnType<typeof extractRichTextImages>;
   sourceUrl: string;
   workItems: Array<{
-    type: "open-stock-sku" | "coupon-promo" | "upload-promo" | "email-campaign";
+    type: "open-stock-sku" | "coupon-promo" | "upload-promo" | "email-campaign" | "general-web-request";
     summary: string;
     data: unknown;
   }>;
@@ -66,6 +88,9 @@ export async function loadWorkRequestForSubmission(workRequestId: number) {
         },
       },
       promoUploads: true,
+      generalWebRequests: {
+        include: { attachments: { orderBy: { uploadedAt: "desc" } } },
+      },
       emailRequest: {
         include: {
           markets: true,
@@ -81,20 +106,25 @@ export function getSubmissionReadiness(
   request: WorkRequestSubmissionData
 ): SubmissionReadiness {
   const errors: string[] = [];
+  const couponWorkbookUploads = request.promoUploads.filter((upload) => upload.kind === "COUPON_PROMO");
+  const incrementalPromoUploads = request.promoUploads.filter((upload) => upload.kind === "INCREMENTAL_PROMO");
   const openStockItems = request.workRequestItems
     .map((item) => item.sku)
     .filter((sku): sku is NonNullable<typeof sku> => Boolean(sku));
 
   const itemCounts = {
     openStock: openStockItems.length,
-    coupons: request.coupons.length,
-    promoUploads: request.promoUploads.length,
+    coupons: request.coupons.length + couponWorkbookUploads.length,
+    promoUploads: incrementalPromoUploads.length,
     emailRequests: request.emailRequest ? 1 : 0,
+    generalWebRequests: request.generalWebRequests.length,
     total:
       openStockItems.length +
       request.coupons.length +
-      request.promoUploads.length +
-      (request.emailRequest ? 1 : 0),
+      couponWorkbookUploads.length +
+      incrementalPromoUploads.length +
+      (request.emailRequest ? 1 : 0) +
+      request.generalWebRequests.length,
   };
 
   if (!request.title?.trim()) errors.push("Request title is required.");
@@ -124,7 +154,7 @@ export function getSubmissionReadiness(
     }
   });
 
-  request.promoUploads.forEach((upload) => {
+  [...couponWorkbookUploads, ...incrementalPromoUploads].forEach((upload) => {
     if (!upload.fileName.trim() || !upload.storagePath.trim()) {
       errors.push("Each promo upload needs a stored file.");
     }
@@ -134,6 +164,10 @@ export function getSubmissionReadiness(
     if (!request.emailRequest.emailName.trim()) errors.push("Email campaign name is required.");
     if (!request.emailRequest.subject.trim()) errors.push("Email campaign subject is required.");
   }
+
+  request.generalWebRequests.forEach((item) => {
+    if (!item.title.trim()) errors.push("Each General Web Request needs a title.");
+  });
 
   return {
     isReady: errors.length === 0,
@@ -154,9 +188,18 @@ export function buildSubmissionPayload(
   request: WorkRequestSubmissionData,
   sourceUrl: string
 ): SubmissionPayload {
+  const appBaseUrl = sourceUrl.replace(/\/workRequest\/\d+$/, "");
+  const couponWorkbookUploads = request.promoUploads.filter((upload) => upload.kind === "COUPON_PROMO");
+  const incrementalPromoUploads = request.promoUploads.filter((upload) => upload.kind === "INCREMENTAL_PROMO");
   const openStockItems = request.workRequestItems
     .map((item) => item.sku)
     .filter((sku): sku is NonNullable<typeof sku> => Boolean(sku));
+
+  const notesHtml = sanitizeRichTextHtml(request.notes);
+  const notesText = richTextToPlainText(request.notes);
+  const dueDate = request.dueDate?.toISOString() ?? null;
+  const adoDueDate = dueDate?.slice(0, 10) ?? null;
+  const requestTypes = getSubmissionRequestTypes(request);
 
   return {
     requestId: request.id,
@@ -165,8 +208,31 @@ export function buildSubmissionPayload(
       name: request.requesterName,
       email: request.requesterEmail,
     },
-    dueDate: request.dueDate?.toISOString() ?? null,
-    notes: request.notes,
+    adoFields: {
+      country: request.country,
+      department: request.department,
+      channel: request.channel,
+      linkUrl: sourceUrl,
+      startDate: adoDueDate,
+      goLiveDate: adoDueDate,
+      endDate: null,
+      requestType: requestTypes.length === 1 ? requestTypes[0] : null,
+      requestTypes,
+    },
+    dueDate,
+    adoDueDate,
+    adoDescriptionHtml: buildAdoDescriptionHtml({
+      requestId: request.id,
+      requesterName: request.requesterName,
+      requesterEmail: request.requesterEmail,
+      dueDate: adoDueDate,
+      sourceUrl,
+      notesHtml,
+    }),
+    notes: notesText || null,
+    notesHtml: notesHtml || null,
+    notesText: notesText || null,
+    notesImages: extractRichTextImages(request.notes),
     sourceUrl,
     workItems: [
       ...openStockItems.map((sku) => ({
@@ -210,7 +276,19 @@ export function buildSubmissionPayload(
           })),
         },
       })),
-      ...request.promoUploads.map((upload) => ({
+      ...couponWorkbookUploads.map((upload) => ({
+        type: "coupon-promo" as const,
+        summary: `Coupon / Promo workbook ${upload.fileName}`,
+        data: {
+          kind: upload.kind,
+          fileName: upload.fileName,
+          mimeType: upload.mimeType,
+          sizeBytes: upload.sizeBytes,
+          downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/promotions/${upload.id}/download`,
+          uploadedAt: upload.uploadedAt.toISOString(),
+        },
+      })),
+      ...incrementalPromoUploads.map((upload) => ({
         type: "upload-promo" as const,
         summary: `Incremental promo upload ${upload.fileName}`,
         data: {
@@ -218,7 +296,7 @@ export function buildSubmissionPayload(
           fileName: upload.fileName,
           mimeType: upload.mimeType,
           sizeBytes: upload.sizeBytes,
-          storagePath: upload.storagePath,
+          downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/promotions/${upload.id}/download`,
           uploadedAt: upload.uploadedAt.toISOString(),
         },
       })),
@@ -247,6 +325,27 @@ export function buildSubmissionPayload(
             },
           ]
         : []),
+      ...request.generalWebRequests.map((item) => ({
+        type: "general-web-request" as const,
+        summary: `General Web Request ${item.title}`,
+        data: {
+          title: item.title,
+          detailsHtml: sanitizeRichTextHtml(item.detailsHtml) || null,
+          detailsText: richTextToPlainText(item.detailsHtml) || null,
+          detailsImages: extractRichTextImages(item.detailsHtml),
+          imagePaths: splitLines(item.imagePaths),
+          attachments: item.attachments.map((attachment) => ({
+            id: attachment.id,
+            fileName: attachment.fileName,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+            downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/generalWeb/${item.id}/attachments/${attachment.id}/download`,
+            uploadedAt: attachment.uploadedAt.toISOString(),
+          })),
+          createdAt: item.createdAt.toISOString(),
+          updatedAt: item.updatedAt.toISOString(),
+        },
+      })),
     ],
   };
 }
@@ -285,4 +384,65 @@ export function buildFailedSubmissionUpdate(error: string): Prisma.WorkRequestUp
 
 function readString(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function getSubmissionRequestTypes(request: WorkRequestSubmissionData) {
+  const types: string[] = [];
+  const couponWorkbookUploads = request.promoUploads.filter((upload) => upload.kind === "COUPON_PROMO");
+  const incrementalPromoUploads = request.promoUploads.filter((upload) => upload.kind === "INCREMENTAL_PROMO");
+  const hasOpenStock = request.workRequestItems.some((item) => Boolean(item.sku));
+
+  if (hasOpenStock) types.push("Open Stock SKU");
+  if (request.coupons.length > 0 || couponWorkbookUploads.length > 0) types.push("Coupon / Promo");
+  if (incrementalPromoUploads.length > 0) types.push("Incremental Promo");
+  if (request.emailRequest) types.push("Email");
+  if (request.generalWebRequests.length > 0) types.push("General Web Request");
+
+  return types;
+}
+
+function buildAdoDescriptionHtml({
+  requestId,
+  requesterName,
+  requesterEmail,
+  dueDate,
+  sourceUrl,
+  notesHtml,
+}: {
+  requestId: number;
+  requesterName: string | null;
+  requesterEmail: string | null;
+  dueDate: string | null;
+  sourceUrl: string;
+  notesHtml: string;
+}) {
+  const requester = [requesterName, requesterEmail ? `&lt;${escapeHtml(requesterEmail)}&gt;` : null]
+    .filter(Boolean)
+    .join(" ");
+
+  return [
+    `<p><strong>Requester:</strong> ${requester || "Not provided"}</p>`,
+    dueDate ? `<p><strong>Due date:</strong> ${escapeHtml(dueDate)}</p>` : "",
+    `<p><strong>Source request:</strong> <a href="${escapeHtml(sourceUrl)}">Open request in app</a></p>`,
+    `<p><strong>Request ID:</strong> ${requestId}</p>`,
+    notesHtml ? `<hr />${notesHtml}` : "",
+  ]
+    .filter(Boolean)
+    .join("");
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function splitLines(value: string | null | undefined) {
+  return (value ?? "")
+    .split(/\r?\n|,/)
+    .map((line) => line.trim())
+    .filter(Boolean);
 }

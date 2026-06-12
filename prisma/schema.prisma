@@ -20,6 +20,7 @@ enum Market {
 
 enum PromotionKind {
   INCREMENTAL_PROMO
+  COUPON_PROMO
 }
 
 enum SubmissionStatus {
@@ -104,47 +105,55 @@ enum OffSaleMessage {
 }
 
 model WorkRequest {
-  id               Int               @id @default(autoincrement())
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  title            String?
-  requesterName    String?
-  requesterEmail   String?
-  dueDate          DateTime?
-  notes            String?
-  adoRequest       String?
-  userStory        String?
-  submissionStatus WorkRequestSubmissionStatus @default(DRAFT)
-  submittedAt      DateTime?
-  submissionError  String?
+  id                 Int                         @id @default(autoincrement())
+  createdAt          DateTime                    @default(now())
+  updatedAt          DateTime                    @updatedAt
+  title              String?
+  requesterName      String?
+  requesterEmail     String?
+  businessContact    String?
+  country            String?
+  department         String?
+  channel            String?
+  businessCase       String?
+  impact             String?
+  currentState       String?
+  dueDate            DateTime?
+  notes              String?
+  adoRequest         String?
+  userStory          String?
+  submissionStatus   WorkRequestSubmissionStatus @default(DRAFT)
+  submittedAt        DateTime?
+  submissionError    String?
   powerAutomateRunId String?
-  adoWorkRequestId String?
-  adoWorkRequestUrl String?
-  workRequestItems WorkRequestItem[]
-  coupons          Coupon[]
-  promoUploads     PromotionUpload[]
-  emailRequest     EmailRequest?
-  activities       WorkRequestActivity[]
-  revisions        WorkItemRevision[]
-  revisionSyncs    WorkRequestRevisionSync[]
+  adoWorkRequestId   String?
+  adoWorkRequestUrl  String?
+  workRequestItems   WorkRequestItem[]
+  coupons            Coupon[]
+  promoUploads       PromotionUpload[]
+  emailRequest       EmailRequest?
+  generalWebRequests GeneralWebRequest[]
+  activities         WorkRequestActivity[]
+  revisions          WorkItemRevision[]
+  revisionSyncs      WorkRequestRevisionSync[]
 
   @@index([dueDate])
   @@index([submissionStatus])
 }
 
 model WorkRequestActivity {
-  id             Int         @id @default(autoincrement())
-  workRequestId  Int
-  workRequest    WorkRequest @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
-  createdAt      DateTime    @default(now())
-  actorName      String?
-  actorEmail     String?
-  action         String
-  entityType     String
-  entityId       String?
-  title          String
-  description    String?
-  metadataJson   String?
+  id            Int         @id @default(autoincrement())
+  workRequestId Int
+  workRequest   WorkRequest @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  createdAt     DateTime    @default(now())
+  actorName     String?
+  actorEmail    String?
+  action        String
+  entityType    String
+  entityId      String?
+  title         String
+  description   String?
+  metadataJson  String?
 
   @@index([workRequestId, createdAt])
   @@index([entityType, entityId])
@@ -152,15 +161,15 @@ model WorkRequestActivity {
 }
 
 model WorkItemRevision {
-  id             Int         @id @default(autoincrement())
+  id             Int                       @id @default(autoincrement())
   workRequestId  Int
-  workRequest    WorkRequest @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  workRequest    WorkRequest               @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
   entityType     String
   entityId       String
   version        Int
   snapshotJson   String
   changeReason   String?
-  createdAt      DateTime    @default(now())
+  createdAt      DateTime                  @default(now())
   createdByName  String?
   createdByEmail String?
   syncs          WorkRequestRevisionSync[]
@@ -249,6 +258,35 @@ model PromotionUpload {
 
 // ── Email Request ─────────────────────────────────────────────────
 
+model GeneralWebRequest {
+  id            Int                           @id @default(autoincrement())
+  workRequestId Int
+  title         String
+  detailsHtml   String?
+  imagePaths    String?
+  createdAt     DateTime                      @default(now())
+  updatedAt     DateTime                      @updatedAt
+  workRequest   WorkRequest                   @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  attachments   GeneralWebRequestAttachment[]
+
+  @@index([workRequestId])
+  @@index([createdAt])
+}
+
+model GeneralWebRequestAttachment {
+  id                  Int               @id @default(autoincrement())
+  generalWebRequestId Int
+  fileName            String
+  mimeType            String
+  sizeBytes           Int
+  storagePath         String
+  uploadedAt          DateTime          @default(now())
+  generalWebRequest   GeneralWebRequest @relation(fields: [generalWebRequestId], references: [id], onDelete: Cascade)
+
+  @@index([generalWebRequestId])
+  @@index([uploadedAt])
+}
+
 model EmailRequest {
   id            Int                   @id @default(autoincrement())
   workRequestId Int                   @unique
@@ -307,22 +345,22 @@ model WorkRequestItem {
 }
 
 model OpenStock {
-  id                    Int                       @id @default(autoincrement())
-  sku                   String
-  content               OpenStockCultureContext[]
-  stamp                 Stamp?
-  offSaleMessage        OffSaleMessage?
-  pdpWorkRequest        String?
-  status                SubmissionStatus          @default(NEW)
-  statusChangedAt       DateTime?
-  createdAt             DateTime                  @default(now())
-  updatedAt             DateTime                  @updatedAt
-  workRequestItem       WorkRequestItem?          @relation(fields: [workRequestItemId], references: [id])
-  workRequestItemId     Int?                      @unique
-  deletedAt             DateTime?
-  notes                 String?
-  OpenStockSKUHistory   OpenStockHistory[]
-  accessories      ProductAccessory[]
+  id                  Int                       @id @default(autoincrement())
+  sku                 String
+  content             OpenStockCultureContext[]
+  stamp               Stamp?
+  offSaleMessage      OffSaleMessage?
+  pdpWorkRequest      String?
+  status              SubmissionStatus          @default(NEW)
+  statusChangedAt     DateTime?
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+  workRequestItem     WorkRequestItem?          @relation(fields: [workRequestItemId], references: [id])
+  workRequestItemId   Int?                      @unique
+  deletedAt           DateTime?
+  notes               String?
+  OpenStockSKUHistory OpenStockHistory[]
+  accessories         ProductAccessory[]
   recommendedProducts ProductRecommendation[]
 
   // SKU and status are indexed as they will be the most used fields in searching for a specific SKU request 
@@ -331,17 +369,17 @@ model OpenStock {
 }
 
 model OpenStockCultureContext {
-  productName      String
-  culture          Culture
-  shortDescription String?
-  longDescription  String?
-  savingsAmount    Decimal
-  onSaleDate       DateTime?
-  offSaleDate      DateTime?
+  productName        String
+  culture            Culture
+  shortDescription   String?
+  longDescription    String?
+  savingsAmount      Decimal
+  onSaleDate         DateTime?
+  offSaleDate        DateTime?
   unitOfMeasureTitle String?
   unitOfMeasureValue String?
-  sku              OpenStock? @relation(fields: [skuId], references: [id])
-  skuId            Int
+  sku                OpenStock? @relation(fields: [skuId], references: [id])
+  skuId              Int
 
   @@id([skuId, culture])
 }
@@ -371,17 +409,17 @@ model OpenStockHistory {
 }
 
 model OpenStockCultureContextHistory {
-  productName      String
-  culture          Culture
-  shortDescription String?
-  longDescription  String?
-  savingsAmount    Decimal
-  onSaleDate       DateTime?
-  offSaleDate      DateTime?
+  productName        String
+  culture            Culture
+  shortDescription   String?
+  longDescription    String?
+  savingsAmount      Decimal
+  onSaleDate         DateTime?
+  offSaleDate        DateTime?
   unitOfMeasureTitle String?
   unitOfMeasureValue String?
-  sku              OpenStockHistory? @relation(fields: [skuId], references: [id])
-  skuId            Int
+  sku                OpenStockHistory? @relation(fields: [skuId], references: [id])
+  skuId              Int
 
   @@id([skuId, culture])
 }
@@ -395,14 +433,15 @@ model ProductAccessory {
 }
 
 model ProductAccessoryHistory {
-  skuId        Int
-  accessorySku String
-  openStockHistory   OpenStockHistory @relation(fields: [skuId], references: [id])
-   @@id([skuId, accessorySku])
+  skuId            Int
+  accessorySku     String
+  openStockHistory OpenStockHistory @relation(fields: [skuId], references: [id])
+
+  @@id([skuId, accessorySku])
 }
 
 model ProductRecommendation {
-  skuId          Int 
+  skuId          Int
   recommendedSku String
   sku            OpenStock @relation(fields: [skuId], references: [id])
 
@@ -410,9 +449,10 @@ model ProductRecommendation {
 }
 
 model ProductRecommendationHistory {
-  skuId          Int
-  recommendedSku String
-  openStockHistory   OpenStockHistory @relation(fields: [skuId], references: [id])
+  skuId            Int
+  recommendedSku   String
+  openStockHistory OpenStockHistory @relation(fields: [skuId], references: [id])
+
   @@id([skuId, recommendedSku])
 }
 

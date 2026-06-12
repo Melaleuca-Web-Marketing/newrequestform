@@ -10,15 +10,15 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import RichTextEditor from "@/components/ui/rich-text-editor";
 import { useEffect, useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Select,
-  SelectTrigger,
   SelectContent,
   SelectItem,
+  SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 import { useRouter } from "next/navigation";
@@ -36,6 +36,10 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
+import {
+  DEFAULT_WORK_REQUEST_DEPARTMENT,
+  WORK_REQUEST_CHANNELS,
+} from "@/lib/workRequestMetadata";
 
 // ── Steps sidebar ─────────────────────────────────────────────────
 
@@ -61,7 +65,7 @@ const STEPS = [
 const TIPS = [
   { icon: FileText, text: "A descriptive title (e.g. 'NA March Open Stock')" },
   { icon: User, text: "Your name and Melaleuca email address" },
-  { icon: CalendarDays, text: "A due date if the request is time-sensitive" },
+  { icon: CalendarDays, text: "A go-live date if the request is time-sensitive" },
   { icon: Package, text: "Product details ready for Step 2" },
 ];
 
@@ -159,7 +163,15 @@ export default function NewWorkRequest() {
     setValue,
     getValues,
     formState: { errors },
-  } = useForm<WorkRequestFormData>();
+  } = useForm<WorkRequestFormData>({
+    defaultValues: {
+      country: "",
+      department: DEFAULT_WORK_REQUEST_DEPARTMENT,
+      channel: "",
+      mandatoryDate: "",
+      notes: "",
+    },
+  });
 
   const [saving, setSaving] = useState(false);
 
@@ -172,6 +184,10 @@ export default function NewWorkRequest() {
 
     if (profile.email && !getValues("requesterEmail")) {
       setValue("requesterEmail", profile.email);
+    }
+
+    if (!getValues("department")) {
+      setValue("department", DEFAULT_WORK_REQUEST_DEPARTMENT);
     }
   }, [getValues, profile.email, profile.name, profileLoaded, setValue]);
 
@@ -276,10 +292,11 @@ export default function NewWorkRequest() {
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <Field>
-                    <FieldLabel htmlFor="mandatoryDate">Mandatory Date</FieldLabel>
+                    <FieldLabel htmlFor="mandatoryDate">Go-Live Date *</FieldLabel>
                     <Controller
                       control={control}
                       name="mandatoryDate"
+                      rules={{ required: "Go-live date is required" }}
                       render={({ field }) => {
                         const dateValue = field.value
                           ? new Date(field.value as string)
@@ -294,35 +311,80 @@ export default function NewWorkRequest() {
                         );
                       }}
                     />
+                    <FieldError
+                      errors={
+                        errors.mandatoryDate ? [errors.mandatoryDate] : undefined
+                      }
+                    />
                   </Field>
                   <Field>
-                    <FieldLabel htmlFor="country">Country</FieldLabel>
+                    <FieldLabel htmlFor="country">Country *</FieldLabel>
+                    <Input
+                      id="country"
+                      placeholder="Country or market"
+                      {...register("country", {
+                        required: "Country is required",
+                      })}
+                    />
+                    <FieldError
+                      errors={errors.country ? [errors.country] : undefined}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="department">Department</FieldLabel>
+                    <Input
+                      id="department"
+                      readOnly
+                      className="bg-muted/40"
+                      {...register("department")}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="channel">Channel *</FieldLabel>
                     <Select
-                      name="country"
-                      value={watch("country") || ""}
+                      name="channel"
+                      value={watch("channel") || ""}
                       onValueChange={(value) =>
-                        setValue("country", value, { shouldValidate: true })
+                        setValue("channel", value, { shouldDirty: true, shouldValidate: true })
                       }
                     >
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Select a country..." />
+                      <SelectTrigger id="channel" className="w-full">
+                        <SelectValue placeholder="Select a channel..." />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="us">United States</SelectItem>
+                        {WORK_REQUEST_CHANNELS.map((channel) => (
+                          <SelectItem key={channel} value={channel}>
+                            {channel}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
+                    <input
+                      type="hidden"
+                      {...register("channel", {
+                        required: "Channel is required",
+                      })}
+                    />
+                    <FieldError
+                      errors={errors.channel ? [errors.channel] : undefined}
+                    />
                   </Field>
                 </div>
 
                 <Field>
                   <FieldLabel htmlFor="notes">
-                    Additional Notes (optional)
+                    Description
                   </FieldLabel>
-                  <Textarea
-                    id="notes"
-                    rows={6}
-                    className="h-32"
-                    {...register("notes")}
+                  <RichTextEditor
+                    value={watch("notes") || ""}
+                    onChange={(notes) =>
+                      setValue("notes", notes, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      })
+                    }
+                    placeholder="Add a description, formatting, links, or images for the ADO handoff..."
+                    className="overflow-hidden"
                   />
                 </Field>
 

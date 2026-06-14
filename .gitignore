@@ -32,6 +32,9 @@ yarn-error.log*
 
 # local UI audit artifacts
 .codex-ui-audit/
+.claude/
+/grow.html
+/update-center.html
 
 # uploaded work request artifacts
 /uploads/

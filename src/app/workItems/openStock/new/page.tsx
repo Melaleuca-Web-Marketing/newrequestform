@@ -2,8 +2,17 @@
 
 import { useState, useCallback, Suspense } from "react";
 import { Button } from "@/components/ui/button";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useRouter, useSearchParams } from "next/navigation";
 import PreviewPane, { type ProductForm } from "@/components/openStock/PreviewPane";
 import OpenStockSKUForm from "@/components/openStock/OpenStockSKUForm";
 import type { OpenStockSKUFormData } from "@/components/openStock/OpenStockTypes";
@@ -19,9 +28,20 @@ export default function NewOpenStock() {
 function NewOpenStockContent() {
   const searchParams = useSearchParams();
   const requestId = searchParams.get("requestId");
+  const router = useRouter();
 
   const [previewProduct, setPreviewProduct] = useState<ProductForm | null>(null);
   const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [formDirty, setFormDirty] = useState(false);
+  const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+
+  function handleReturnToRequest() {
+    if (!formDirty) {
+      router.push(`/workRequest/${requestId}`);
+      return;
+    }
+    setShowLeaveConfirm(true);
+  }
 
   const handlePreviewChange = useCallback(
     (
@@ -63,8 +83,8 @@ function NewOpenStockContent() {
       <div className="flex min-w-0 flex-col">
         <div className="mb-5 flex flex-col gap-3 shrink-0 sm:flex-row sm:items-center sm:justify-between">
           <h1 className="text-2xl font-bold">New Open Stock SKU</h1>
-          <Button asChild variant="outline" size="sm">
-            <Link href={`/workRequest/${requestId}`}>Return to Request</Link>
+          <Button variant="outline" size="sm" onClick={handleReturnToRequest}>
+            Return to Request
           </Button>
         </div>
         <div className="min-w-0">
@@ -72,6 +92,7 @@ function NewOpenStockContent() {
             workRequestId={Number(requestId) || 0}
             onPreviewChange={handlePreviewChange}
             onFieldFocus={setFocusedField}
+            onDirtyChange={setFormDirty}
           />
         </div>
       </div>
@@ -82,6 +103,26 @@ function NewOpenStockContent() {
         culture="en-US"
         highlightField={focusedField}
       />
+
+      <AlertDialog open={showLeaveConfirm} onOpenChange={setShowLeaveConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This SKU has unsaved changes. If you return to the request now, they
+              will be lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => router.push(`/workRequest/${requestId}`)}
+            >
+              Discard changes
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   );
 }

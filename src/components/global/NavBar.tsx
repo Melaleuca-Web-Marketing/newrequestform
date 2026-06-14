@@ -20,6 +20,9 @@ export default function NavBar() {
         <Button variant="ghost" size="sm" asChild>
           <Link href="/">Dashboard</Link>
         </Button>
+        <Button variant="ghost" size="sm" asChild>
+          <Link href="/brand-dictionary">Dictionary</Link>
+        </Button>
         <UserProfileMenu />
         <ModeToggle />
       </div>

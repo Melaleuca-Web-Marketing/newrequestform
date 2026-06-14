@@ -19,15 +19,12 @@ const FIELD_HIGHLIGHT_MAP: Record<string, string> = {
   unitOfMeasureTitleenCA:    ".o-productDetails__details",
   unitOfMeasureValueesMX:    ".o-productDetails__details",
   unitOfMeasureTitleesMX:    ".o-productDetails__details",
-  savingsAmountenUS:         ".o-productDetails__price.-desktop",
-  savingsAmountenCA:         ".o-productDetails__price.-desktop",
-  savingsAmountesMX:         ".o-productDetails__price.-desktop",
-  onSaleDateenUS:            ".o-productDetails__price.-desktop",
-  offSaleDateenUS:           ".o-productDetails__price.-desktop",
-  onSaleDateenCA:            ".o-productDetails__price.-desktop",
-  offSaleDateenCA:           ".o-productDetails__price.-desktop",
-  onSaleDateesMX:            ".o-productDetails__price.-desktop",
-  offSaleDateesMX:           ".o-productDetails__price.-desktop",
+  recommendedProducts:       ".o-productCarouselVue",
+  accessories:               ".o-productDetails__accessories",
+  // Pseudo-field used only by the full-page scroll-follow (no form input has
+  // this name), so the Savings & Availability section can track the price
+  // block without tying it to any focusable field.
+  __pricingSection:          ".o-productDetails__price.-desktop",
 };
 
 const CDN_PREFIX = "https://mela-cdn-source-prod.s3.us-west-2.amazonaws.com/";
@@ -395,7 +392,14 @@ function buildPreviewHtml(product: ProductForm, culture: string, extras: { acces
       if (e.data.selector) {
         var els = document.querySelectorAll(e.data.selector);
         els.forEach(function(el) { el.classList.add('preview-highlight'); });
-        if (els[0]) els[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (els[0]) {
+          // Scroll only this document. scrollIntoView would also scroll the
+          // parent page (same-origin iframes propagate it to ancestor frames),
+          // which yanks the form while the user is scrolling it.
+          var rect = els[0].getBoundingClientRect();
+          var top = rect.top + window.pageYOffset - Math.max(0, (window.innerHeight - rect.height) / 2);
+          window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        }
       }
     });
   </script>
@@ -472,7 +476,7 @@ export default function PreviewPane({
   }, [product, culture, catalog]);
 
   return (
-    <aside className="mt-2 min-w-0 lg:sticky lg:top-20 lg:mt-0 lg:flex-none">
+    <aside className="mt-2 min-w-0 lg:sticky lg:top-4 lg:mt-0 lg:self-start">
       <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2 px-1">
         Live Preview
       </div>

@@ -15,6 +15,7 @@ export type SubmissionReadiness = {
     promoUploads: number;
     emailRequests: number;
     generalWebRequests: number;
+    growUpdates: number;
     total: number;
   };
 };
@@ -46,7 +47,13 @@ export type SubmissionPayload = {
   notesImages: ReturnType<typeof extractRichTextImages>;
   sourceUrl: string;
   workItems: Array<{
-    type: "open-stock-sku" | "coupon-promo" | "upload-promo" | "email-campaign" | "general-web-request";
+    type:
+      | "open-stock-sku"
+      | "coupon-promo"
+      | "upload-promo"
+      | "email-campaign"
+      | "general-web-request"
+      | "grow-update";
     summary: string;
     data: unknown;
   }>;
@@ -91,6 +98,9 @@ export async function loadWorkRequestForSubmission(workRequestId: number) {
       generalWebRequests: {
         include: { attachments: { orderBy: { uploadedAt: "desc" } } },
       },
+      growUpdates: {
+        include: { banners: { include: { content: true }, orderBy: { position: "asc" } } },
+      },
       emailRequest: {
         include: {
           markets: true,
@@ -118,13 +128,15 @@ export function getSubmissionReadiness(
     promoUploads: incrementalPromoUploads.length,
     emailRequests: request.emailRequest ? 1 : 0,
     generalWebRequests: request.generalWebRequests.length,
+    growUpdates: request.growUpdates.length,
     total:
       openStockItems.length +
       request.coupons.length +
       couponWorkbookUploads.length +
       incrementalPromoUploads.length +
       (request.emailRequest ? 1 : 0) +
-      request.generalWebRequests.length,
+      request.generalWebRequests.length +
+      request.growUpdates.length,
   };
 
   if (!request.title?.trim()) errors.push("Request title is required.");
@@ -167,6 +179,15 @@ export function getSubmissionReadiness(
 
   request.generalWebRequests.forEach((item) => {
     if (!item.title.trim()) errors.push("Each General Web Request needs a title.");
+  });
+
+  request.growUpdates.forEach((grow) => {
+    const hasAnyText = grow.banners.some((banner) =>
+      banner.content.some((c) => c.text?.trim())
+    );
+    if (!hasAnyText) {
+      errors.push("Each GROW update needs banner text in at least one slot.");
+    }
   });
 
   return {
@@ -346,6 +367,33 @@ export function buildSubmissionPayload(
           updatedAt: item.updatedAt.toISOString(),
         },
       })),
+      ...request.growUpdates.map((grow) => ({
+        type: "grow-update" as const,
+        summary: `GROW Update (${grow.banners.length} slots)`,
+        data: {
+          goLiveStart: grow.goLiveStart?.toISOString() ?? null,
+          goLiveEnd: grow.goLiveEnd?.toISOString() ?? null,
+          designLink: grow.designLink,
+          notes: grow.notes,
+          banners: grow.banners
+            .slice()
+            .sort((a, b) => a.position - b.position)
+            .map((banner) => ({
+              page: banner.page,
+              slotKey: banner.slotKey,
+              position: banner.position,
+              size: banner.size,
+              ctaLabel: banner.ctaLabel,
+              linkDirection: banner.linkDirection,
+              imageInfo: banner.imageInfo,
+              imagePath: banner.imagePath,
+              text: Object.fromEntries(
+                banner.content.map((c) => [c.locale, c.text ?? ""])
+              ),
+            })),
+          updatedAt: grow.updatedAt.toISOString(),
+        },
+      })),
     ],
   };
 }
@@ -397,6 +445,7 @@ function getSubmissionRequestTypes(request: WorkRequestSubmissionData) {
   if (incrementalPromoUploads.length > 0) types.push("Incremental Promo");
   if (request.emailRequest) types.push("Email");
   if (request.generalWebRequests.length > 0) types.push("General Web Request");
+  if (request.growUpdates.length > 0) types.push("GROW Update");
 
   return types;
 }

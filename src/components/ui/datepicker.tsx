@@ -14,10 +14,12 @@ import {
 interface DatePickerProps {
   date: Date | undefined;
   setDate: (date: Date | undefined) => void;
+  disabled?: React.ComponentProps<typeof Calendar>["disabled"];
 }
 
-export function DatePicker({ date, setDate }: DatePickerProps) {
+export function DatePicker({ date, setDate, disabled }: DatePickerProps) {
   const [open, setOpen] = React.useState(false);
+  const id = React.useId();
 
   return (
     <div className="flex flex-col gap-3">
@@ -25,7 +27,7 @@ export function DatePicker({ date, setDate }: DatePickerProps) {
         <PopoverTrigger asChild>
           <Button
             variant="outline"
-            id="date"
+            id={id}
             className="justify-between font-normal"
           >
             {date ? date.toLocaleDateString() : "Select date"}
@@ -36,6 +38,7 @@ export function DatePicker({ date, setDate }: DatePickerProps) {
           <Calendar
             mode="single"
             selected={date}
+            disabled={disabled}
             captionLayout="dropdown"
             onSelect={(date) => {
               setDate(date);

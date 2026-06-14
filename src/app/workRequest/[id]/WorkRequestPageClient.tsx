@@ -139,13 +139,14 @@ const REQUEST_TYPES: RequestType[] = [
   },
   {
     id: "grow",
-    label: "Grow Request",
-    shortLabel: "Grow",
-    description: "Business Center content and Grow platform requests.",
-    plainDescription: "",
+    label: "GROW Update",
+    shortLabel: "GROW",
+    description: "Monthly banner content for the GROW Home Page and Update Center.",
+    plainDescription:
+      "Use this to update the GROW hero carousel, monthly incentive cards, and Update Center promos, with a live preview of each banner.",
     icon: TrendingUp,
-    href: () => `/workRequest/new/grow`,
-    available: false,
+    href: (id) => `/workItems/growUpdate/new?requestId=${id}`,
+    available: true,
   },
 ];
 
@@ -276,12 +277,21 @@ type DiffRow = {
   type: "added" | "removed" | "changed";
 };
 
+export type GrowUpdateSummary = {
+  id: number;
+  createdAt: string;
+  updatedAt: string;
+  bannerCount: number;
+  filledCount: number;
+};
+
 export type WorkRequestPageInitialData = {
   request: WorkRequestDetailData;
   skus: OpenStockDTO[];
   coupons: CouponData[];
   promoUploads: PromoUpload[];
   generalWebRequests: GeneralWebRequestData[];
+  growUpdates: GrowUpdateSummary[];
   emailRequest: EmailRequestData | null;
   submissionReadiness: SubmissionReadiness;
   displaySubmissionStatus: WorkRequestSubmissionStatus;
@@ -329,6 +339,7 @@ export default function WorkRequestPageClient({
   const [generalWebRequests, setGeneralWebRequests] = useState<GeneralWebRequestData[]>(
     initialData.generalWebRequests
   );
+  const [growUpdates] = useState<GrowUpdateSummary[]>(initialData.growUpdates);
   const [emailRequest, setEmailRequest] = useState<EmailRequestData | null>(
     initialData.emailRequest
   );
@@ -411,6 +422,7 @@ export default function WorkRequestPageClient({
     couponWorkbookUploads.length > 0 ||
     incrementalPromoUploads.length > 0 ||
     generalWebRequests.length > 0 ||
+    growUpdates.length > 0 ||
     emailRequest !== null;
   const visibleWorkItemTypeIds = getVisibleWorkItemTypeIds(profile.department);
   const departmentLabel = getDepartmentLabel(profile.department);
@@ -848,6 +860,30 @@ export default function WorkRequestPageClient({
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
                   />
+                </WorkItemSection>
+              )}
+              {growUpdates.length > 0 && (
+                <WorkItemSection label="GROW Updates" icon={TrendingUp} count={growUpdates.length}>
+                  <div className="flex flex-col gap-2">
+                    {growUpdates.map((grow) => (
+                      <Link
+                        key={grow.id}
+                        href={`/workItems/growUpdate/${grow.id}?requestId=${id}`}
+                        className="flex items-center justify-between gap-3 rounded-md border bg-card px-4 py-3 text-sm transition-colors hover:border-primaryCol/50 hover:bg-muted/30"
+                      >
+                        <div>
+                          <p className="font-medium">GROW Update #{grow.id}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {grow.filledCount} of {grow.bannerCount} slots filled
+                          </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-primaryCol">
+                          Open editor
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
                 </WorkItemSection>
               )}
             </div>

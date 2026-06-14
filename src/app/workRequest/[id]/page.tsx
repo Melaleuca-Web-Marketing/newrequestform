@@ -125,6 +125,22 @@ export default async function WorkRequestPage({ params }: PageProps) {
       }))
     );
 
+  const growUpdatesPromise = prisma.growUpdate
+    .findMany({
+      where: { workRequestId },
+      orderBy: { createdAt: "desc" },
+      include: { banners: { include: { content: true }, orderBy: { position: "asc" } } },
+    })
+    .then((items) =>
+      items.map((item) => ({
+        id: item.id,
+        createdAt: item.createdAt.toISOString(),
+        updatedAt: item.updatedAt.toISOString(),
+        bannerCount: item.banners.length,
+        filledCount: item.banners.filter((b) => b.content.some((c) => c.text?.trim())).length,
+      }))
+    );
+
   const emailRequestPromise = prisma.emailRequest
     .findUnique({
       where: { workRequestId },
@@ -150,6 +166,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
     coupons,
     promoUploads,
     generalWebRequests,
+    growUpdates,
     emailRequest,
     activities,
     revisionSyncSummary,
@@ -161,6 +178,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
       couponsPromise,
       promoUploadsPromise,
       generalWebRequestsPromise,
+      growUpdatesPromise,
       emailRequestPromise,
       activitiesPromise,
       revisionSyncSummaryPromise,
@@ -184,6 +202,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
         coupons,
         promoUploads,
         generalWebRequests,
+        growUpdates,
         emailRequest,
         submissionReadiness,
         displaySubmissionStatus: getDisplaySubmissionStatus(

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Stamp, OffSaleMessage } from "@prisma/client";
@@ -18,14 +18,86 @@ import {
   SelectItem,
   SelectValue,
 } from "../ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { useForm, SubmitHandler, SubmitErrorHandler, Controller, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { OpenStockSKUFormSchema, OpenStockSKUFormData } from "./OpenStockTypes";
 import { toTitleCase } from "@/lib/textUtils";
 import { DatePicker } from "@/components/ui/datepicker";
 import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
-import { AlertCircle, Check, ChevronLeft, ChevronRight, Loader2, Plus, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, Copy, Download, Loader2, Plus, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import QaPanel from "./QaPanel";
+import { buildQaContext } from "@/lib/qa/context";
+import { runQaChecks } from "@/lib/qa/engine";
+import type { QaResult, QaCatalogRow, QaSpellField } from "@/lib/qa/types";
+import {
+  addMonths,
+  addWeeks,
+  differenceInCalendarDays,
+  endOfMonth,
+  format,
+  isBefore,
+  startOfDay,
+} from "date-fns";
+
+/* ── Date string helpers ─────────────────────────────────────────────────────
+   Dates are stored as "YYYY-MM-DD". Parse/format in local time — new Date("YYYY-MM-DD")
+   parses as UTC midnight, which displays as the previous day in US timezones. */
+function parseDateString(value?: string): Date | undefined {
+  if (!value) return undefined;
+  const [y, m, d] = value.split("-").map(Number);
+  if (!y || !m || !d) return undefined;
+  return new Date(y, m - 1, d);
+}
+
+function toDateString(date?: Date): string {
+  if (!date) return "";
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/* In full-page view the preview pane follows the section being scrolled.
+   Each section maps to a representative field in the preview highlight map;
+   null means "clear the highlight" (nothing in the preview corresponds). */
+const SECTION_PREVIEW_FIELD: (string | null)[] = [
+  null, // Markets
+  "productName", // Product
+  "shortDescriptionenUS", // Descriptions
+  "__pricingSection", // Savings & Availability → price block (pseudo-field, see PreviewPane)
+  "recommendedProducts", // Related → carousel
+  null, // Images — network paths have no preview element
+  null, // Finalize — future QA checks
+];
+
+// The app scrolls inside a nested overflow container (see app/layout.tsx),
+// not the window — find the element that actually scrolls.
+function getScrollParent(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement ?? null;
+  while (node) {
+    if (/(auto|scroll|overlay)/.test(getComputedStyle(node).overflowY)) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+const END_DATE_PRESETS: { label: string; compute: (start: Date) => Date }[] = [
+  { label: "+1 week", compute: (start) => addWeeks(start, 1) },
+  { label: "+2 weeks", compute: (start) => addWeeks(start, 2) },
+  { label: "+1 month", compute: (start) => addMonths(start, 1) },
+  { label: "End of month", compute: (start) => endOfMonth(start) },
+];
 
 /* ── Wizard steps ────────────────────────────────────────────────────────── */
 const STEPS: {
@@ -43,7 +115,7 @@ const STEPS: {
   {
     label: "Product",
     subtitle: "Basic product identification.",
-    hint: "The SKU number links this record to the product catalog. The product name appears as the headline on the product page.",
+    hint: "The SKU number links this record to the product catalog. The product name appears as the headline on the product page. A stamp adds a small label next to the product name; Off Sale Messaging is shown when the product runs out of stock.",
     validateFields: ["skuNumber", "productName"],
   },
   {
@@ -53,10 +125,17 @@ const STEPS: {
     validateFields: ["shortDescriptionenUS", "longDescription"],
   },
   {
-    label: "Pricing",
-    subtitle: "Market-specific pricing and availability.",
+    label: "Savings & Availability",
+    subtitle: "Market-specific savings and sale dates.",
     hint: "All fields are optional — leave any blank if it doesn't apply. Unit of Measure controls how the size displays on the page (e.g. '8 fl oz'). Savings Amount is the discount amount shown at checkout.",
-    validateFields: [],
+    validateFields: [
+      "onSaleDateenUS",
+      "offSaleDateenUS",
+      "onSaleDateenCA",
+      "offSaleDateenCA",
+      "onSaleDateesMX",
+      "offSaleDateesMX",
+    ],
   },
   {
     label: "Related",
@@ -65,59 +144,31 @@ const STEPS: {
     validateFields: [],
   },
   {
+    label: "Images",
+    subtitle: "Photography and packaging sources for designers.",
+    hint: "A map for the design team: where to pull product photography and label files from, and how to set them up for web. Paste full network paths. Fill out the Canada fields only when they differ from the US.",
+    validateFields: [],
+  },
+  {
     label: "Finalize",
-    subtitle: "Review optional settings before saving.",
-    hint: "A stamp adds a small label next to the product name on the page. Off Sale Messaging is displayed when this product runs out of stock.",
+    subtitle: "Final review before saving.",
+    hint: "",
     validateFields: [],
   },
 ];
 
-/* ── Step progress indicator ─────────────────────────────────────────────── */
-function StepIndicator({ step }: { step: number }) {
-  return (
-    <div className="flex items-start mb-6">
-      {STEPS.map((s, i) => (
-        <div key={i} className="flex items-center flex-1 last:flex-none">
-          <div className="flex flex-col items-center gap-1">
-            <div
-              className={cn(
-                "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-all",
-                i < step
-                  ? "bg-primaryCol text-white"
-                  : i === step
-                  ? "bg-primaryCol text-white ring-2 ring-primaryCol ring-offset-2"
-                  : "bg-muted text-muted-foreground"
-              )}
-            >
-              {i < step ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}
-            </div>
-            <span
-              className={cn(
-                "text-[10px] font-medium whitespace-nowrap leading-none",
-                i === step ? "text-primaryCol" : i < step ? "text-foreground" : "text-muted-foreground"
-              )}
-            >
-              {s.label}
-            </span>
-          </div>
-          {i < STEPS.length - 1 && (
-            <div
-              className={cn(
-                "h-px flex-1 mx-1 mb-4 transition-colors",
-                i < step ? "bg-primaryCol" : "bg-border"
-              )}
-            />
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /* ── Small helpers ───────────────────────────────────────────────────────── */
-function FieldLabel({ children, optional }: { children: React.ReactNode; optional?: boolean }) {
+function FieldLabel({
+  children,
+  optional,
+  htmlFor,
+}: {
+  children: React.ReactNode;
+  optional?: boolean;
+  htmlFor?: string;
+}) {
   return (
-    <label className="block text-sm font-medium mb-1.5">
+    <label htmlFor={htmlFor} className="block text-sm font-medium mb-1.5">
       {children}
       {optional && (
         <span className="ml-1.5 text-xs font-normal text-muted-foreground">(optional)</span>
@@ -144,14 +195,17 @@ function FormSectionHeader({ step }: { step: number }) {
   const section = STEPS[step];
 
   return (
-    <div className="mb-4 border-b pb-3">
-      <div className="flex items-center gap-2">
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primaryCol text-xs font-bold text-white">
-          {step + 1}
-        </span>
-        <h2 className="text-base font-semibold">{section.label}</h2>
+    <div className="mb-4">
+      <div className="border-b pb-3">
+        <div className="flex items-center gap-2">
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primaryCol text-xs font-bold text-white">
+            {step + 1}
+          </span>
+          <h2 className="text-base font-semibold">{section.label}</h2>
+        </div>
+        <p className="mt-1 text-sm text-muted-foreground">{section.subtitle}</p>
       </div>
-      <p className="mt-1 text-sm text-muted-foreground">{section.subtitle}</p>
+      {section.hint && <StepHint>{section.hint}</StepHint>}
     </div>
   );
 }
@@ -160,10 +214,12 @@ function SkuChipInput({
   value,
   onChange,
   placeholder,
+  id,
 }: {
   value: string[];
   onChange: (next: string[]) => void;
   placeholder?: string;
+  id?: string;
 }) {
   const [input, setInput] = useState("");
 
@@ -178,6 +234,7 @@ function SkuChipInput({
     <div>
       <div className="flex gap-2">
         <Input
+          id={id}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -207,8 +264,9 @@ function SkuChipInput({
               {sku}
               <button
                 type="button"
+                aria-label={`Remove ${sku}`}
                 onClick={() => onChange(value.filter((s) => s !== sku))}
-                className="text-muted-foreground hover:text-foreground transition-colors"
+                className="-my-1 rounded-full p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -227,12 +285,20 @@ function MarketDetailBlock({
   register,
   watch,
   setValue,
+  errors,
+  ongoing,
+  onOngoingChange,
+  onCopyToOthers,
 }: {
   culture: string;
   control: ReturnType<typeof useForm<OpenStockSKUFormData>>["control"];
   register: ReturnType<typeof useForm<OpenStockSKUFormData>>["register"];
   watch: ReturnType<typeof useForm<OpenStockSKUFormData>>["watch"];
   setValue: ReturnType<typeof useForm<OpenStockSKUFormData>>["setValue"];
+  errors: ReturnType<typeof useForm<OpenStockSKUFormData>>["formState"]["errors"];
+  ongoing: boolean;
+  onOngoingChange: (ongoing: boolean) => void;
+  onCopyToOthers?: () => void;
 }) {
   const country = countries.find((c) => c.cultureCode === culture);
   const uomValueField = `unitOfMeasureValue${culture}` as keyof OpenStockSKUFormData;
@@ -245,30 +311,62 @@ function MarketDetailBlock({
   const uomTitle = watch(uomTitleField) as string | undefined;
   const uomPreview = [uomValue, uomTitle].filter(Boolean).join(" ");
   const currencyCode = country?.currency ?? "";
-  const [customUom, setCustomUom] = useState(
-    Boolean(uomTitle && !UNIT_OF_MEASURE_TITLES.includes(uomTitle))
-  );
-  const [ongoing, setOngoing] = useState(false);
+  const [customUom, setCustomUom] = useState(false);
+  // Derived so a custom title arriving from outside this block (e.g.
+  // "Copy to other markets") also shows the custom-unit input.
+  const showCustomUom =
+    customUom || Boolean(uomTitle && !UNIT_OF_MEASURE_TITLES.includes(uomTitle));
+
+  const onSaleValue = watch(onSaleField) as string | undefined;
+  const offSaleValue = watch(offSaleField) as string | undefined;
+  const onSaleDate = parseDateString(onSaleValue);
+  const offSaleDate = parseDateString(offSaleValue);
+  const startsInPast = Boolean(onSaleDate && isBefore(onSaleDate, startOfDay(new Date())));
+
+  let saleSummary: string | null = null;
+  if (onSaleDate && ongoing) {
+    saleSummary = `On sale from ${format(onSaleDate, "MMM d, yyyy")}, no end date`;
+  } else if (onSaleDate && offSaleDate && !isBefore(offSaleDate, onSaleDate)) {
+    const days = differenceInCalendarDays(offSaleDate, onSaleDate) + 1;
+    saleSummary = `On sale ${format(onSaleDate, "MMM d")} – ${format(
+      offSaleDate,
+      "MMM d, yyyy"
+    )} · ${days} day${days === 1 ? "" : "s"}`;
+  }
 
   return (
     <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
-      <div className="flex items-center gap-2.5">
-        {country?.imgSrc && (
-          <Image
-            src={country.imgSrc}
-            alt={country.name ?? culture}
-            width={24}
-            height={24}
-            className="rounded-sm"
-          />
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          {country?.imgSrc && (
+            <Image
+              src={country.imgSrc}
+              alt={country.name ?? culture}
+              width={24}
+              height={24}
+              className="rounded-sm"
+            />
+          )}
+          <span className="font-semibold text-sm">{country?.name ?? culture}</span>
+          <span className="text-xs text-muted-foreground">{currencyCode}</span>
+        </div>
+        {onCopyToOthers && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0 text-xs"
+            onClick={onCopyToOthers}
+          >
+            <Copy className="h-3 w-3 mr-1" />
+            Copy to other markets
+          </Button>
         )}
-        <span className="font-semibold text-sm">{country?.name ?? culture}</span>
-        <span className="text-xs text-muted-foreground">{currencyCode}</span>
       </div>
 
       {/* Unit of measure */}
       <div>
-        <FieldLabel optional>Unit of Measure</FieldLabel>
+        <FieldLabel optional htmlFor={uomValueField}>Unit of Measure</FieldLabel>
         <p className="text-xs text-muted-foreground mb-2">
           How the size displays on the page — e.g.,{" "}
           <span className="font-medium">8 fl oz</span> or{" "}
@@ -276,6 +374,7 @@ function MarketDetailBlock({
         </p>
         <div className="flex items-center gap-2 flex-wrap">
           <Input
+            id={uomValueField}
             className="w-20 text-sm"
             placeholder="8"
             {...register(uomValueField)}
@@ -287,7 +386,7 @@ function MarketDetailBlock({
               defaultValue=""
               render={({ field }) => (
                 <Select
-                  value={customUom ? "__custom" : ((field.value ?? "") as string)}
+                  value={showCustomUom ? "__custom" : ((field.value ?? "") as string)}
                   onValueChange={(value) => {
                     if (value === "__custom") {
                       setCustomUom(true);
@@ -311,7 +410,7 @@ function MarketDetailBlock({
               )}
             />
           </div>
-          {customUom && (
+          {showCustomUom && (
             <Input
               className="w-36 text-sm"
               placeholder="Custom unit"
@@ -329,10 +428,11 @@ function MarketDetailBlock({
 
       {/* Savings */}
       <div>
-        <FieldLabel optional>Savings Amount</FieldLabel>
+        <FieldLabel optional htmlFor={savingsField}>Savings Amount</FieldLabel>
         <div className="flex items-center gap-1.5">
           <span className="text-sm text-muted-foreground">$</span>
           <Input
+            id={savingsField}
             type="number"
             step="0.01"
             min="0"
@@ -348,21 +448,34 @@ function MarketDetailBlock({
       <div>
         <div className="mb-2 flex items-center justify-between gap-3">
           <FieldLabel optional>On Sale Start / End</FieldLabel>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
-            <Switch
-              checked={ongoing}
-              onCheckedChange={(checked) => {
-                setOngoing(checked);
-                if (checked) {
-                  setValue(offSaleField, "", { shouldValidate: true });
-                }
-              }}
-              className="scale-75"
-            />
-            Ongoing
-          </label>
+          <div className="flex items-center gap-3">
+            {(onSaleValue || offSaleValue) && (
+              <button
+                type="button"
+                className="text-xs underline-offset-2 hover:underline"
+                onClick={() => {
+                  setValue(onSaleField, "", { shouldDirty: true, shouldValidate: true });
+                  setValue(offSaleField, "", { shouldDirty: true, shouldValidate: true });
+                }}
+              >
+                Clear dates
+              </button>
+            )}
+            <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+              <Switch
+                checked={ongoing}
+                onCheckedChange={(checked) => {
+                  onOngoingChange(checked);
+                  if (checked) {
+                    setValue(offSaleField, "", { shouldValidate: true });
+                  }
+                }}
+              />
+              No end date
+            </label>
+          </div>
         </div>
-        <div className={cn("grid gap-3", ongoing ? "grid-cols-1" : "grid-cols-2")}>
+        <div className={cn("grid gap-3", ongoing ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2")}>
           <div>
             <p className="text-xs text-muted-foreground mb-1">On sale start</p>
             <Controller
@@ -370,8 +483,8 @@ function MarketDetailBlock({
               name={onSaleField}
               render={({ field }) => (
                 <DatePicker
-                  date={field.value ? new Date(field.value as string) : undefined}
-                  setDate={(d) => field.onChange(d ? d.toISOString().slice(0, 10) : "")}
+                  date={parseDateString(field.value as string | undefined)}
+                  setDate={(d) => field.onChange(toDateString(d))}
                 />
               )}
             />
@@ -384,14 +497,50 @@ function MarketDetailBlock({
                 name={offSaleField}
                 render={({ field }) => (
                   <DatePicker
-                    date={field.value ? new Date(field.value as string) : undefined}
-                    setDate={(d) => field.onChange(d ? d.toISOString().slice(0, 10) : "")}
+                    date={parseDateString(field.value as string | undefined)}
+                    setDate={(d) => field.onChange(toDateString(d))}
+                    disabled={onSaleDate ? { before: onSaleDate } : undefined}
                   />
                 )}
               />
             </div>
           )}
         </div>
+        {!ongoing && onSaleDate && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">Set end date:</span>
+            {END_DATE_PRESETS.map((preset) => (
+              <Button
+                key={preset.label}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-xs font-normal"
+                onClick={() =>
+                  setValue(offSaleField, toDateString(preset.compute(onSaleDate)), {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                }
+              >
+                {preset.label}
+              </Button>
+            ))}
+          </div>
+        )}
+        <FieldError message={errors[offSaleField]?.message as string | undefined} />
+        {saleSummary && (
+          <p className="mt-2 inline-flex items-center gap-1.5 rounded border bg-background px-2 py-1 text-xs">
+            <Check className="h-3 w-3 shrink-0 text-primaryCol" />
+            <span className="font-medium">{saleSummary}</span>
+          </p>
+        )}
+        {startsInPast && (
+          <p className="mt-1.5 flex items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            The start date is in the past.
+          </p>
+        )}
       </div>
     </div>
   );
@@ -405,26 +554,31 @@ type OpenStockFormParams = {
     extras: { recommendedProducts: string[]; accessories: string[] }
   ) => void;
   onFieldFocus?: (field: string | null) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
 export default function OpenStockSKUForm({
   workRequestId,
   onPreviewChange,
   onFieldFocus,
+  onDirtyChange,
 }: OpenStockFormParams) {
   const countryCultureMap = { US: "enUS", CA: "enCA", MX: "esMX" } as const;
-  const [step, setStep] = useState(0);
-  const [viewMode, setViewMode] = useState<"wizard" | "full">("wizard");
   const router = useRouter();
+  const formRef = useRef<HTMLFormElement>(null);
+  const focusedFieldRef = useRef<string | null>(null);
+  const activeSectionFieldRef = useRef<string | null>(null);
 
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isDirty },
     control,
     setValue,
+    getValues,
+    setFocus,
     watch,
-    trigger,
+    reset,
   } = useForm<OpenStockSKUFormData>({
     resolver: zodResolver(OpenStockSKUFormSchema),
     defaultValues: {
@@ -438,13 +592,29 @@ export default function OpenStockSKUForm({
     },
   });
 
+  // Set by "Save & add another" so saveSku resets instead of navigating.
+  const addAnotherRef = useRef(false);
+
   const cultures = watch("cultures") || [];
   const [recommendedProducts, setRecommendedProducts] = useState<string[]>([]);
   const [accessories, setAccessories] = useState<string[]>([]);
   const [separateCAShortDescription, setSeparateCAShortDescription] = useState(false);
+  const [separateCAImages, setSeparateCAImages] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [ongoingByCulture, setOngoingByCulture] = useState<Record<string, boolean>>({});
+  const [existingSkus, setExistingSkus] = useState<Set<string>>(new Set());
+  const [confirmDialog, setConfirmDialog] = useState<
+    | null
+    | { kind: "discard" }
+    | { kind: "duplicate"; data: OpenStockSKUFormData }
+    | { kind: "qaErrors"; data: OpenStockSKUFormData; errorCount: number }
+  >(null);
+  const [qaResult, setQaResult] = useState<QaResult | null>(null);
+  const [qaRunning, setQaRunning] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const watchedValues = useWatch({ control });
   useEffect(() => {
@@ -453,10 +623,101 @@ export default function OpenStockSKUForm({
     }
   }, [JSON.stringify(watchedValues), recommendedProducts, accessories]);
 
+  // SKUs already on this work request, for the duplicate warning.
+  useEffect(() => {
+    if (!workRequestId) return;
+    let cancelled = false;
+    fetch(`/api/workRequest/${workRequestId}/openStock`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((rows: { sku: string }[]) => {
+        if (cancelled || !Array.isArray(rows)) return;
+        setExistingSkus(new Set(rows.map((r) => String(r.sku).trim().toUpperCase())));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [workRequestId]);
+
+  const skuNumber = watch("skuNumber") ?? "";
+  const isDuplicateSku = existingSkus.has(skuNumber.trim().toUpperCase());
+
+  const hasUnsavedChanges =
+    isDirty || recommendedProducts.length > 0 || accessories.length > 0;
+
+  useEffect(() => {
+    onDirtyChange?.(hasUnsavedChanges);
+  }, [hasUnsavedChanges, onDirtyChange]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [hasUnsavedChanges]);
+
+  function handleCancel() {
+    if (!hasUnsavedChanges) {
+      router.push(`/workRequest/${workRequestId}`);
+      return;
+    }
+    setConfirmDialog({ kind: "discard" });
+  }
+
+  function copyMarketDetails(sourceCulture: string) {
+    const fieldPrefixes = [
+      "unitOfMeasureValue",
+      "unitOfMeasureTitle",
+      "onSaleDate",
+      "offSaleDate",
+    ] as const;
+    const targets = cultures.filter((c) => c !== sourceCulture);
+    for (const target of targets) {
+      for (const prefix of fieldPrefixes) {
+        const value = getValues(`${prefix}${sourceCulture}` as keyof OpenStockSKUFormData) as
+          | string
+          | undefined;
+        setValue(`${prefix}${target}` as keyof OpenStockSKUFormData, value ?? "", {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+      }
+    }
+    setOngoingByCulture((prev) => {
+      const sourceOngoing = prev[sourceCulture] ?? false;
+      const next = { ...prev };
+      targets.forEach((t) => {
+        next[t] = sourceOngoing;
+      });
+      return next;
+    });
+    toast.success("Copied to the other selected markets.");
+  }
+
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = async (data) => {
+    if (existingSkus.has(data.skuNumber.trim().toUpperCase())) {
+      // Duplicate gate is independent of the QA gate; "Save anyway" on the
+      // duplicate dialog proceeds directly to avoid stacking two dialogs.
+      setConfirmDialog({ kind: "duplicate", data });
+      return;
+    }
+    // Always re-run so the gate reflects the latest edits, not a stale result.
+    const result = await runQa();
+    if (result.errorCount > 0) {
+      setConfirmDialog({ kind: "qaErrors", data, errorCount: result.errorCount });
+      return;
+    }
+    await saveSku(data);
+  };
+
+  async function saveSku(data: OpenStockSKUFormData) {
+    const addAnother = addAnotherRef.current;
     setSubmitting(true);
     setSaveState("saving");
-    setSaveMessage("Saving this SKU to the work request...");
+    setSaveMessage("Saving this SKU…");
     try {
       const res = await fetch(`/api/workRequest/${workRequestId}/openStock`, {
         method: "POST",
@@ -468,9 +729,18 @@ export default function OpenStockSKUForm({
         throw new Error(json.message || `HTTP ${res.status}`);
       }
       setSaveState("saved");
-      setSaveMessage("SKU saved. Returning to the work request...");
       toast.success("SKU saved.");
-      router.push(`/workRequest/${workRequestId}`);
+      if (addAnother) {
+        setSaveMessage("SKU saved. Starting the next one…");
+        // Remember the saved SKU so the duplicate guard knows about it.
+        setExistingSkus((prev) =>
+          new Set(prev).add(data.skuNumber.trim().toUpperCase())
+        );
+        resetForNextSku();
+      } else {
+        setSaveMessage("SKU saved. Returning to the work request…");
+        router.push(`/workRequest/${workRequestId}`);
+      }
     } catch (e: unknown) {
       const message = (e as Error)?.message || "Failed to save SKU.";
       setSaveState("error");
@@ -478,25 +748,122 @@ export default function OpenStockSKUForm({
       toast.error(message);
     } finally {
       setSubmitting(false);
+      addAnotherRef.current = false;
     }
-  };
+  }
+
+  // Clear the form for the next SKU on the same work request.
+  function resetForNextSku() {
+    reset({
+      cultures: [],
+      skuNumber: "",
+      productName: "",
+      stamp: undefined,
+      offSaleMessage: undefined,
+      shortDescriptionenUS: "",
+      longDescription: "",
+    });
+    setRecommendedProducts([]);
+    setAccessories([]);
+    setSeparateCAShortDescription(false);
+    setSeparateCAImages(false);
+    setOngoingByCulture({});
+    setQaResult(null);
+    qaAutoRunRef.current = false;
+    scrollToSection(0);
+    // Let the "saved" confirmation linger briefly, then clear the bar.
+    setTimeout(() => {
+      setSaveState("idle");
+      setSaveMessage(null);
+    }, 2500);
+  }
+
+  // Scroll a section (by its data-fp-section index) into view.
+  function scrollToSection(index: number) {
+    const el = formRef.current?.querySelector<HTMLElement>(
+      `[data-fp-section="${index}"]`
+    );
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // Populate the form from an imported spreadsheet payload, then re-arm QA.
+  function applyImport(payload: {
+    fields: OpenStockSKUFormData;
+    recommendedProducts?: string[];
+    accessories?: string[];
+  }) {
+    const f = payload.fields;
+    reset(f);
+    setRecommendedProducts(payload.recommendedProducts ?? []);
+    setAccessories(payload.accessories ?? []);
+
+    // Derive the UI-only toggles from the imported values.
+    const usShort = (f.shortDescriptionenUS ?? "").trim();
+    const caShort = (f.shortDescriptionenCA ?? "").trim();
+    setSeparateCAShortDescription(Boolean(caShort) && caShort !== usShort);
+    setSeparateCAImages(
+      Boolean(
+        (f.imageSkusCA ?? "").trim() ||
+          (f.imageHeroPathCA ?? "").trim() ||
+          (f.imageGlamourPathsCA ?? "").trim()
+      )
+    );
+    const ongoing: Record<string, boolean> = {};
+    for (const culture of f.cultures ?? []) {
+      const on = (f[`onSaleDate${culture}` as keyof OpenStockSKUFormData] as string | undefined)?.trim();
+      const off = (f[`offSaleDate${culture}` as keyof OpenStockSKUFormData] as string | undefined)?.trim();
+      if (on && !off) ongoing[culture] = true;
+    }
+    setOngoingByCulture(ongoing);
+
+    setQaResult(null);
+    qaAutoRunRef.current = false;
+    scrollToSection(0);
+  }
+
+  async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // let the same file be re-imported later
+    if (!file) return;
+    setImporting(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch("/api/openStock/import", { method: "POST", body });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      applyImport(json);
+      toast.success("Imported from Excel. Review the fields, then save.");
+    } catch (err) {
+      toast.error((err as Error)?.message || "Could not import the file.");
+    } finally {
+      setImporting(false);
+    }
+  }
 
   const onInvalid: SubmitErrorHandler<OpenStockSKUFormData> = (formErrors) => {
     const errorKeys = Object.keys(formErrors) as (keyof OpenStockSKUFormData)[];
-    const firstStepWithError = STEPS.findIndex((wizardStep) =>
-      wizardStep.validateFields.some((field) => errorKeys.includes(field))
+    const sectionWithError = STEPS.findIndex((section) =>
+      section.validateFields.some((field) => errorKeys.includes(field))
     );
-    if (firstStepWithError >= 0) setStep(firstStepWithError);
+    if (sectionWithError >= 0) {
+      scrollToSection(sectionWithError);
+      const firstErrorField = STEPS[sectionWithError].validateFields.find((field) =>
+        errorKeys.includes(field)
+      );
+      if (firstErrorField) setTimeout(() => setFocus(firstErrorField), 50);
+    }
 
     setSaveState("error");
     setSaveMessage("Some required fields need attention before this SKU can be saved.");
     toast.error("Some required fields need attention before saving.");
   };
 
-  async function advance() {
-    const fields = STEPS[step].validateFields;
-    const valid = fields.length === 0 || (await trigger(fields));
-    if (valid) setStep((s) => Math.min(s + 1, STEPS.length - 1));
+  // Reports field focus to the preview, falling back to the section currently
+  // scrolled into view when nothing is focused.
+  function reportFieldFocus(name: string | null) {
+    focusedFieldRef.current = name;
+    onFieldFocus?.(name ?? activeSectionFieldRef.current);
   }
 
   function handleFormFocus(e: React.FocusEvent<HTMLFormElement>) {
@@ -504,83 +871,275 @@ export default function OpenStockSKUForm({
     const name =
       target.getAttribute("name") ||
       target.closest("[data-field]")?.getAttribute("data-field");
-    if (name) onFieldFocus?.(name);
+    if (name) reportFieldFocus(name);
   }
 
   function handleFormBlur(e: React.FocusEvent<HTMLFormElement>) {
     if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-      onFieldFocus?.(null);
+      reportFieldFocus(null);
+    }
+  }
+
+  // Make the preview follow the section being scrolled.
+  useEffect(() => {
+    if (!onFieldFocus) return;
+
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const form = formRef.current;
+      if (!form) return;
+      const sections = form.querySelectorAll<HTMLElement>("[data-fp-section]");
+      if (!sections.length) return;
+
+      // Active section = the last one whose top has crossed a line 40% down
+      // the viewport.
+      const threshold = window.innerHeight * 0.4;
+      let activeIndex = 0;
+      sections.forEach((el) => {
+        if (el.getBoundingClientRect().top <= threshold) {
+          activeIndex = Number(el.dataset.fpSection) || 0;
+        }
+      });
+
+      // Near the bottom there may not be enough scroll room left for the
+      // final section to ever cross the threshold — treat it as active.
+      const scroller = getScrollParent(form);
+      if (
+        scroller &&
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 8
+      ) {
+        activeIndex = sections.length - 1;
+      }
+
+      const field = SECTION_PREVIEW_FIELD[activeIndex] ?? null;
+      if (activeSectionFieldRef.current !== field) {
+        activeSectionFieldRef.current = field;
+        if (!focusedFieldRef.current) onFieldFocus(field);
+      }
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+
+    update();
+    // Scroll events don't bubble, and this app scrolls a nested container
+    // rather than the window — capture phase catches scrolls from any element.
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", onScroll);
+      activeSectionFieldRef.current = null;
+      if (!focusedFieldRef.current) onFieldFocus(null);
+    };
+  }, [onFieldFocus]);
+
+  // Prevent Enter in a text input from implicitly submitting the form; saving
+  // always requires an explicit click on "Save SKU".
+  function handleFormKeyDown(e: React.KeyboardEvent<HTMLFormElement>) {
+    if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") {
+      e.preventDefault();
     }
   }
 
   const bothUSandCA = cultures.includes("enUS") && cultures.includes("enCA");
-  const current = STEPS[step];
-  const isFullPage = viewMode === "full";
+
+  // Run all QA checks over the current form state. Returns the result so the
+  // submit path can read a fresh value without waiting for a state update.
+  const runQa = useCallback(async (): Promise<QaResult> => {
+    setQaRunning(true);
+    try {
+      const data = getValues();
+      const ctx = buildQaContext(data, {
+        cultures: data.cultures ?? [],
+        recommendedProducts,
+        accessories,
+        existingSkus,
+        ongoingByCulture,
+        separateCAShortDescription,
+        separateCAImages,
+        lookupCatalog: (skus): Promise<Record<string, QaCatalogRow>> =>
+          fetch("/api/catalog/lookup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ skus }),
+          })
+            .then((r) => (r.ok ? r.json() : {}))
+            .catch(() => ({})),
+        checkSpelling: (fields: QaSpellField[]): Promise<Record<string, string[]>> =>
+          fetch("/api/qa/spellcheck", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fields }),
+          })
+            .then((r) => (r.ok ? r.json() : { results: {} }))
+            .then((json) => json.results ?? {})
+            .catch(() => ({})),
+      });
+      const result = await runQaChecks(ctx);
+      setQaResult(result);
+      return result;
+    } finally {
+      setQaRunning(false);
+    }
+  }, [
+    getValues,
+    recommendedProducts,
+    accessories,
+    existingSkus,
+    ongoingByCulture,
+    separateCAShortDescription,
+    separateCAImages,
+  ]);
+
+  // Auto-run QA once, the first time the Finalize section scrolls into view.
+  const qaAutoRunRef = useRef(false);
+  useEffect(() => {
+    const el = formRef.current?.querySelector<HTMLElement>('[data-fp-section="6"]');
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (!qaAutoRunRef.current && entries.some((e) => e.isIntersecting)) {
+          qaAutoRunRef.current = true;
+          void runQa();
+        }
+      },
+      { threshold: 0.15 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [runQa]);
+
+  // Status shown in the centre of the sticky bar: save progress takes
+  // precedence; otherwise a clickable summary of the latest QA result.
+  function renderBarStatus() {
+    const chipBase =
+      "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium max-w-full";
+    const translucent = "bg-white/15 text-white";
+
+    if (submitting) {
+      return (
+        <span className={cn(chipBase, translucent)}>
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+          Saving…
+        </span>
+      );
+    }
+    if (saveState === "error") {
+      return (
+        <span className={cn(chipBase, "bg-white text-destructive")} title={saveMessage ?? undefined}>
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Couldn&apos;t save — try again</span>
+        </span>
+      );
+    }
+    if (saveState === "saved") {
+      return (
+        <span className={cn(chipBase, translucent)}>
+          <Check className="h-3.5 w-3.5 shrink-0" />
+          {saveMessage ?? "Saved"}
+        </span>
+      );
+    }
+
+    // Idle → reflect the QA result.
+    const goToQa = () => scrollToSection(6);
+    if (qaRunning && !qaResult) {
+      return (
+        <span className={cn(chipBase, translucent)}>
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+          Running checks…
+        </span>
+      );
+    }
+    if (!qaResult) {
+      return (
+        <button type="button" onClick={goToQa} className={cn(chipBase, "bg-white/10 text-white/80 hover:bg-white/20")}>
+          Run quality checks
+        </button>
+      );
+    }
+    if (qaResult.errorCount > 0) {
+      const parts = [`${qaResult.errorCount} error${qaResult.errorCount === 1 ? "" : "s"}`];
+      if (qaResult.warningCount) parts.push(`${qaResult.warningCount} warning${qaResult.warningCount === 1 ? "" : "s"}`);
+      return (
+        <button type="button" onClick={goToQa} className={cn(chipBase, "bg-white text-destructive hover:bg-white/90")}>
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          {parts.join(" · ")}
+        </button>
+      );
+    }
+    if (qaResult.warningCount > 0) {
+      return (
+        <button type="button" onClick={goToQa} className={cn(chipBase, translucent, "hover:bg-white/25")}>
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          {qaResult.warningCount} warning{qaResult.warningCount === 1 ? "" : "s"}
+        </button>
+      );
+    }
+    return (
+      <button type="button" onClick={goToQa} className={cn(chipBase, translucent, "hover:bg-white/25")}>
+        <Check className="h-3.5 w-3.5 shrink-0" />
+        Checks passed
+      </button>
+    );
+  }
 
   return (
     <form
+      ref={formRef}
       onSubmit={handleSubmit(onSubmit, onInvalid)}
       onFocus={handleFormFocus}
       onBlur={handleFormBlur}
+      onKeyDown={handleFormKeyDown}
       className="flex min-w-0 flex-col"
     >
-      {/* ── Progress ──────────────────────────────────────────────────────── */}
-      <div className="mb-5 flex flex-col gap-3 rounded-xl border bg-muted/30 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* ── Import from Excel ──────────────────────────────────────────────── */}
+      <div className="mb-4 flex flex-col gap-3 rounded-xl border bg-muted/30 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <p className="text-sm font-semibold">Form view</p>
+          <p className="text-sm font-semibold">Start from a spreadsheet</p>
           <p className="text-xs text-muted-foreground">
-            {isFullPage
-              ? "All fields are visible on one screen."
-              : "Step through the request with guided sections."}
+            Import a filled-out template to populate the form, then review and save.
           </p>
         </div>
-        <div className="grid grid-cols-2 rounded-lg border bg-background p-1 text-sm">
-          <button
+        <div className="flex shrink-0 items-center gap-2">
+          <Button asChild variant="outline" size="sm">
+            <a href="/api/openStock/template">
+              <Download className="mr-1 h-3.5 w-3.5" />
+              Download template
+            </a>
+          </Button>
+          <Button
             type="button"
-            aria-pressed={!isFullPage}
-            className={cn(
-              "rounded-md px-3 py-1.5 font-medium transition-colors",
-              !isFullPage
-                ? "bg-primaryCol text-white shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-            onClick={() => setViewMode("wizard")}
+            variant="outline"
+            size="sm"
+            disabled={importing}
+            onClick={() => fileInputRef.current?.click()}
           >
-            Wizard
-          </button>
-          <button
-            type="button"
-            aria-pressed={isFullPage}
-            className={cn(
-              "rounded-md px-3 py-1.5 font-medium transition-colors",
-              isFullPage
-                ? "bg-primaryCol text-white shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
+            {importing ? (
+              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Upload className="mr-1 h-3.5 w-3.5" />
             )}
-            onClick={() => setViewMode("full")}
-          >
-            Full page
-          </button>
+            Import from Excel
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            className="hidden"
+            onChange={handleImportFile}
+          />
         </div>
       </div>
 
-      {!isFullPage && <StepIndicator step={step} />}
-
-      {/* ── Step content ──────────────────────────────────────────────────── */}
-      <div className="min-w-0 pb-2">
-        {!isFullPage && (
-          <>
-            <div className="mb-4">
-              <h2 className="text-lg font-semibold leading-tight">{current.subtitle}</h2>
-            </div>
-            <StepHint>{current.hint}</StepHint>
-          </>
-        )}
-
-        {/* Step 0 — Markets */}
-        {(isFullPage || step === 0) && (
-          <div className={cn(isFullPage && "rounded-xl border bg-background p-5")}>
-            {isFullPage && <FormSectionHeader step={0} />}
+      {/* ── Section content ───────────────────────────────────────────────── */}
+      <div className="min-w-0 pb-2 space-y-4">
+        {/* Section 0 — Markets */}
+        <div data-fp-section={0} className="scroll-mt-4 rounded-xl border bg-background p-5">
+          <FormSectionHeader step={0} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {countries.map((country) => {
                 const cultureValue =
@@ -599,7 +1158,7 @@ export default function OpenStockSKUForm({
                     className={cn(
                       "relative flex flex-col items-center gap-2 rounded-xl border p-4 text-center transition-all",
                       checked
-                        ? "border-primaryCol bg-green-50 ring-1 ring-primaryCol"
+                        ? "border-primaryCol bg-primaryCol/10 ring-1 ring-primaryCol"
                         : "border-border bg-background hover:bg-muted"
                     )}
                   >
@@ -625,41 +1184,94 @@ export default function OpenStockSKUForm({
             </div>
             <FieldError message={errors.cultures?.message} />
           </div>
-        )}
 
-        {/* Step 1 — Product Info */}
-        {(isFullPage || step === 1) && (
-          <div className={cn("space-y-4", isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
-            {isFullPage && <FormSectionHeader step={1} />}
+        {/* Section 1 — Product */}
+        <div data-fp-section={1} className="scroll-mt-4 space-y-4 rounded-xl border bg-background p-5">
+          <FormSectionHeader step={1} />
             <div>
-              <FieldLabel>SKU Number</FieldLabel>
-              <Input placeholder="e.g. 60113" {...register("skuNumber")} />
+              <FieldLabel htmlFor="skuNumber">SKU Number</FieldLabel>
+              <Input
+                id="skuNumber"
+                placeholder="e.g. 60113"
+                aria-invalid={!!errors.skuNumber}
+                {...register("skuNumber")}
+              />
               <FieldError message={errors.skuNumber?.message} />
+              {isDuplicateSku && (
+                <p className="mt-1 flex items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  This SKU is already on this work request.
+                </p>
+              )}
             </div>
             <div>
-              <FieldLabel>Product Name</FieldLabel>
+              <FieldLabel htmlFor="productName">Product Name</FieldLabel>
               <Input
+                id="productName"
                 placeholder="e.g. Renew Intensive Skin Therapy"
+                aria-invalid={!!errors.productName}
                 {...register("productName")}
               />
               <FieldError message={errors.productName?.message} />
             </div>
-          </div>
-        )}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div data-field="stamp">
+                <FieldLabel optional htmlFor="stamp">Stamp</FieldLabel>
+                <p className="text-xs text-muted-foreground mb-1.5">
+                  Small label shown near the product title.
+                </p>
+                <Select
+                  value={watch("stamp") ?? ""}
+                  onValueChange={(v) =>
+                    setValue("stamp", v as Stamp, { shouldValidate: true })
+                  }
+                >
+                  <SelectTrigger id="stamp">
+                    <SelectValue placeholder="None" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.values(Stamp).map((s) => (
+                      <SelectItem key={s} value={s}>{toTitleCase(s)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
 
-        {/* Step 2 — Descriptions */}
-        {(isFullPage || step === 2) && (
-          <div className={cn("space-y-5", isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
-            {isFullPage && <FormSectionHeader step={2} />}
+              <div data-field="offSaleMessage">
+                <FieldLabel optional htmlFor="offSaleMessage">Off Sale Messaging</FieldLabel>
+                <p className="text-xs text-muted-foreground mb-1.5">
+                  Message shown when stock is unavailable.
+                </p>
+                <Select
+                  value={watch("offSaleMessage") ?? ""}
+                  onValueChange={(v) =>
+                    setValue("offSaleMessage", v as OffSaleMessage, { shouldValidate: true })
+                  }
+                >
+                  <SelectTrigger id="offSaleMessage">
+                    <SelectValue placeholder="None" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.values(OffSaleMessage).map((m) => (
+                      <SelectItem key={m} value={m}>{toTitleCase(m)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+
+        {/* Section 2 — Descriptions */}
+        <div data-fp-section={2} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
+          <FormSectionHeader step={2} />
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <FieldLabel>Short Description</FieldLabel>
+                <FieldLabel htmlFor="shortDescriptionenUS">Short Description</FieldLabel>
                 {bothUSandCA && (
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                  <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
                     <Switch
                       checked={separateCAShortDescription}
                       onCheckedChange={setSeparateCAShortDescription}
-                      className="scale-75"
                     />
                     Different short description for Canada
                   </label>
@@ -669,9 +1281,11 @@ export default function OpenStockSKUForm({
                 <p className="text-xs font-medium text-muted-foreground mb-1">United States</p>
               )}
               <Textarea
+                id="shortDescriptionenUS"
                 className="min-h-20 text-sm"
                 placeholder="e.g. Restore, replenish, and rejuvenate your skin's moisture."
-                {...register("shortDescriptionenUS", { required: "Short description is required" })}
+                aria-invalid={!!errors.shortDescriptionenUS}
+                {...register("shortDescriptionenUS")}
               />
               <FieldError message={errors.shortDescriptionenUS?.message} />
 
@@ -679,6 +1293,7 @@ export default function OpenStockSKUForm({
                 <div className="mt-3">
                   <p className="text-xs font-medium text-muted-foreground mb-1">Canada</p>
                   <Textarea
+                    id="shortDescriptionenCA"
                     className="min-h-20 text-sm"
                     placeholder="Canadian short description (if different)"
                     {...register("shortDescriptionenCA")}
@@ -692,26 +1307,23 @@ export default function OpenStockSKUForm({
               <Controller
                 control={control}
                 name="longDescription"
-                rules={{ required: "Text Long Description is required" }}
                 render={({ field }) => (
                   <RichTextEditor
                     value={field.value ?? ""}
                     onChange={field.onChange}
                     placeholder="Describe the product in detail…"
-                    onFocus={() => onFieldFocus?.("longDescription")}
-                    onBlur={() => onFieldFocus?.(null)}
+                    onFocus={() => reportFieldFocus("longDescription")}
+                    onBlur={() => reportFieldFocus(null)}
                   />
                 )}
               />
               <FieldError message={errors.longDescription?.message} />
             </div>
           </div>
-        )}
 
-        {/* Step 3 — Pricing (Market Details) */}
-        {(isFullPage || step === 3) && (
-          <div className={cn(isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
-            {isFullPage && <FormSectionHeader step={3} />}
+        {/* Section 3 — Savings & Availability (Market Details) */}
+        <div data-fp-section={3} className="scroll-mt-4 rounded-xl border bg-background p-5">
+          <FormSectionHeader step={3} />
             {cultures.length > 0 ? (
               <div className="flex flex-col gap-4">
                 {cultures.map((culture) => (
@@ -722,6 +1334,14 @@ export default function OpenStockSKUForm({
                     register={register}
                     watch={watch}
                     setValue={setValue}
+                    errors={errors}
+                    ongoing={ongoingByCulture[culture] ?? false}
+                    onOngoingChange={(checked) =>
+                      setOngoingByCulture((prev) => ({ ...prev, [culture]: checked }))
+                    }
+                    onCopyToOthers={
+                      cultures.length > 1 ? () => copyMarketDetails(culture) : undefined
+                    }
                   />
                 ))}
               </div>
@@ -732,164 +1352,279 @@ export default function OpenStockSKUForm({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    setStep(0);
-                    setViewMode("wizard");
-                  }}
+                  onClick={() => scrollToSection(0)}
                 >
                   Go back and select markets
                 </Button>
               </Card>
             )}
           </div>
-        )}
 
-        {/* Step 4 — Related Products */}
-        {(isFullPage || step === 4) && (
-          <div className={cn("space-y-5", isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
-            {isFullPage && <FormSectionHeader step={4} />}
-            <div>
-              <FieldLabel optional>Recommended Products</FieldLabel>
+        {/* Section 4 — Related Products */}
+        <div data-fp-section={4} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
+          <FormSectionHeader step={4} />
+            <div data-field="recommendedProducts">
+              <FieldLabel optional htmlFor="recommendedProducts">Recommended Products</FieldLabel>
               <SkuChipInput
+                id="recommendedProducts"
                 value={recommendedProducts}
                 onChange={setRecommendedProducts}
                 placeholder="e.g. 119, 6601…"
               />
             </div>
-            <div className="pt-4 border-t">
-              <FieldLabel optional>Accessories</FieldLabel>
+            <div data-field="accessories" className="pt-4 border-t">
+              <FieldLabel optional htmlFor="accessories">Accessories</FieldLabel>
               <p className="text-xs text-muted-foreground mb-2">
                 Add-on products shown in the accessories panel on the PDP.
               </p>
               <SkuChipInput
+                id="accessories"
                 value={accessories}
                 onChange={setAccessories}
                 placeholder="e.g. 119, 6601…"
               />
             </div>
           </div>
-        )}
 
-        {/* Step 5 — Finalize */}
-        {(isFullPage || step === 5) && (
-          <div className={cn("space-y-5", isFullPage && "mt-4 rounded-xl border bg-background p-5")}>
-            {isFullPage && <FormSectionHeader step={5} />}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div data-field="stamp">
-                <FieldLabel optional>Stamp</FieldLabel>
-                <p className="text-xs text-muted-foreground mb-1.5">
-                  Small label shown near the product title.
-                </p>
-                <Select
-                  value={watch("stamp") ?? ""}
-                  onValueChange={(v) =>
-                    setValue("stamp", v as Stamp, { shouldValidate: true })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="None" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.values(Stamp).map((s) => (
-                      <SelectItem key={s} value={s}>{toTitleCase(s)}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+        {/* Section 5 — Product Images */}
+        <div data-fp-section={5} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
+          <FormSectionHeader step={5} />
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-3">
+                <FieldLabel optional htmlFor="imageSkusUS">Product Images</FieldLabel>
+                {cultures.includes("enCA") && (
+                  <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                    <Switch
+                      checked={separateCAImages}
+                      onCheckedChange={setSeparateCAImages}
+                    />
+                    Different files for Canada
+                  </label>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground mb-2">
+                List all individual SKU numbers to be featured in the image, then where
+                the design team should pull the photography from.
+              </p>
+              <div className="space-y-3">
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-1">SKUs featured in the image</p>
+                  <Input
+                    id="imageSkusUS"
+                    placeholder="e.g. 60000, 60113"
+                    {...register("imageSkusUS")}
+                  />
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-1">Hero image path</p>
+                  <Input
+                    placeholder="\\melaleuca.net\Public\DesignGroup\01 Photography\…"
+                    {...register("imageHeroPathUS")}
+                  />
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-1">Glamour image paths (one per line)</p>
+                  <Textarea
+                    className="min-h-20 text-sm font-mono"
+                    placeholder={"\\\\melaleuca.net\\Public\\DesignGroup\\…\\glamour-1.jpg\n\\\\melaleuca.net\\Public\\DesignGroup\\…\\glamour-2.jpg"}
+                    {...register("imageGlamourPathsUS")}
+                  />
+                </div>
               </div>
 
-              <div data-field="offSaleMessage">
-                <FieldLabel optional>Off Sale Messaging</FieldLabel>
-                <p className="text-xs text-muted-foreground mb-1.5">
-                  Message shown when stock is unavailable.
-                </p>
-                <Select
-                  value={watch("offSaleMessage") ?? ""}
-                  onValueChange={(v) =>
-                    setValue("offSaleMessage", v as OffSaleMessage, { shouldValidate: true })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="None" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.values(OffSaleMessage).map((m) => (
-                      <SelectItem key={m} value={m}>{toTitleCase(m)}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              {separateCAImages && cultures.includes("enCA") && (
+                <div className="mt-4 rounded-lg border bg-muted/20 p-4 space-y-3">
+                  <p className="text-sm font-semibold">Canada</p>
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground mb-1">SKUs featured in the image</p>
+                    <Input placeholder="e.g. 60000" {...register("imageSkusCA")} />
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground mb-1">Hero image path</p>
+                    <Input
+                      placeholder="\\melaleuca.net\Public\DesignGroup\01 Photography\…"
+                      {...register("imageHeroPathCA")}
+                    />
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground mb-1">Glamour image paths (one per line)</p>
+                    <Textarea
+                      className="min-h-20 text-sm font-mono"
+                      {...register("imageGlamourPathsCA")}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-4 border-t">
+              <FieldLabel optional htmlFor="labelInfoUS">Labels</FieldLabel>
+              <p className="text-xs text-muted-foreground mb-2">
+                List the individual label to be featured and where the packaging
+                artwork lives.
+              </p>
+              <div className="space-y-3">
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-1">Label</p>
+                  <Input
+                    id="labelInfoUS"
+                    placeholder="Label to be featured"
+                    {...register("labelInfoUS")}
+                  />
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-1">US packaging file path</p>
+                  <Input
+                    placeholder="\\melaleuca.net\Public\DesignGroup\04 Vitality for Life\…"
+                    {...register("labelPackagingPathUS")}
+                  />
+                </div>
+                {cultures.includes("enCA") && (
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground mb-1">
+                      Canada packaging file path
+                      <span className="ml-1 font-normal">(only if different)</span>
+                    </p>
+                    <Input
+                      placeholder="\\melaleuca.net\Public\DesignGroup\…"
+                      {...register("labelPackagingPathCA")}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>
-        )}
+
+        {/* Section 6 — Finalize (QA checks) */}
+        <div data-fp-section={6} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
+          <FormSectionHeader step={6} />
+          <div>
+            <FieldLabel optional htmlFor="notes">Additional details</FieldLabel>
+            <p className="text-xs text-muted-foreground mb-2">
+              Anything the team should know that isn&apos;t captured above — special
+              instructions, context, links, or questions.
+            </p>
+            <Textarea
+              id="notes"
+              className="min-h-24 text-sm"
+              placeholder="Add any notes for the team…"
+              {...register("notes")}
+            />
+          </div>
+          <QaPanel
+            result={qaResult}
+            running={qaRunning}
+            onRerun={() => void runQa()}
+            onGoToStep={(i) => scrollToSection(i)}
+          />
+        </div>
       </div>
 
-      {/* ── Navigation footer ─────────────────────────────────────────────── */}
-      {saveMessage && (
+      {/* ── Sticky action bar ─────────────────────────────────────────────── */}
+      <div className="sticky bottom-4 z-10 mt-4 flex items-center gap-3 rounded-xl bg-primaryCol px-4 py-3 shadow-lg sm:px-5">
         <div
+          className="flex min-w-0 flex-1"
           role="status"
           aria-live="polite"
-          className={cn(
-            "mt-4 flex items-start gap-2 rounded-lg border px-4 py-3 text-sm",
-            saveState === "saving" && "border-primaryCol/25 bg-primaryCol/5 text-primaryCol",
-            saveState === "saved" && "border-primaryCol/25 bg-primaryCol/5 text-primaryCol",
-            saveState === "error" && "border-destructive/25 bg-destructive/10 text-destructive"
-          )}
         >
-          {saveState === "saving" && <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />}
-          {saveState === "saved" && <Check className="mt-0.5 h-4 w-4 shrink-0" />}
-          {saveState === "error" && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
-          <span>{saveMessage}</span>
+          {renderBarStatus()}
         </div>
-      )}
 
-      <div className="mt-4 flex flex-col gap-3 rounded-xl bg-primaryCol px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <Button
-          type="button"
-          variant="ghost"
-          className="gap-1 text-white hover:bg-white/10 hover:text-white"
-          disabled={submitting}
-          onClick={
-            isFullPage || step === 0
-              ? () => router.push(`/workRequest/${workRequestId}`)
-              : () => setStep((s) => s - 1)
-          }
-        >
-          {isFullPage || step === 0 ? (
-            "Cancel"
-          ) : (
-            <>
-              <ChevronLeft className="h-4 w-4" />
-              Back
-            </>
-          )}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            className="text-white hover:bg-white/10 hover:text-white"
+            disabled={submitting}
+            onClick={handleCancel}
+          >
+            Cancel
+          </Button>
 
-        <div className="flex items-center justify-between gap-4 sm:justify-end">
-          <span className="text-xs text-white/70">
-            {isFullPage ? "Full page view" : `Step ${step + 1} of ${STEPS.length}`}
-          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={submitting}
+            className="hidden gap-1.5 border border-white/30 text-white hover:bg-white/10 hover:text-white sm:inline-flex"
+            onClick={() => {
+              addAnotherRef.current = true;
+              void handleSubmit(onSubmit, onInvalid)();
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            Save &amp; add another
+          </Button>
 
-          {!isFullPage && step < STEPS.length - 1 ? (
-            <Button
-              type="button"
-              onClick={advance}
-              disabled={submitting}
-              className="bg-white text-primaryCol hover:bg-white/90 gap-1 font-semibold"
-            >
-              Next
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          ) : (
-            <Button
-              type="submit"
-              disabled={submitting}
-              className="gap-2 bg-white text-primaryCol hover:bg-white/90 font-semibold"
-            >
-              {submitting ? "Saving…" : "Save SKU"}
-            </Button>
-          )}
+          <Button
+            type="submit"
+            disabled={submitting}
+            className="gap-2 bg-white text-primaryCol hover:bg-white/90 font-semibold"
+            onClick={() => {
+              addAnotherRef.current = false;
+            }}
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Saving…
+              </>
+            ) : (
+              "Save SKU"
+            )}
+          </Button>
         </div>
       </div>
+
+      {/* ── Confirmation dialogs ──────────────────────────────────────────── */}
+      <AlertDialog
+        open={confirmDialog !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDialog(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmDialog?.kind === "discard"
+                ? "Discard unsaved changes?"
+                : confirmDialog?.kind === "qaErrors"
+                ? `${confirmDialog.errorCount} quality ${confirmDialog.errorCount === 1 ? "issue" : "issues"} found`
+                : "SKU already on this request"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmDialog?.kind === "discard"
+                ? "This SKU has unsaved changes. If you leave now, they will be lost."
+                : confirmDialog?.kind === "qaErrors"
+                ? `This SKU has ${confirmDialog.errorCount} error-level QA ${confirmDialog.errorCount === 1 ? "finding" : "findings"}. Save anyway?`
+                : confirmDialog?.kind === "duplicate"
+                ? `SKU ${confirmDialog.data.skuNumber} is already on this work request. Do you want to save it again anyway?`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {confirmDialog?.kind === "discard"
+                ? "Keep editing"
+                : confirmDialog?.kind === "qaErrors"
+                ? "Review issues"
+                : "Cancel"}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const dialog = confirmDialog;
+                setConfirmDialog(null);
+                if (dialog?.kind === "discard") {
+                  router.push(`/workRequest/${workRequestId}`);
+                } else if (dialog?.kind === "duplicate" || dialog?.kind === "qaErrors") {
+                  void saveSku(dialog.data);
+                }
+              }}
+            >
+              {confirmDialog?.kind === "discard" ? "Discard changes" : "Save anyway"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   );
 }

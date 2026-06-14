@@ -133,6 +133,7 @@ model WorkRequest {
   promoUploads       PromotionUpload[]
   emailRequest       EmailRequest?
   generalWebRequests GeneralWebRequest[]
+  growUpdates        GrowUpdate[]
   activities         WorkRequestActivity[]
   revisions          WorkItemRevision[]
   revisionSyncs      WorkRequestRevisionSync[]
@@ -363,7 +364,19 @@ model OpenStock {
   accessories         ProductAccessory[]
   recommendedProducts ProductRecommendation[]
 
-  // SKU and status are indexed as they will be the most used fields in searching for a specific SKU request 
+  // Product Images — sourcing map & notes for designers (network file paths).
+  // CA fields are filled out only when they differ from the US.
+  imageSkusUS          String?
+  imageHeroPathUS      String?
+  imageGlamourPathsUS  String?
+  imageSkusCA          String?
+  imageHeroPathCA      String?
+  imageGlamourPathsCA  String?
+  labelInfoUS          String?
+  labelPackagingPathUS String?
+  labelPackagingPathCA String?
+
+  // SKU and status are indexed as they will be the most used fields in searching for a specific SKU request
   @@index([sku])
   @@index([status])
 }
@@ -461,4 +474,64 @@ model CatalogIndex {
   productTitle String?
   imagePath    String?
   imageId      String?
+}
+
+// Team-curated allow-list of brand/domain terms treated as correctly spelled
+// by the Open Stock QA spell check. Seeded from BRAND_WORDS; managed in-app.
+model BrandTerm {
+  id        Int      @id @default(autoincrement())
+  term      String   @unique
+  createdAt DateTime @default(now())
+  createdBy String?
+}
+
+// GROW Update — monthly banner content for the GROW Home Page and Update
+// Center. One GrowUpdate per work request item; banners are seeded from a
+// fixed slot template (src/lib/grow/slotTemplate.ts); text is per-locale.
+model GrowUpdate {
+  id            Int          @id @default(autoincrement())
+  workRequestId Int
+  goLiveStart   DateTime?
+  goLiveEnd     DateTime?
+  designLink    String?
+  notes         String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  workRequest   WorkRequest  @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  banners       GrowBanner[]
+
+  @@index([workRequestId])
+}
+
+model GrowBanner {
+  id            Int                 @id @default(autoincrement())
+  growUpdateId  Int
+  page          GrowPage
+  slotKey       String
+  position      Int
+  size          String?
+  ctaLabel      String?
+  linkDirection String?
+  imageInfo     String?
+  imagePath     String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  growUpdate    GrowUpdate          @relation(fields: [growUpdateId], references: [id], onDelete: Cascade)
+  content       GrowBannerContent[]
+
+  @@index([growUpdateId])
+}
+
+model GrowBannerContent {
+  bannerId Int
+  locale   String
+  text     String?
+  banner   GrowBanner @relation(fields: [bannerId], references: [id], onDelete: Cascade)
+
+  @@id([bannerId, locale])
+}
+
+enum GrowPage {
+  HOME
+  UPDATE_CENTER
 }

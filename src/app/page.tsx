@@ -12,6 +12,7 @@ export default async function Home() {
           workRequestItems: true,
           coupons: true,
           generalWebRequests: true,
+          growUpdates: true,
         },
       },
       promoUploads: {
@@ -50,13 +51,15 @@ export default async function Home() {
         promoUploads: incrementalPromoUploadCount,
         emailRequests: emailRequest ? 1 : 0,
         generalWebRequests: _count.generalWebRequests,
+        growUpdates: _count.growUpdates,
         total:
           _count.workRequestItems +
           _count.coupons +
           couponWorkbookCount +
           incrementalPromoUploadCount +
           (emailRequest ? 1 : 0) +
-          _count.generalWebRequests,
+          _count.generalWebRequests +
+          _count.growUpdates,
       };
       const pendingSyncCount =
         request.submissionStatus === "SUBMITTED"
@@ -86,6 +89,7 @@ function formatItemSummary(counts: DashboardRequest["itemCounts"]) {
     counts.promoUploads > 0 && `${counts.promoUploads} Upload${counts.promoUploads === 1 ? "" : "s"}`,
     counts.emailRequests > 0 && `${counts.emailRequests} Email`,
     counts.generalWebRequests > 0 && `${counts.generalWebRequests} General Web`,
+    counts.growUpdates > 0 && `${counts.growUpdates} GROW Update${counts.growUpdates === 1 ? "" : "s"}`,
   ].filter(Boolean);
 
   return parts.length ? parts.join(", ") : "No work items";

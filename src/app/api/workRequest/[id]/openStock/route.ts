@@ -69,7 +69,10 @@ export async function POST(
     const cultureContexts = cultures.map((culture: string) => ({
       culture: culture as Culture,
       productName: data.productName as string,
-      shortDescription: (data[`shortDescription${culture}`] as string | undefined) || null,
+      shortDescription:
+        (data[`shortDescription${culture}`] as string | undefined) ||
+        (data.shortDescriptionenUS as string | undefined) ||
+        null,
       longDescription: (data.longDescription as string | undefined) || null,
       savingsAmount: parseFloat(data[`savingsAmount${culture}`] as string) || 0,
       onSaleDate: data[`onSaleDate${culture}`] ? new Date(data[`onSaleDate${culture}`] as string) : null,
@@ -86,6 +89,16 @@ export async function POST(
           stamp: (data.stamp as Stamp | undefined) || null,
           offSaleMessage: (data.offSaleMessage as OffSaleMessage | undefined) || null,
           pdpWorkRequest: (data.pdpWorkRequest as string | undefined) || null,
+          notes: (data.notes as string | undefined)?.trim() || null,
+          imageSkusUS: (data.imageSkusUS as string | undefined)?.trim() || null,
+          imageHeroPathUS: (data.imageHeroPathUS as string | undefined)?.trim() || null,
+          imageGlamourPathsUS: (data.imageGlamourPathsUS as string | undefined)?.trim() || null,
+          imageSkusCA: (data.imageSkusCA as string | undefined)?.trim() || null,
+          imageHeroPathCA: (data.imageHeroPathCA as string | undefined)?.trim() || null,
+          imageGlamourPathsCA: (data.imageGlamourPathsCA as string | undefined)?.trim() || null,
+          labelInfoUS: (data.labelInfoUS as string | undefined)?.trim() || null,
+          labelPackagingPathUS: (data.labelPackagingPathUS as string | undefined)?.trim() || null,
+          labelPackagingPathCA: (data.labelPackagingPathCA as string | undefined)?.trim() || null,
           workRequestItemId: item.id,
           content: { create: cultureContexts },
           recommendedProducts: {

@@ -11,6 +11,7 @@ import {
   FileText,
   Plus,
   Search,
+  User,
   X,
 } from "lucide-react";
 import { DataTable } from "./data-table";
@@ -18,20 +19,47 @@ import { columns } from "./columns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { DatePicker } from "@/components/ui/datepicker";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/dateUtils";
+import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import { RequestStatusBadge } from "./requestStatus";
 import type { DashboardRequest } from "./types";
 
+const ITEM_TYPES: { key: keyof DashboardRequest["itemCounts"]; label: string }[] = [
+  { key: "openStock", label: "Open Stock" },
+  { key: "coupons", label: "Coupons" },
+  { key: "promoUploads", label: "Promotions" },
+  { key: "emailRequests", label: "Email" },
+  { key: "generalWebRequests", label: "General Web" },
+];
+
+const ALL_SENTINEL = "__all";
+
 const PAGE_SIZE = 25;
 
-type DueDateFilter = "all" | "overdue" | "this-week" | "this-month" | "no-date";
+type DueDateFilter =
+  | "all"
+  | "overdue"
+  | "this-week"
+  | "this-month"
+  | "next-month"
+  | "no-date";
 
 const dueDateOptions: { label: string; value: DueDateFilter }[] = [
   { label: "All", value: "all" },
   { label: "Overdue", value: "overdue" },
   { label: "Due this week", value: "this-week" },
   { label: "Due this month", value: "this-month" },
+  { label: "Due next month", value: "next-month" },
   { label: "No due date", value: "no-date" },
 ];
 
@@ -56,6 +84,29 @@ function matchesDueDateFilter(
     return (
       d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()
     );
+  }
+  if (filter === "next-month") {
+    const nm = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    return d.getMonth() === nm.getMonth() && d.getFullYear() === nm.getFullYear();
+  }
+  return true;
+}
+
+/** Inclusive custom-range match on the due date (range bounds are date-only). */
+function inDueRange(
+  dueDate: Date | null,
+  from: Date | undefined,
+  to: Date | undefined
+): boolean {
+  if (!dueDate) return false;
+  const d = new Date(dueDate);
+  if (from) {
+    const start = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+    if (d < start) return false;
+  }
+  if (to) {
+    const end = new Date(to.getFullYear(), to.getMonth(), to.getDate(), 23, 59, 59, 999);
+    if (d > end) return false;
   }
   return true;
 }
@@ -141,117 +192,108 @@ function MobileRequestCard({
   );
 }
 
-function getDashboardMetrics(data: DashboardRequest[]) {
-  const now = new Date();
-  const weekOut = new Date(now);
-  weekOut.setDate(now.getDate() + 7);
-
-  return {
-    total: data.length,
-    draft: data.filter((row) => row.submissionStatus === "DRAFT").length,
-    pendingAutomation: data.filter((row) => row.submissionStatus === "PENDING_AUTOMATION").length,
-    submitted: data.filter((row) => row.submissionStatus === "SUBMITTED").length,
-    pendingSync: data.filter((row) => row.pendingSyncCount > 0).length,
-    dueSoon: data.filter((row) => {
-      if (!row.dueDate) return false;
-      const due = new Date(row.dueDate);
-      return due >= now && due <= weekOut;
-    }).length,
-  };
-}
-
-function DashboardSummaryStrip({ data }: { data: DashboardRequest[] }) {
-  const metrics = getDashboardMetrics(data);
-  const cards = [
-    {
-      label: "Total requests",
-      value: metrics.total,
-      detail: "All active work requests",
-      icon: FileText,
-      tone: "default",
-    },
-    {
-      label: "Draft",
-      value: metrics.draft,
-      detail: "Not yet submitted",
-      icon: Clock3,
-      tone: "default",
-    },
-    {
-      label: "Pending automation",
-      value: metrics.pendingAutomation,
-      detail: "Waiting on Flow setup",
-      icon: AlertTriangle,
-      tone: "warning",
-    },
-    {
-      label: "Pending sync",
-      value: metrics.pendingSync,
-      detail: "Updates need ADO submit",
-      icon: AlertTriangle,
-      tone: "warning",
-    },
-    {
-      label: "Submitted",
-      value: metrics.submitted,
-      detail: "Created in ADO",
-      icon: CheckCircle2,
-      tone: "success",
-    },
-    {
-      label: "Due soon",
-      value: metrics.dueSoon,
-      detail: "Due in the next 7 days",
-      icon: Clock3,
-      tone: "default",
-    },
-  ];
-
+/** A clickable quick-filter tile backed by shared filter state. */
+function FilterTile({
+  label,
+  value,
+  detail,
+  icon: Icon,
+  tone = "default",
+  active,
+  onClick,
+}: {
+  label: string;
+  value: number;
+  detail: string;
+  icon: typeof FileText;
+  tone?: "default" | "warning";
+  active: boolean;
+  onClick: () => void;
+}) {
   return (
-    <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-      {cards.map((card) => (
-        <div
-          key={card.label}
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "rounded-md border bg-background px-4 py-3 text-left transition-colors hover:border-primaryCol/50 hover:bg-muted/40",
+        tone === "warning" && value > 0 && "border-amber-500/30 bg-amber-50 hover:bg-amber-100/60",
+        active && "ring-2 ring-primaryCol ring-offset-1 border-primaryCol"
+      )}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {label}
+        </span>
+        <Icon
           className={cn(
-            "rounded-md border bg-background px-4 py-3",
-            card.tone === "warning" && card.value > 0 && "border-amber-500/30 bg-amber-50",
-            card.tone === "success" && card.value > 0 && "border-primaryCol/20 bg-primaryCol/5"
+            "h-4 w-4 text-muted-foreground",
+            tone === "warning" && value > 0 && "text-amber-700"
           )}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {card.label}
-            </span>
-            <card.icon
-              className={cn(
-                "h-4 w-4 text-muted-foreground",
-                card.tone === "warning" && card.value > 0 && "text-amber-700",
-                card.tone === "success" && card.value > 0 && "text-primaryCol"
-              )}
-            />
-          </div>
-          <div className="mt-2 text-2xl font-semibold leading-none">{card.value}</div>
-          <div className="mt-1 text-xs text-muted-foreground">{card.detail}</div>
-        </div>
-      ))}
-    </div>
+        />
+      </div>
+      <div className="mt-2 text-2xl font-semibold leading-none">{value}</div>
+      <div className="mt-1 text-xs text-muted-foreground">
+        {active ? "Filtering — click to clear" : detail}
+      </div>
+    </button>
   );
 }
 
 export function DashboardTable({ data }: { data: DashboardRequest[] }) {
   const router = useRouter();
 
+  const { profile } = useUserProfilePreferences();
+  const myEmail = profile.email?.trim().toLowerCase() ?? "";
+  const myName = profile.name?.trim().toLowerCase() ?? "";
+  const hasIdentity = Boolean(myEmail || myName);
+
   const [search, setSearch] = useState("");
   const [requester, setRequester] = useState("");
   const [dueDateFilter, setDueDateFilter] = useState<DueDateFilter>("all");
+  const [dueFrom, setDueFrom] = useState<Date | undefined>(undefined);
+  const [dueTo, setDueTo] = useState<Date | undefined>(undefined);
+  const [mineOnly, setMineOnly] = useState(false);
+  const [pendingSyncOnly, setPendingSyncOnly] = useState(false);
+  const [itemTypes, setItemTypes] = useState<Set<string>>(new Set());
+  const [country, setCountry] = useState("");
+  const [channel, setChannel] = useState("");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  const hasActiveFilters =
-    search !== "" || requester !== "" || dueDateFilter !== "all";
+  // Distinct country/channel values present in the data.
+  const countries = useMemo(
+    () => Array.from(new Set(data.map((r) => r.country?.trim()).filter((v): v is string => !!v))).sort(),
+    [data]
+  );
+  const channels = useMemo(
+    () => Array.from(new Set(data.map((r) => r.channel?.trim()).filter((v): v is string => !!v))).sort(),
+    [data]
+  );
 
-  const filtered = useMemo(() => {
+  const hasCustomDueRange = dueFrom !== undefined || dueTo !== undefined;
+
+  const hasActiveFilters =
+    search !== "" ||
+    requester !== "" ||
+    dueDateFilter !== "all" ||
+    hasCustomDueRange ||
+    mineOnly ||
+    pendingSyncOnly ||
+    itemTypes.size > 0 ||
+    country !== "" ||
+    channel !== "";
+
+  const isMine = (row: DashboardRequest) =>
+    (myEmail && row.requesterEmail?.trim().toLowerCase() === myEmail) ||
+    (myName && row.requesterName?.trim().toLowerCase() === myName);
+
+  // Text + item/country/channel facets only. The tiles (mine / due window /
+  // pending sync) count within this set, so each tile's number is independent
+  // of the other tiles' on/off state.
+  const tileBase = useMemo(() => {
     const q = search.toLowerCase();
     const r = requester.toLowerCase();
+    const types = Array.from(itemTypes) as (keyof DashboardRequest["itemCounts"])[];
     return data.filter((row) => {
       const matchesSearch =
         q === "" ||
@@ -265,19 +307,91 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
       const matchesRequester =
         r === "" || row.requesterName?.toLowerCase().includes(r);
 
-      const matchesDueDate = matchesDueDateFilter(row.dueDate, dueDateFilter);
+      // OR within the item-type group: row has at least one selected type.
+      const matchesItemTypes =
+        types.length === 0 || types.some((t) => row.itemCounts[t] > 0);
 
-      return matchesSearch && matchesRequester && matchesDueDate;
+      const matchesCountry = country === "" || row.country?.trim() === country;
+      const matchesChannel = channel === "" || row.channel?.trim() === channel;
+
+      return matchesSearch && matchesRequester && matchesItemTypes && matchesCountry && matchesChannel;
     });
-  }, [data, search, requester, dueDateFilter]);
+  }, [data, search, requester, itemTypes, country, channel]);
+
+  // Tile counts + the monthly-completion KPI, computed within tileBase.
+  const tileMetrics = useMemo(() => {
+    const dueThisMonth = tileBase.filter((r) => matchesDueDateFilter(r.dueDate, "this-month"));
+    const completedThisMonth = dueThisMonth.filter((r) => r.submissionStatus === "SUBMITTED").length;
+    return {
+      mine: tileBase.filter(isMine).length,
+      dueThisMonth: dueThisMonth.length,
+      dueNextMonth: tileBase.filter((r) => matchesDueDateFilter(r.dueDate, "next-month")).length,
+      pendingSync: tileBase.filter((r) => r.pendingSyncCount > 0).length,
+      completionPct: dueThisMonth.length
+        ? Math.round((completedThisMonth / dueThisMonth.length) * 100)
+        : null,
+      completedThisMonth,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tileBase, myEmail, myName]);
+
+  // The active tile facets, applied on top of tileBase for the table.
+  // A custom From/To range, when set, takes precedence over the due presets.
+  const filtered = useMemo(() => {
+    return tileBase.filter((row) => {
+      const matchesMine = !mineOnly || isMine(row);
+      const matchesDueDate = hasCustomDueRange
+        ? inDueRange(row.dueDate, dueFrom, dueTo)
+        : matchesDueDateFilter(row.dueDate, dueDateFilter);
+      const matchesPendingSync = !pendingSyncOnly || row.pendingSyncCount > 0;
+      return matchesMine && matchesDueDate && matchesPendingSync;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tileBase, mineOnly, dueDateFilter, dueFrom, dueTo, hasCustomDueRange, pendingSyncOnly, myEmail, myName]);
 
   const visible = filtered.slice(0, visibleCount);
   const remaining = filtered.length - visibleCount;
+
+  // Choosing a due preset (sidebar or tile) clears any custom range, and vice
+  // versa, so only one due-date mode is ever active.
+  function selectDuePreset(value: DueDateFilter) {
+    handleFilterChange(() => {
+      setDueDateFilter(value);
+      setDueFrom(undefined);
+      setDueTo(undefined);
+    });
+  }
+
+  function setCustomDueBound(which: "from" | "to", date: Date | undefined) {
+    handleFilterChange(() => {
+      setDueDateFilter("all");
+      if (which === "from") setDueFrom(date);
+      else setDueTo(date);
+    });
+  }
+
+  function toggleItemType(key: string) {
+    handleFilterChange(() =>
+      setItemTypes((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      })
+    );
+  }
 
   function clearFilters() {
     setSearch("");
     setRequester("");
     setDueDateFilter("all");
+    setDueFrom(undefined);
+    setDueTo(undefined);
+    setMineOnly(false);
+    setPendingSyncOnly(false);
+    setItemTypes(new Set());
+    setCountry("");
+    setChannel("");
     setVisibleCount(PAGE_SIZE);
   }
 
@@ -303,6 +417,24 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
             </button>
           )}
         </div>
+
+        <label
+          className={cn(
+            "mt-4 flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm transition-colors",
+            hasIdentity ? "cursor-pointer bg-background hover:bg-muted/50" : "cursor-not-allowed opacity-60"
+          )}
+          title={hasIdentity ? undefined : "Set your name or email on a request to use this."}
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <User className="h-4 w-4 text-muted-foreground" />
+            My requests
+          </span>
+          <Switch
+            checked={mineOnly}
+            disabled={!hasIdentity}
+            onCheckedChange={(checked) => handleFilterChange(() => setMineOnly(checked))}
+          />
+        </label>
 
         <div className="mt-4 grid gap-4 md:grid-cols-[1fr_1fr] lg:flex lg:flex-col lg:gap-5">
           <div className="flex flex-col gap-1.5">
@@ -346,12 +478,10 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
               {dueDateOptions.map((opt) => (
                 <button
                   key={opt.value}
-                  onClick={() =>
-                    handleFilterChange(() => setDueDateFilter(opt.value))
-                  }
+                  onClick={() => selectDuePreset(opt.value)}
                   className={cn(
                     "shrink-0 rounded-md px-3 py-2 text-left text-sm transition-colors lg:py-1.5",
-                    dueDateFilter === opt.value
+                    !hasCustomDueRange && dueDateFilter === opt.value
                       ? "bg-primaryCol font-medium text-white"
                       : "border bg-background text-foreground hover:bg-muted lg:border-transparent lg:bg-transparent"
                   )}
@@ -360,7 +490,120 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
                 </button>
               ))}
             </div>
+
+            {/* Custom range — overrides the presets above when set. */}
+            <div className="mt-1 flex flex-col gap-2 rounded-md border bg-background/60 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-muted-foreground">Custom range</span>
+                {hasCustomDueRange && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleFilterChange(() => {
+                        setDueFrom(undefined);
+                        setDueTo(undefined);
+                      })
+                    }
+                    className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted-foreground">From</span>
+                <DatePicker
+                  date={dueFrom}
+                  setDate={(d) => setCustomDueBound("from", d)}
+                  disabled={dueTo ? { after: dueTo } : undefined}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted-foreground">To</span>
+                <DatePicker
+                  date={dueTo}
+                  setDate={(d) => setCustomDueBound("to", d)}
+                  disabled={dueFrom ? { before: dueFrom } : undefined}
+                />
+              </div>
+            </div>
           </div>
+
+          <Separator className="hidden lg:block" />
+
+          <div className="flex flex-col gap-2 md:col-span-2">
+            <label className="text-xs font-medium text-muted-foreground">
+              Work Items
+            </label>
+            <div className="flex flex-wrap gap-2 lg:flex-col lg:gap-1">
+              {ITEM_TYPES.map((type) => {
+                const active = itemTypes.has(type.key);
+                const count = tileBase.filter((r) => r.itemCounts[type.key] > 0).length;
+                return (
+                  <button
+                    key={type.key}
+                    onClick={() => toggleItemType(type.key)}
+                    aria-pressed={active}
+                    className={cn(
+                      "flex shrink-0 items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors lg:py-1.5",
+                      active
+                        ? "bg-primaryCol font-medium text-white"
+                        : "border bg-background text-foreground hover:bg-muted lg:border-transparent lg:bg-transparent"
+                    )}
+                  >
+                    <span>{type.label}</span>
+                    <span className={cn("text-xs", active ? "text-white/70" : "text-muted-foreground")}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {countries.length > 0 && (
+            <div className="flex flex-col gap-1.5 md:col-span-2">
+              <label className="text-xs font-medium text-muted-foreground">Country</label>
+              <Select
+                value={country || ALL_SENTINEL}
+                onValueChange={(v) =>
+                  handleFilterChange(() => setCountry(v === ALL_SENTINEL ? "" : v))
+                }
+              >
+                <SelectTrigger className="h-9 text-sm lg:h-8">
+                  <SelectValue placeholder="All countries" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_SENTINEL}>All countries</SelectItem>
+                  {countries.map((c) => (
+                    <SelectItem key={c} value={c}>{c}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {channels.length > 0 && (
+            <div className="flex flex-col gap-1.5 md:col-span-2">
+              <label className="text-xs font-medium text-muted-foreground">Channel</label>
+              <Select
+                value={channel || ALL_SENTINEL}
+                onValueChange={(v) =>
+                  handleFilterChange(() => setChannel(v === ALL_SENTINEL ? "" : v))
+                }
+              >
+                <SelectTrigger className="h-9 text-sm lg:h-8">
+                  <SelectValue placeholder="All channels" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_SENTINEL}>All channels</SelectItem>
+                  {channels.map((c) => (
+                    <SelectItem key={c} value={c}>{c}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -381,7 +624,66 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
           </Button>
         </div>
 
-        <DashboardSummaryStrip data={data} />
+        <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <FilterTile
+            label="My requests"
+            value={tileMetrics.mine}
+            detail={hasIdentity ? "Requested by me" : "Set your profile to use"}
+            icon={User}
+            active={mineOnly}
+            onClick={() => handleFilterChange(() => setMineOnly((v) => !v))}
+          />
+          <FilterTile
+            label="Due this month"
+            value={tileMetrics.dueThisMonth}
+            detail="Due in the current month"
+            icon={Clock3}
+            active={!hasCustomDueRange && dueDateFilter === "this-month"}
+            onClick={() =>
+              selectDuePreset(
+                !hasCustomDueRange && dueDateFilter === "this-month" ? "all" : "this-month"
+              )
+            }
+          />
+          <FilterTile
+            label="Due next month"
+            value={tileMetrics.dueNextMonth}
+            detail="Due in the following month"
+            icon={Clock3}
+            active={!hasCustomDueRange && dueDateFilter === "next-month"}
+            onClick={() =>
+              selectDuePreset(
+                !hasCustomDueRange && dueDateFilter === "next-month" ? "all" : "next-month"
+              )
+            }
+          />
+          <FilterTile
+            label="Pending sync"
+            value={tileMetrics.pendingSync}
+            detail="Updates need ADO submit"
+            icon={AlertTriangle}
+            tone="warning"
+            active={pendingSyncOnly}
+            onClick={() => handleFilterChange(() => setPendingSyncOnly((v) => !v))}
+          />
+          {/* Read-only KPI: share of this month's due requests already submitted. */}
+          <div className="rounded-md border bg-background px-4 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Month completion
+              </span>
+              <CheckCircle2 className="h-4 w-4 text-primaryCol" />
+            </div>
+            <div className="mt-2 text-2xl font-semibold leading-none">
+              {tileMetrics.completionPct === null ? "—" : `${tileMetrics.completionPct}%`}
+            </div>
+            <div className="mt-1 text-xs text-muted-foreground">
+              {tileMetrics.completionPct === null
+                ? "Nothing due this month"
+                : `${tileMetrics.completedThisMonth}/${tileMetrics.dueThisMonth} submitted`}
+            </div>
+          </div>
+        </div>
 
         <div className="mb-3 flex items-center justify-between gap-3">
           <div>

@@ -1,0 +1,3 @@
+ALTER TABLE "GrowBanner" ADD COLUMN "section" TEXT;
+ALTER TABLE "GrowBanner" ADD COLUMN "displayOrder" INTEGER;
+ALTER TABLE "GrowBanner" ADD COLUMN "isVisible" BOOLEAN NOT NULL DEFAULT true;

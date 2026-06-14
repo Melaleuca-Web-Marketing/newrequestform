@@ -3,7 +3,7 @@ import { GROW_LOCALE_CODES, GROW_SLOTS } from "./slotTemplate";
 
 /** Prisma include used everywhere a GrowUpdate is loaded for the UI/payload. */
 export const growUpdateInclude = {
-  banners: { include: { content: true }, orderBy: { position: "asc" } },
+  banners: { include: { content: true }, orderBy: [{ page: "asc" }, { displayOrder: "asc" }, { position: "asc" }] },
 } satisfies Prisma.GrowUpdateInclude;
 
 export type GrowUpdateWithBanners = Prisma.GrowUpdateGetPayload<{
@@ -16,6 +16,27 @@ export function seedBannerCreateData(): Prisma.GrowBannerCreateWithoutGrowUpdate
     page: slot.page as GrowPage,
     slotKey: slot.slotKey,
     position: slot.position,
+    section: slot.section ?? null,
+    displayOrder: slot.position,
+    isVisible: true,
+    content: {
+      create: GROW_LOCALE_CODES.map((locale) => ({ locale, text: null })),
+    },
+  }));
+}
+
+export function missingBannerCreateData(
+  existingSlotKeys: Iterable<string>
+): Prisma.GrowBannerCreateWithoutGrowUpdateInput[] {
+  const existing = new Set(existingSlotKeys);
+
+  return GROW_SLOTS.filter((slot) => !existing.has(slot.slotKey)).map((slot) => ({
+    page: slot.page as GrowPage,
+    slotKey: slot.slotKey,
+    position: slot.position,
+    section: slot.section ?? null,
+    displayOrder: slot.position,
+    isVisible: true,
     content: {
       create: GROW_LOCALE_CODES.map((locale) => ({ locale, text: null })),
     },
@@ -27,6 +48,9 @@ export interface GrowBannerDTO {
   page: GrowPage;
   slotKey: string;
   position: number;
+  section: string | null;
+  displayOrder: number | null;
+  isVisible: boolean;
   size: string | null;
   ctaLabel: string | null;
   linkDirection: string | null;
@@ -59,12 +83,18 @@ export function serializeGrowUpdate(item: GrowUpdateWithBanners): GrowUpdateDTO 
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
     banners: [...item.banners]
-      .sort((a, b) => a.position - b.position)
+      .sort((a, b) => {
+        if (a.page !== b.page) return a.page.localeCompare(b.page);
+        return (a.displayOrder ?? a.position) - (b.displayOrder ?? b.position);
+      })
       .map((b) => ({
         id: b.id,
         page: b.page,
         slotKey: b.slotKey,
         position: b.position,
+        section: b.section,
+        displayOrder: b.displayOrder,
+        isVisible: b.isVisible,
         size: b.size,
         ctaLabel: b.ctaLabel,
         linkDirection: b.linkDirection,

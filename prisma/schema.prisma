@@ -509,6 +509,9 @@ model GrowBanner {
   page          GrowPage
   slotKey       String
   position      Int
+  section       String?
+  displayOrder  Int?
+  isVisible     Boolean             @default(true)
   size          String?
   ctaLabel      String?
   linkDirection String?

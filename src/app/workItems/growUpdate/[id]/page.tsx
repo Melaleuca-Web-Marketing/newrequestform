@@ -1,6 +1,10 @@
 import { notFound } from "next/navigation";
 import prisma from "../../../../../lib/prisma";
-import { growUpdateInclude, serializeGrowUpdate } from "@/lib/grow/growUpdateData";
+import {
+  growUpdateInclude,
+  missingBannerCreateData,
+  serializeGrowUpdate,
+} from "@/lib/grow/growUpdateData";
 import GrowEditor from "@/components/grow/GrowEditor";
 
 export const dynamic = "force-dynamic";
@@ -14,11 +18,20 @@ export default async function GrowUpdateEditorPage({
   const growUpdateId = Number(id);
   if (!Number.isInteger(growUpdateId) || growUpdateId <= 0) notFound();
 
-  const growUpdate = await prisma.growUpdate.findUnique({
+  let growUpdate = await prisma.growUpdate.findUnique({
     where: { id: growUpdateId },
     include: growUpdateInclude,
   });
   if (!growUpdate) notFound();
+
+  const missingBanners = missingBannerCreateData(growUpdate.banners.map((banner) => banner.slotKey));
+  if (missingBanners.length > 0) {
+    growUpdate = await prisma.growUpdate.update({
+      where: { id: growUpdateId },
+      data: { banners: { create: missingBanners } },
+      include: growUpdateInclude,
+    });
+  }
 
   return (
     <GrowEditor

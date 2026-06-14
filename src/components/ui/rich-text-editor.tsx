@@ -270,10 +270,46 @@ export default function RichTextEditor({
     }
   }, [editor]);
 
+  const blockStyle =
+    editor?.isActive("heading", { level: 1 })
+      ? "h1"
+      : editor?.isActive("heading", { level: 2 })
+        ? "h2"
+        : editor?.isActive("heading", { level: 3 })
+          ? "h3"
+          : editor?.isActive("heading", { level: 4 })
+            ? "h4"
+            : "paragraph";
+
+  function setBlockStyle(value: string) {
+    if (!editor) return;
+    if (value === "paragraph") {
+      editor.chain().focus().setParagraph().run();
+      return;
+    }
+
+    const level = Number(value.replace("h", "")) as 1 | 2 | 3 | 4;
+    editor.chain().focus().toggleHeading({ level }).run();
+  }
+
   return (
     <div className={cn("rounded-md border bg-background", className)}>
       {/* Toolbar */}
-      <div className="flex items-center gap-0.5 border-b px-2 py-1">
+      <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1">
+        <select
+          aria-label="Text style"
+          title="Text style"
+          value={blockStyle}
+          onChange={(event) => setBlockStyle(event.currentTarget.value)}
+          className="h-7 rounded border bg-background px-2 text-xs font-medium text-foreground"
+        >
+          <option value="paragraph">Paragraph</option>
+          <option value="h1">Large heading</option>
+          <option value="h2">Heading</option>
+          <option value="h3">Subheading</option>
+          <option value="h4">Small heading</option>
+        </select>
+        <div className="mx-1 h-4 w-px bg-border" />
         <ToolbarButton
           onClick={() => editor?.chain().focus().toggleBold().run()}
           active={editor?.isActive("bold")}

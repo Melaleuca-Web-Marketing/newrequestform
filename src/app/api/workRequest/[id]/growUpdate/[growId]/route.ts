@@ -1,13 +1,19 @@
 export const runtime = "nodejs";
 
 import { NextResponse } from "next/server";
+import { GrowPage } from "@prisma/client";
 import prisma from "../../../../../../../lib/prisma";
 import {
   buildGrowUpdateSnapshot,
   growUpdateInclude,
+  missingBannerCreateData,
   serializeGrowUpdate,
 } from "@/lib/grow/growUpdateData";
-import { GROW_LOCALE_CODES } from "@/lib/grow/slotTemplate";
+import {
+  GROW_LOCALE_CODES,
+  GROW_UPDATE_CENTER_SECTIONS,
+  updateCenterSectionForSlot,
+} from "@/lib/grow/slotTemplate";
 import { logWorkRequestActivity } from "@/lib/workRequestActivity";
 import { createWorkItemRevision, normalizeRevisionReason } from "@/lib/workItemRevisions";
 
@@ -25,8 +31,36 @@ function parseDate(value: unknown): Date | null | undefined {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+function cleanBoolean(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function cleanNumber(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+function cleanSection(value: unknown, slotKey?: string): string | null | undefined {
+  if (value === undefined) return slotKey ? updateCenterSectionForSlot(slotKey) : undefined;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const allowed = new Set(GROW_UPDATE_CENTER_SECTIONS.map((section) => section.id));
+  return allowed.has(trimmed as (typeof GROW_UPDATE_CENTER_SECTIONS)[number]["id"]) ? trimmed : null;
+}
+
+function cleanPage(value: unknown): GrowPage | null {
+  return value === GrowPage.HOME || value === GrowPage.UPDATE_CENTER ? value : null;
+}
+
 type BannerInput = {
-  id: number;
+  id?: number;
+  page?: unknown;
+  slotKey?: unknown;
+  position?: unknown;
+  section?: unknown;
+  displayOrder?: unknown;
+  isVisible?: unknown;
   size?: unknown;
   ctaLabel?: unknown;
   linkDirection?: unknown;
@@ -51,14 +85,25 @@ export async function PUT(
       return NextResponse.json({ error: "Invalid body" }, { status: 400 });
     }
 
-    const existing = await prisma.growUpdate.findFirst({
+    let existing = await prisma.growUpdate.findFirst({
       where: { id: growUpdateId, workRequestId },
-      include: { banners: { select: { id: true } } },
+      include: { banners: { select: { id: true, slotKey: true } } },
     });
     if (!existing) {
       return NextResponse.json({ error: "GROW update not found" }, { status: 404 });
     }
+
+    const missingBanners = missingBannerCreateData(existing.banners.map((banner) => banner.slotKey));
+    if (missingBanners.length > 0) {
+      existing = await prisma.growUpdate.update({
+        where: { id: growUpdateId },
+        data: { banners: { create: missingBanners } },
+        include: { banners: { select: { id: true, slotKey: true } } },
+      });
+    }
+
     const ownedBannerIds = new Set(existing.banners.map((b) => b.id));
+    const ownedSlotKeys = new Set(existing.banners.map((b) => b.slotKey));
 
     const meta = (body.meta ?? {}) as Record<string, unknown>;
     const banners = (Array.isArray(body.banners) ? body.banners : []) as BannerInput[];
@@ -79,25 +124,68 @@ export async function PUT(
 
       // Per-banner scalar fields + per-locale content
       for (const banner of banners) {
-        if (!ownedBannerIds.has(banner.id)) continue;
-        await tx.growBanner.update({
-          where: { id: banner.id },
-          data: {
-            size: cleanNullable(banner.size),
-            ctaLabel: cleanNullable(banner.ctaLabel),
-            linkDirection: cleanNullable(banner.linkDirection),
-            imageInfo: cleanNullable(banner.imageInfo),
-          },
-        });
+        const slotKey = typeof banner.slotKey === "string" ? banner.slotKey.trim() : "";
+        const id = typeof banner.id === "number" ? banner.id : undefined;
+        const isExisting = id !== undefined && ownedBannerIds.has(id);
 
-        if (banner.content && typeof banner.content === "object") {
+        let bannerId = isExisting ? id : undefined;
+
+        if (isExisting && bannerId !== undefined) {
+          await tx.growBanner.update({
+            where: { id: bannerId },
+            data: {
+              section: cleanSection(banner.section, slotKey),
+              displayOrder: cleanNumber(banner.displayOrder),
+              isVisible: cleanBoolean(banner.isVisible),
+              size: cleanNullable(banner.size),
+              ctaLabel: cleanNullable(banner.ctaLabel),
+              linkDirection: cleanNullable(banner.linkDirection),
+              imageInfo: cleanNullable(banner.imageInfo),
+            },
+          });
+        } else if (slotKey && !ownedSlotKeys.has(slotKey)) {
+          const page = cleanPage(banner.page) ?? GrowPage.UPDATE_CENTER;
+          const created = await tx.growBanner.create({
+            data: {
+              growUpdateId,
+              page,
+              slotKey,
+              position: cleanNumber(banner.position) ?? 1000,
+              section: cleanSection(banner.section, slotKey),
+              displayOrder: cleanNumber(banner.displayOrder),
+              isVisible: cleanBoolean(banner.isVisible) ?? true,
+              size: cleanNullable(banner.size),
+              ctaLabel: cleanNullable(banner.ctaLabel),
+              linkDirection: cleanNullable(banner.linkDirection),
+              imageInfo: cleanNullable(banner.imageInfo),
+              content: {
+                create: GROW_LOCALE_CODES.map((locale) => ({
+                  locale,
+                  text:
+                    typeof banner.content?.[locale] === "string" &&
+                    banner.content[locale].trim()
+                      ? banner.content[locale].trim()
+                      : null,
+                })),
+              },
+            },
+            select: { id: true, slotKey: true },
+          });
+          bannerId = created.id;
+          ownedBannerIds.add(created.id);
+          ownedSlotKeys.add(created.slotKey);
+        } else {
+          continue;
+        }
+
+        if (bannerId !== undefined && isExisting && banner.content && typeof banner.content === "object") {
           for (const [locale, raw] of Object.entries(banner.content)) {
             if (!localeSet.has(locale)) continue;
             const text = typeof raw === "string" && raw.trim() ? raw.trim() : null;
             await tx.growBannerContent.upsert({
-              where: { bannerId_locale: { bannerId: banner.id, locale } },
+              where: { bannerId_locale: { bannerId, locale } },
               update: { text },
-              create: { bannerId: banner.id, locale, text },
+              create: { bannerId, locale, text },
             });
           }
         }

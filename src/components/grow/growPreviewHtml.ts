@@ -2141,6 +2141,39 @@ export function buildGrowPreviewHtml({
       setHeroMode('visual');
     })();
 
+    document.addEventListener('click', function(event){
+      var target = event.target;
+      if(!target || !target.closest) return;
+
+      var link = target.closest('a[href]');
+      if(!link) return;
+
+      var rawHref = link.getAttribute('href') || '';
+      if(!rawHref) return;
+
+      var label = (link.textContent || '').replace(/\\s+/g, ' ').trim() || rawHref;
+      var isSamePage = rawHref.charAt(0) === '#';
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      if(isSamePage){
+        var anchorTarget = document.querySelector(rawHref);
+        if(anchorTarget){
+          anchorTarget.scrollIntoView({ block:'start', behavior:'smooth' });
+        }
+      }
+
+      if(window.parent){
+        window.parent.postMessage({
+          type:'previewLinkClick',
+          href:rawHref,
+          label:label,
+          isSamePage:isSamePage
+        }, '*');
+      }
+    }, true);
+
     window.addEventListener('message', function(e){
       if(!e.data) return;
       if(e.data.type === 'heroAutoplayEditFocus'){

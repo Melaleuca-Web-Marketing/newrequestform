@@ -19,6 +19,24 @@ export async function GET(
       },
     });
 
+    const revisionVersions = openStockItems.length
+      ? await prisma.workItemRevision.groupBy({
+          by: ["entityId"],
+          where: {
+            workRequestId: Number(id),
+            entityType: "open-stock-sku",
+            entityId: { in: openStockItems.map((item) => String(item.id)) },
+          },
+          _max: { version: true },
+        })
+      : [];
+    const versionByEntityId = new Map(
+      revisionVersions.map((revision) => [
+        revision.entityId,
+        revision._max.version ?? 1,
+      ])
+    );
+
     const data = openStockItems.map((s) => ({
       ...s,
       createdAt: s.createdAt.toISOString(),
@@ -29,6 +47,7 @@ export async function GET(
         offSaleDate: c.offSaleDate?.toISOString() ?? null,
         savingsAmount: c.savingsAmount.toString(),
       })),
+      currentVersion: versionByEntityId.get(String(s.id)) ?? 1,
     }));
 
     if (!openStockItems) {

@@ -78,6 +78,15 @@ export async function PUT(
       const sku = cleanText(body?.sku);
       const notes = cleanNullableText(body?.notes);
       const pdpWorkRequest = cleanNullableText(body?.pdpWorkRequest);
+      const imageSkusUS = cleanNullableText(body?.imageSkusUS);
+      const imageHeroPathUS = cleanNullableText(body?.imageHeroPathUS);
+      const imageGlamourPathsUS = cleanNullableText(body?.imageGlamourPathsUS);
+      const imageSkusCA = cleanNullableText(body?.imageSkusCA);
+      const imageHeroPathCA = cleanNullableText(body?.imageHeroPathCA);
+      const imageGlamourPathsCA = cleanNullableText(body?.imageGlamourPathsCA);
+      const labelInfoUS = cleanNullableText(body?.labelInfoUS);
+      const labelPackagingPathUS = cleanNullableText(body?.labelPackagingPathUS);
+      const labelPackagingPathCA = cleanNullableText(body?.labelPackagingPathCA);
       const stamp = body?.stamp === null || STAMPS.has(body?.stamp) ? body.stamp : undefined;
       const offSaleMessage =
         body?.offSaleMessage === null || OFF_SALE_MESSAGES.has(body?.offSaleMessage)
@@ -90,6 +99,15 @@ export async function PUT(
           ...(sku ? { sku } : {}),
           ...(notes !== undefined ? { notes } : {}),
           ...(pdpWorkRequest !== undefined ? { pdpWorkRequest } : {}),
+          ...(imageSkusUS !== undefined ? { imageSkusUS } : {}),
+          ...(imageHeroPathUS !== undefined ? { imageHeroPathUS } : {}),
+          ...(imageGlamourPathsUS !== undefined ? { imageGlamourPathsUS } : {}),
+          ...(imageSkusCA !== undefined ? { imageSkusCA } : {}),
+          ...(imageHeroPathCA !== undefined ? { imageHeroPathCA } : {}),
+          ...(imageGlamourPathsCA !== undefined ? { imageGlamourPathsCA } : {}),
+          ...(labelInfoUS !== undefined ? { labelInfoUS } : {}),
+          ...(labelPackagingPathUS !== undefined ? { labelPackagingPathUS } : {}),
+          ...(labelPackagingPathCA !== undefined ? { labelPackagingPathCA } : {}),
           ...(stamp !== undefined ? { stamp: stamp as Stamp | null } : {}),
           ...(offSaleMessage !== undefined
             ? { offSaleMessage: offSaleMessage as OffSaleMessage | null }

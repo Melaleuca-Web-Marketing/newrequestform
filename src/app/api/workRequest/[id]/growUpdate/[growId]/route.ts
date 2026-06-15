@@ -232,3 +232,75 @@ export async function PUT(
     );
   }
 }
+
+export async function DELETE(
+  _req: Request,
+  { params }: { params: Promise<{ id: string; growId: string }> }
+) {
+  try {
+    const { id, growId } = await params;
+    const workRequestId = Number(id);
+    const growUpdateId = Number(growId);
+    if (!Number.isFinite(workRequestId) || !Number.isFinite(growUpdateId)) {
+      return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+    }
+
+    const existing = await prisma.growUpdate.findFirst({
+      where: { id: growUpdateId, workRequestId },
+      select: {
+        id: true,
+        banners: { select: { id: true } },
+        workRequest: { select: { submissionStatus: true } },
+      },
+    });
+
+    if (!existing) {
+      return NextResponse.json({ error: "GROW update not found" }, { status: 404 });
+    }
+
+    if (
+      existing.workRequest.submissionStatus === "SUBMITTED" ||
+      existing.workRequest.submissionStatus === "PENDING_AUTOMATION"
+    ) {
+      return NextResponse.json(
+        { error: "Submitted work requests cannot remove GROW updates as drafts." },
+        { status: 409 }
+      );
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.workItemRevision.deleteMany({
+        where: {
+          workRequestId,
+          entityType: "grow-update",
+          entityId: String(growUpdateId),
+        },
+      });
+
+      await tx.growUpdate.delete({
+        where: { id: growUpdateId },
+      });
+
+      await logWorkRequestActivity(
+        {
+          workRequestId,
+          action: "work-item.removed",
+          entityType: "grow-update",
+          entityId: growUpdateId,
+          title: "GROW update draft removed",
+          description: `Removed draft with ${existing.banners.length} banner slots.`,
+          metadata: { bannerCount: existing.banners.length },
+        },
+        tx
+      );
+    });
+
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("Delete GROW update error:", error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Server error" },
+      { status: 500 }
+    );
+  }
+}

@@ -1,0 +1,338 @@
+import { sanitizeRichTextHtml } from "@/lib/richText";
+
+export type AdoWorkItemSummary = {
+  type: string;
+  summary: string;
+  data: unknown;
+};
+
+type Row = [label: string, value: unknown];
+
+export function renderSubmittedWorkItemsHtml(workItems: AdoWorkItemSummary[]) {
+  if (workItems.length === 0) {
+    return "<p>No work items were included with this request.</p>";
+  }
+
+  return [
+    "<h3>Submitted Work Items</h3>",
+    "<ol>",
+    ...workItems.map((item) => [
+      "<li>",
+      `<p><strong>${escapeHtml(item.summary)}</strong></p>`,
+      renderWorkItemDataHtml(item.type, item.data),
+      "</li>",
+    ].join("")),
+    "</ol>",
+  ].join("");
+}
+
+export function renderRevisionSnapshotHtml(entityType: string, snapshot: unknown) {
+  const title = formatEntityType(entityType);
+  return [
+    `<p><strong>${escapeHtml(title)} details</strong></p>`,
+    renderWorkItemDataHtml(entityType, snapshot),
+  ].join("");
+}
+
+function renderWorkItemDataHtml(type: string, data: unknown): string {
+  const record = asRecord(data);
+  if (!record) return "";
+
+  switch (type) {
+    case "open-stock-sku":
+      return renderOpenStockHtml(record);
+    case "email-campaign":
+      return renderEmailCampaignHtml(record);
+    case "general-web-request":
+      return renderGeneralWebHtml(record);
+    case "grow-update":
+      return renderGrowUpdateHtml(record);
+    case "coupon-promo":
+    case "coupon-promo-workbook":
+    case "upload-promo":
+      return renderPromoHtml(record);
+    case "request-details":
+      return renderRequestDetailsHtml(record);
+    default:
+      return renderGenericRecordHtml(record);
+  }
+}
+
+function renderOpenStockHtml(data: Record<string, unknown>) {
+  const content = asArray(data.content);
+  const rows = renderRows([
+    ["SKU", data.sku],
+    ["Stamp", data.stamp],
+    ["Off Sale Messaging", data.offSaleMessage],
+    ["PDP Build Request", data.pdpWorkRequest],
+    ["Recommended SKUs", listText(data.recommendedProducts)],
+    ["Accessory SKUs", listText(data.accessories)],
+    ["Notes", data.notes],
+  ]);
+
+  const markets = content.length
+    ? [
+        "<p><strong>Market content</strong></p>",
+        "<ul>",
+        ...content.map((entry) => {
+          const market = asRecord(entry) ?? {};
+          const longDescription = htmlText(market.longDescription);
+          return [
+            "<li>",
+            `<p><strong>${escapeHtml(readString(market.culture) || "Market")}</strong></p>`,
+            renderRows([
+              ["Product Title", market.productName],
+              ["Short Description", market.shortDescription],
+              ["Savings Amount", market.savingsAmount],
+              ["On Sale Start", dateText(market.onSaleDate)],
+              ["On Sale End", dateText(market.offSaleDate)],
+              ["Unit of Measure", joinText([market.unitOfMeasureValue, market.unitOfMeasureTitle], " ")],
+            ]),
+            longDescription
+              ? `<p><strong>Text Long Description:</strong></p><div>${longDescription}</div>`
+              : "",
+            "</li>",
+          ].join("");
+        }),
+        "</ul>",
+      ].join("")
+    : "";
+
+  return rows + markets;
+}
+
+function renderEmailCampaignHtml(data: Record<string, unknown>) {
+  return [
+    renderRows([
+      ["Email Name", data.emailName],
+      ["Subject", data.subject],
+      ["Send Date", dateText(data.sendDate)],
+      ["Department Billed", data.deptBilled],
+      ["Send List", data.sendList],
+      ["Send From", data.sendFrom],
+      ["Markets", listText(data.markets)],
+      ["Cultures", listText(data.cultures)],
+      ["Preheader", data.preheader],
+      ["Body Copy", data.bodyCopy],
+    ]),
+    renderAssets(data.assets),
+  ].join("");
+}
+
+function renderGeneralWebHtml(data: Record<string, unknown>) {
+  const details = htmlText(data.detailsHtml) || escapeHtml(readString(data.detailsText) || "");
+  return [
+    renderRows([
+      ["Title", data.title],
+      ["Image Paths", listText(data.imagePaths)],
+    ]),
+    details ? `<p><strong>Details:</strong></p><div>${details}</div>` : "",
+    renderAttachments(data.attachments),
+  ].join("");
+}
+
+function renderGrowUpdateHtml(data: Record<string, unknown>) {
+  const banners = asArray(data.banners);
+  return [
+    renderRows([
+      ["Go-live Start", dateText(data.goLiveStart)],
+      ["Go-live End", dateText(data.goLiveEnd)],
+      ["Design Link", linkHtml(data.designLink)],
+      ["Notes", data.notes],
+      ["Banner Slots", banners.length ? String(banners.length) : null],
+    ]),
+    banners.length
+      ? [
+          "<p><strong>Banner slots</strong></p>",
+          "<ul>",
+          ...banners.map((entry) => {
+            const banner = asRecord(entry) ?? {};
+            const text = asRecord(banner.text);
+            return [
+              "<li>",
+              `<strong>${escapeHtml(readString(banner.slotKey) || "Banner")}</strong>`,
+              renderRows([
+                ["Page", banner.page],
+                ["Position", banner.position],
+                ["CTA", banner.ctaLabel],
+                ["Link", linkHtml(banner.linkDirection)],
+                ["Image", banner.imageInfo || banner.imagePath],
+                ["Text", text ? Object.entries(text).map(([locale, value]) => `${locale}: ${readString(value) || ""}`).join("; ") : null],
+              ]),
+              "</li>",
+            ].join("");
+          }),
+          "</ul>",
+        ].join("")
+      : "",
+  ].join("");
+}
+
+function renderPromoHtml(data: Record<string, unknown>) {
+  return renderRows([
+    ["Coupon Code", data.couponCode],
+    ["File", data.fileName],
+    ["Kind", data.kind],
+    ["Download", linkHtml(data.downloadUrl)],
+    ["Markets", summarizeArray(data.markets)],
+    ["Cultures", summarizeArray(data.cultures)],
+    ["Uploaded", dateText(data.uploadedAt)],
+  ]);
+}
+
+function renderRequestDetailsHtml(data: Record<string, unknown>) {
+  const notesHtml = htmlText(data.notesHtml) || htmlText(data.notes);
+  return [
+    renderRows([
+      ["Title", data.title],
+      ["Requester", joinText([data.requesterName, data.requesterEmail], " ")],
+      ["Country", data.country],
+      ["Department", data.department],
+      ["Channel", data.channel],
+      ["Due Date", dateText(data.dueDate)],
+    ]),
+    notesHtml ? `<p><strong>Description:</strong></p><div>${notesHtml}</div>` : "",
+  ].join("");
+}
+
+function renderGenericRecordHtml(data: Record<string, unknown>) {
+  return renderRows(
+    Object.entries(data)
+      .filter(([, value]) => value !== null && value !== undefined && typeof value !== "object")
+      .slice(0, 12) as Row[]
+  );
+}
+
+function renderRows(rows: Row[]) {
+  const items = rows
+    .map(([label, rawValue]) => {
+      const value = renderValue(rawValue);
+      if (!value) return "";
+      return `<li><strong>${escapeHtml(label)}:</strong> ${value}</li>`;
+    })
+    .filter(Boolean);
+
+  return items.length ? `<ul>${items.join("")}</ul>` : "";
+}
+
+function renderAssets(value: unknown) {
+  const assets = asArray(value);
+  if (!assets.length) return "";
+  return [
+    "<p><strong>Assets</strong></p>",
+    "<ul>",
+    ...assets.map((asset) => {
+      const record = asRecord(asset) ?? {};
+      return `<li>${escapeHtml(joinText([record.imagePath, record.linkTo], " | ") || "Asset")}</li>`;
+    }),
+    "</ul>",
+  ].join("");
+}
+
+function renderAttachments(value: unknown) {
+  const attachments = asArray(value);
+  if (!attachments.length) return "";
+  return [
+    "<p><strong>Attachments</strong></p>",
+    "<ul>",
+    ...attachments.map((attachment) => {
+      const record = asRecord(attachment) ?? {};
+      const fileName = readString(record.fileName) || "Attachment";
+      const downloadUrl = readString(record.downloadUrl);
+      return `<li>${downloadUrl ? `<a href="${escapeHtml(downloadUrl)}">${escapeHtml(fileName)}</a>` : escapeHtml(fileName)}</li>`;
+    }),
+    "</ul>",
+  ].join("");
+}
+
+function renderValue(value: unknown) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return "";
+    if (/^https?:\/\//i.test(trimmed)) return linkHtml(trimmed);
+    return escapeHtml(trimmed);
+  }
+  if (typeof value === "number" || typeof value === "boolean") return escapeHtml(String(value));
+  return "";
+}
+
+function htmlText(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  return sanitizeRichTextHtml(value);
+}
+
+function linkHtml(value: unknown) {
+  const href = readString(value);
+  if (!href) return "";
+  if (!/^https?:\/\//i.test(href)) return escapeHtml(href);
+  return `<a href="${escapeHtml(href)}">${escapeHtml(href)}</a>`;
+}
+
+function listText(value: unknown) {
+  const values = asArray(value)
+    .map((item) => readString(item))
+    .filter((item): item is string => Boolean(item));
+  return values.join(", ");
+}
+
+function summarizeArray(value: unknown) {
+  const values = asArray(value);
+  if (!values.length) return "";
+  return values
+    .map((item) => {
+      if (typeof item === "string") return item;
+      const record = asRecord(item);
+      if (!record) return "";
+      return Object.values(record)
+        .map((entry) => readString(entry))
+        .filter(Boolean)
+        .join(" - ");
+    })
+    .filter(Boolean)
+    .join("; ");
+}
+
+function dateText(value: unknown) {
+  const text = readString(value);
+  if (!text) return "";
+  return text.slice(0, 10);
+}
+
+function joinText(values: unknown[], separator: string) {
+  return values
+    .map((value) => readString(value))
+    .filter(Boolean)
+    .join(separator);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function readString(value: unknown) {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+function formatEntityType(entityType: string) {
+  return entityType
+    .split("-")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}

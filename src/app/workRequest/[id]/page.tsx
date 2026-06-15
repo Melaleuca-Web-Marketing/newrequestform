@@ -61,9 +61,26 @@ export default async function WorkRequestPage({ params }: PageProps) {
         content: true,
       },
     })
-    .then(
-      (items) =>
-        items.map((s) => ({
+    .then(async (items) => {
+      const revisionVersions = items.length
+        ? await prisma.workItemRevision.groupBy({
+            by: ["entityId"],
+            where: {
+              workRequestId,
+              entityType: "open-stock-sku",
+              entityId: { in: items.map((item) => String(item.id)) },
+            },
+            _max: { version: true },
+          })
+        : [];
+      const versionByEntityId = new Map(
+        revisionVersions.map((revision) => [
+          revision.entityId,
+          revision._max.version ?? 1,
+        ])
+      );
+
+      return items.map((s) => ({
           ...s,
           createdAt: s.createdAt.toISOString(),
           updatedAt: s.updatedAt.toISOString(),
@@ -74,8 +91,9 @@ export default async function WorkRequestPage({ params }: PageProps) {
             savingsAmount: c.savingsAmount.toString(),
           })),
           history: [],
-        })) as unknown as OpenStockDTO[]
-    );
+          currentVersion: versionByEntityId.get(String(s.id)) ?? 1,
+        })) as unknown as OpenStockDTO[];
+    });
 
   const couponsPromise = prisma.coupon
     .findMany({

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useRef, useState, useCallback } from "react";
+import { Fragment, useEffect, useRef, useState, useCallback, type ReactNode } from "react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -45,6 +45,7 @@ import {
   History,
   Dot,
   X,
+  Trash2,
   Globe2,
   Paperclip,
   type LucideIcon,
@@ -222,6 +223,7 @@ type SubmissionReadiness = {
     promoUploads: number;
     emailRequests: number;
     generalWebRequests: number;
+    growUpdates: number;
     total: number;
   };
 };
@@ -277,6 +279,15 @@ type DiffRow = {
   type: "added" | "removed" | "changed";
 };
 
+type GrowUpdateApiSummary = {
+  id: number;
+  createdAt: string;
+  updatedAt: string;
+  banners?: Array<{
+    content?: Record<string, unknown>;
+  }>;
+};
+
 export type GrowUpdateSummary = {
   id: number;
   createdAt: string;
@@ -284,6 +295,53 @@ export type GrowUpdateSummary = {
   bannerCount: number;
   filledCount: number;
 };
+
+type OpenStockVersionCultureForm = {
+  culture: string;
+  productName: string;
+  shortDescription: string;
+  longDescription: string;
+  savingsAmount: string;
+  onSaleDate: string;
+  offSaleDate: string;
+  unitOfMeasureTitle: string;
+  unitOfMeasureValue: string;
+};
+
+type OpenStockVersionForm = {
+  sku: string;
+  notes: string;
+  stamp: string;
+  offSaleMessage: string;
+  pdpWorkRequest: string;
+  recommendedProducts: string;
+  accessories: string;
+  imageSkusUS: string;
+  imageHeroPathUS: string;
+  imageGlamourPathsUS: string;
+  imageSkusCA: string;
+  imageHeroPathCA: string;
+  imageGlamourPathsCA: string;
+  labelInfoUS: string;
+  labelPackagingPathUS: string;
+  labelPackagingPathCA: string;
+  content: OpenStockVersionCultureForm[];
+  changeReason: string;
+};
+
+const OPEN_STOCK_CULTURE_OPTIONS = [
+  "enUS",
+  "esUS",
+  "enCA",
+  "frCA",
+  "esMX",
+  "enGB",
+  "enIE",
+  "nlNL",
+  "deDE",
+  "plPL",
+  "ltLT",
+];
 
 export type WorkRequestPageInitialData = {
   request: WorkRequestDetailData;
@@ -339,7 +397,7 @@ export default function WorkRequestPageClient({
   const [generalWebRequests, setGeneralWebRequests] = useState<GeneralWebRequestData[]>(
     initialData.generalWebRequests
   );
-  const [growUpdates] = useState<GrowUpdateSummary[]>(initialData.growUpdates);
+  const [growUpdates, setGrowUpdates] = useState<GrowUpdateSummary[]>(initialData.growUpdates);
   const [emailRequest, setEmailRequest] = useState<EmailRequestData | null>(
     initialData.emailRequest
   );
@@ -387,12 +445,30 @@ export default function WorkRequestPageClient({
       fetch(`/api/workRequest/${id}/coupons`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/promotions`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/generalWeb`).then((r) => r.json()),
+      fetch(`/api/workRequest/${id}/growUpdate`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/emailRequest`).then((r) => r.json()),
-    ]).then(([skus, coups, promos, generalWeb, email]) => {
+    ]).then(([skus, coups, promos, generalWeb, growItems, email]) => {
       setSkuData(skus ?? []);
       setCoupons(Array.isArray(coups) ? coups : []);
       setPromoUploads(Array.isArray(promos) ? promos : []);
       setGeneralWebRequests(Array.isArray(generalWeb) ? generalWeb : []);
+      if (Array.isArray(growItems)) {
+        setGrowUpdates(
+          (growItems as GrowUpdateApiSummary[]).map((item) => ({
+            id: item.id,
+            createdAt: item.createdAt,
+            updatedAt: item.updatedAt,
+            bannerCount: Array.isArray(item.banners) ? item.banners.length : 0,
+            filledCount: Array.isArray(item.banners)
+              ? item.banners.filter((banner) =>
+                  Object.values(banner.content ?? {}).some(
+                    (value) => typeof value === "string" && value.trim()
+                  )
+                ).length
+              : 0,
+          }))
+        );
+      }
       setEmailRequest(email ?? null);
     });
   }, [id]);
@@ -432,6 +508,59 @@ export default function WorkRequestPageClient({
   const setupStepsVisible = !isHandoffState;
   const adoUpdatesEnabled = displaySubmissionStatus === "SUBMITTED";
   const adoUpdateNeeded = adoUpdatesEnabled && revisionSyncSummary.pendingCount > 0;
+
+  const removeGrowUpdateDraft = useCallback(async (growUpdateId: number) => {
+    const confirmed = window.confirm(
+      "Remove this GROW Update draft from the Work Request? This cannot be undone."
+    );
+    if (!confirmed) return;
+
+    try {
+      const response = await fetch(`/api/workRequest/${id}/growUpdate/${growUpdateId}`, {
+        method: "DELETE",
+      });
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          typeof result.error === "string" ? result.error : "Unable to remove GROW Update draft."
+        );
+      }
+
+      setGrowUpdates((current) => current.filter((item) => item.id !== growUpdateId));
+      setSubmissionReadiness((current) => {
+        const nextGrowCount = Math.max(0, current.itemCounts.growUpdates - 1);
+        const nextTotal = Math.max(0, current.itemCounts.total - 1);
+        const errors = current.errors.filter(
+          (error) => error !== "Add at least one work item before submitting."
+        );
+        if (nextTotal === 0) {
+          errors.push("Add at least one work item before submitting.");
+        }
+
+        return {
+          ...current,
+          isReady: nextTotal > 0 && errors.length === 0,
+          errors,
+          itemCounts: {
+            ...current.itemCounts,
+            growUpdates: nextGrowCount,
+            total: nextTotal,
+          },
+        };
+      });
+      setDisplaySubmissionStatus((current) =>
+        current === "READY_TO_SUBMIT" && submissionReadiness.itemCounts.total <= 1
+          ? "DRAFT"
+          : current
+      );
+      refetchActivities();
+      refetchRevisionSyncSummary();
+      toast.success("GROW Update draft removed.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to remove GROW Update draft.");
+    }
+  }, [id, refetchActivities, refetchRevisionSyncSummary, submissionReadiness.itemCounts.total]);
 
   const submitWorkRequest = useCallback(async () => {
     setSubmitting(true);
@@ -866,10 +995,9 @@ export default function WorkRequestPageClient({
                 <WorkItemSection label="GROW Updates" icon={TrendingUp} count={growUpdates.length}>
                   <div className="flex flex-col gap-2">
                     {growUpdates.map((grow) => (
-                      <Link
+                      <div
                         key={grow.id}
-                        href={`/workItems/growUpdate/${grow.id}?requestId=${id}`}
-                        className="flex items-center justify-between gap-3 rounded-md border bg-card px-4 py-3 text-sm transition-colors hover:border-primaryCol/50 hover:bg-muted/30"
+                        className="flex flex-col gap-3 rounded-md border bg-card px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
                       >
                         <div>
                           <p className="font-medium">GROW Update #{grow.id}</p>
@@ -877,11 +1005,27 @@ export default function WorkRequestPageClient({
                             {grow.filledCount} of {grow.bannerCount} slots filled
                           </p>
                         </div>
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-primaryCol">
-                          Open editor
-                          <ChevronRight className="h-3.5 w-3.5" />
-                        </span>
-                      </Link>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button asChild variant="outline" size="sm">
+                            <Link href={`/workItems/growUpdate/${grow.id}?requestId=${id}`}>
+                              Open editor
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            </Link>
+                          </Button>
+                          {!isHandoffState && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="text-destructive hover:text-destructive"
+                              onClick={() => removeGrowUpdateDraft(grow.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Remove draft
+                            </Button>
+                          )}
+                        </div>
+                      </div>
                     ))}
                   </div>
                 </WorkItemSection>
@@ -1366,6 +1510,7 @@ function ReviewSubmitPanel({
         <SummaryCount label="Uploads" value={readiness.itemCounts.promoUploads} />
         <SummaryCount label="Email" value={readiness.itemCounts.emailRequests} />
         <SummaryCount label="General Web" value={readiness.itemCounts.generalWebRequests} />
+        <SummaryCount label="GROW" value={readiness.itemCounts.growUpdates} />
       </div>
 
       {!readiness.isReady && (
@@ -2035,13 +2180,24 @@ function OpenStockEditList({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
   const [savingId, setSavingId] = useState<number | null>(null);
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<OpenStockVersionForm>({
     sku: "",
     notes: "",
     stamp: "",
     offSaleMessage: "",
+    pdpWorkRequest: "",
     recommendedProducts: "",
     accessories: "",
+    imageSkusUS: "",
+    imageHeroPathUS: "",
+    imageGlamourPathsUS: "",
+    imageSkusCA: "",
+    imageHeroPathCA: "",
+    imageGlamourPathsCA: "",
+    labelInfoUS: "",
+    labelPackagingPathUS: "",
+    labelPackagingPathCA: "",
+    content: [],
     changeReason: "",
   });
 
@@ -2052,10 +2208,69 @@ function OpenStockEditList({
       notes: item.notes ?? "",
       stamp: item.stamp ?? "",
       offSaleMessage: item.offSaleMessage ?? "",
+      pdpWorkRequest: item.pdpWorkRequest ?? "",
       recommendedProducts: item.recommendedProducts.map((entry) => entry.recommendedSku).join(", "),
       accessories: item.accessories.map((entry) => entry.accessorySku).join(", "),
+      imageSkusUS: item.imageSkusUS ?? "",
+      imageHeroPathUS: item.imageHeroPathUS ?? "",
+      imageGlamourPathsUS: item.imageGlamourPathsUS ?? "",
+      imageSkusCA: item.imageSkusCA ?? "",
+      imageHeroPathCA: item.imageHeroPathCA ?? "",
+      imageGlamourPathsCA: item.imageGlamourPathsCA ?? "",
+      labelInfoUS: item.labelInfoUS ?? "",
+      labelPackagingPathUS: item.labelPackagingPathUS ?? "",
+      labelPackagingPathCA: item.labelPackagingPathCA ?? "",
+      content: item.content.length
+        ? item.content.map((content) => ({
+            culture: content.culture,
+            productName: content.productName ?? "",
+            shortDescription: content.shortDescription ?? "",
+            longDescription: content.longDescription ?? "",
+            savingsAmount: content.savingsAmount ?? "",
+            onSaleDate: toDateInputValue(content.onSaleDate),
+            offSaleDate: toDateInputValue(content.offSaleDate),
+            unitOfMeasureTitle: content.unitOfMeasureTitle ?? "",
+            unitOfMeasureValue: content.unitOfMeasureValue ?? "",
+          }))
+        : [createOpenStockCultureForm("enUS")],
       changeReason: "",
     });
+  }
+
+  function updateField<K extends keyof OpenStockVersionForm>(
+    field: K,
+    value: OpenStockVersionForm[K]
+  ) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  function updateCulture(culture: string, patch: Partial<OpenStockVersionCultureForm>) {
+    setForm((current) => ({
+      ...current,
+      content: current.content.map((entry) =>
+        entry.culture === culture ? { ...entry, ...patch } : entry
+      ),
+    }));
+  }
+
+  function addCulture() {
+    const existing = new Set(form.content.map((entry) => entry.culture));
+    const nextCulture = OPEN_STOCK_CULTURE_OPTIONS.find((culture) => !existing.has(culture));
+    if (!nextCulture) return;
+    setForm((current) => ({
+      ...current,
+      content: [...current.content, createOpenStockCultureForm(nextCulture)],
+    }));
+  }
+
+  function removeCulture(culture: string) {
+    setForm((current) => ({
+      ...current,
+      content:
+        current.content.length > 1
+          ? current.content.filter((entry) => entry.culture !== culture)
+          : current.content,
+    }));
   }
 
   async function save(item: OpenStockDTO) {
@@ -2069,8 +2284,29 @@ function OpenStockEditList({
           notes: form.notes,
           stamp: form.stamp || null,
           offSaleMessage: form.offSaleMessage || null,
+          pdpWorkRequest: form.pdpWorkRequest,
           recommendedProducts: form.recommendedProducts.split(",").map((value) => value.trim()).filter(Boolean),
           accessories: form.accessories.split(",").map((value) => value.trim()).filter(Boolean),
+          imageSkusUS: form.imageSkusUS,
+          imageHeroPathUS: form.imageHeroPathUS,
+          imageGlamourPathsUS: form.imageGlamourPathsUS,
+          imageSkusCA: form.imageSkusCA,
+          imageHeroPathCA: form.imageHeroPathCA,
+          imageGlamourPathsCA: form.imageGlamourPathsCA,
+          labelInfoUS: form.labelInfoUS,
+          labelPackagingPathUS: form.labelPackagingPathUS,
+          labelPackagingPathCA: form.labelPackagingPathCA,
+          content: form.content.map((content) => ({
+            culture: content.culture,
+            productName: content.productName,
+            shortDescription: content.shortDescription,
+            longDescription: content.longDescription,
+            savingsAmount: content.savingsAmount,
+            onSaleDate: content.onSaleDate || null,
+            offSaleDate: content.offSaleDate || null,
+            unitOfMeasureTitle: content.unitOfMeasureTitle,
+            unitOfMeasureValue: content.unitOfMeasureValue,
+          })),
           changeReason: form.changeReason,
         }),
       });
@@ -2093,7 +2329,7 @@ function OpenStockEditList({
         const saving = savingId === item.id;
         const productName = item.content[0]?.productName || "Untitled product";
         const cultures = item.content.map((content) => content.culture);
-        const currentVersion = item.history?.length + 1 || 1;
+        const currentVersion = item.currentVersion ?? (item.history?.length ?? 0) + 1;
 
         return (
           <div
@@ -2170,54 +2406,278 @@ function OpenStockEditList({
               <div className="border-t bg-muted/10 px-4 py-4">
                 <div className="mb-3 flex items-start justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold">Create a new version</div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Save changes here to preserve the current values in version history.
+                    <div className="text-base font-semibold">Create a new version</div>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Update any part of this SKU. Saving creates a version snapshot and keeps prior values available for comparison or restore.
                     </p>
                   </div>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm">
-                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">SKU</span>
-                  <Input value={form.sku} onChange={(event) => setForm((current) => ({ ...current, sku: event.target.value }))} />
-                </label>
-                <label className="block text-sm">
-                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Stamp</span>
-                  <select value={form.stamp} onChange={(event) => setForm((current) => ({ ...current, stamp: event.target.value }))} className="h-9 w-full rounded-md border bg-background px-3 text-sm">
-                    <option value="">None</option>
-                    <option value="NEW">New</option>
-                    <option value="LIMITED_TIME">Limited Time</option>
-                  </select>
-                </label>
-                <label className="block text-sm">
-                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Off Sale Messaging</span>
-                  <select value={form.offSaleMessage} onChange={(event) => setForm((current) => ({ ...current, offSaleMessage: event.target.value }))} className="h-9 w-full rounded-md border bg-background px-3 text-sm">
-                    <option value="">None</option>
-                    <option value="NOT_AVAILABLE">Not Available</option>
-                    <option value="LIMITED_TIME">Limited Time</option>
-                  </select>
-                </label>
-                <label className="block text-sm sm:col-span-2">
-                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Recommended SKUs</span>
-                  <Input value={form.recommendedProducts} onChange={(event) => setForm((current) => ({ ...current, recommendedProducts: event.target.value }))} />
-                </label>
-                <label className="block text-sm sm:col-span-2">
-                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Accessory SKUs</span>
-                  <Input value={form.accessories} onChange={(event) => setForm((current) => ({ ...current, accessories: event.target.value }))} />
-                </label>
-                <label className="block text-sm sm:col-span-2">
-                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notes</span>
-                  <Textarea value={form.notes} onChange={(event) => setForm((current) => ({ ...current, notes: event.target.value }))} />
-                </label>
-                <div className="sm:col-span-2">
-                  <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
+
+                <div className="space-y-4">
+                  <VersionEditorSection
+                    title="Core SKU details"
+                    description="Fields that apply across every market for this Open Stock SKU."
+                  >
+                    <div className="grid gap-3 lg:grid-cols-3">
+                      <VersionTextField
+                        label="SKU Number"
+                        value={form.sku}
+                        onChange={(value) => updateField("sku", value)}
+                      />
+                      <VersionSelectField
+                        label="Stamp"
+                        value={form.stamp}
+                        onChange={(value) => updateField("stamp", value)}
+                        options={[
+                          ["", "None"],
+                          ["NEW", "New"],
+                          ["LIMITED_TIME", "Limited Time"],
+                        ]}
+                      />
+                      <VersionSelectField
+                        label="Off Sale Messaging"
+                        value={form.offSaleMessage}
+                        onChange={(value) => updateField("offSaleMessage", value)}
+                        options={[
+                          ["", "None"],
+                          ["NOT_AVAILABLE", "Not Available"],
+                          ["LIMITED_TIME", "Limited Time"],
+                        ]}
+                      />
+                      <VersionTextField
+                        label="PDP Build Request"
+                        value={form.pdpWorkRequest}
+                        onChange={(value) => updateField("pdpWorkRequest", value)}
+                        className="lg:col-span-3"
+                      />
+                    </div>
+                  </VersionEditorSection>
+
+                  <VersionEditorSection
+                    title="Market content"
+                    description="Localized product title, description, pricing, availability, and unit of measure."
+                    action={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={addCulture}
+                        disabled={form.content.length >= OPEN_STOCK_CULTURE_OPTIONS.length}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add market
+                      </Button>
+                    }
+                  >
+                    <div className="space-y-3">
+                      {form.content.map((content) => (
+                        <div key={content.culture} className="rounded-lg border bg-background p-4">
+                          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                              <div className="font-semibold">{formatCultureCode(content.culture)}</div>
+                              <p className="text-xs text-muted-foreground">
+                                Versioned content for this market.
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="w-fit text-destructive hover:text-destructive"
+                              disabled={form.content.length <= 1}
+                              onClick={() => removeCulture(content.culture)}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Remove market
+                            </Button>
+                          </div>
+
+                          <div className="grid gap-3 lg:grid-cols-2">
+                            <VersionTextField
+                              label="Product Title"
+                              value={content.productName}
+                              onChange={(value) => updateCulture(content.culture, { productName: value })}
+                            />
+                            <VersionTextField
+                              label="Savings Amount"
+                              value={content.savingsAmount}
+                              onChange={(value) => updateCulture(content.culture, { savingsAmount: value })}
+                            />
+                            <label className="block text-sm lg:col-span-2">
+                              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                Short Description
+                              </span>
+                              <Textarea
+                                value={content.shortDescription}
+                                onChange={(event) =>
+                                  updateCulture(content.culture, { shortDescription: event.target.value })
+                                }
+                                className="min-h-20"
+                              />
+                            </label>
+                            <div className="lg:col-span-2">
+                              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                Text Long Description
+                              </span>
+                              <RichTextEditor
+                                value={content.longDescription}
+                                onChange={(value) =>
+                                  updateCulture(content.culture, { longDescription: value })
+                                }
+                                placeholder="Product detail copy for this market..."
+                              />
+                            </div>
+                            <VersionTextField
+                              label="On Sale Start"
+                              type="date"
+                              value={content.onSaleDate}
+                              onChange={(value) => updateCulture(content.culture, { onSaleDate: value })}
+                            />
+                            <VersionTextField
+                              label="On Sale End"
+                              type="date"
+                              value={content.offSaleDate}
+                              onChange={(value) => updateCulture(content.culture, { offSaleDate: value })}
+                            />
+                            <VersionTextField
+                              label="Unit of Measure Label"
+                              value={content.unitOfMeasureTitle}
+                              onChange={(value) =>
+                                updateCulture(content.culture, { unitOfMeasureTitle: value })
+                              }
+                            />
+                            <VersionTextField
+                              label="Unit of Measure Value"
+                              value={content.unitOfMeasureValue}
+                              onChange={(value) =>
+                                updateCulture(content.culture, { unitOfMeasureValue: value })
+                              }
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </VersionEditorSection>
+
+                  <VersionEditorSection
+                    title="Related SKUs"
+                    description="Comma-separated SKU lists for PDP recommendations and accessories."
+                  >
+                    <div className="grid gap-3 lg:grid-cols-2">
+                      <VersionTextField
+                        label="Recommended SKUs"
+                        value={form.recommendedProducts}
+                        onChange={(value) => updateField("recommendedProducts", value)}
+                        placeholder="116, 6601"
+                      />
+                      <VersionTextField
+                        label="Accessory SKUs"
+                        value={form.accessories}
+                        onChange={(value) => updateField("accessories", value)}
+                        placeholder="6565, 7001"
+                      />
+                    </div>
+                  </VersionEditorSection>
+
+                  <VersionEditorSection
+                    title="Production assets"
+                    description="Image and label sourcing paths used by the build team."
+                  >
+                    <div className="grid gap-3 lg:grid-cols-2">
+                      <VersionTextField
+                        label="US Image SKUs"
+                        value={form.imageSkusUS}
+                        onChange={(value) => updateField("imageSkusUS", value)}
+                      />
+                      <VersionTextField
+                        label="US Hero Image Path"
+                        value={form.imageHeroPathUS}
+                        onChange={(value) => updateField("imageHeroPathUS", value)}
+                      />
+                      <label className="block text-sm lg:col-span-2">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          US Glamour Image Paths
+                        </span>
+                        <Textarea
+                          value={form.imageGlamourPathsUS}
+                          onChange={(event) => updateField("imageGlamourPathsUS", event.target.value)}
+                          className="min-h-20 font-mono text-xs"
+                        />
+                      </label>
+                      <VersionTextField
+                        label="CA Image SKUs"
+                        value={form.imageSkusCA}
+                        onChange={(value) => updateField("imageSkusCA", value)}
+                      />
+                      <VersionTextField
+                        label="CA Hero Image Path"
+                        value={form.imageHeroPathCA}
+                        onChange={(value) => updateField("imageHeroPathCA", value)}
+                      />
+                      <label className="block text-sm lg:col-span-2">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          CA Glamour Image Paths
+                        </span>
+                        <Textarea
+                          value={form.imageGlamourPathsCA}
+                          onChange={(event) => updateField("imageGlamourPathsCA", event.target.value)}
+                          className="min-h-20 font-mono text-xs"
+                        />
+                      </label>
+                      <VersionTextField
+                        label="Label Info"
+                        value={form.labelInfoUS}
+                        onChange={(value) => updateField("labelInfoUS", value)}
+                      />
+                      <VersionTextField
+                        label="US Label Packaging Path"
+                        value={form.labelPackagingPathUS}
+                        onChange={(value) => updateField("labelPackagingPathUS", value)}
+                      />
+                      <VersionTextField
+                        label="CA Label Packaging Path"
+                        value={form.labelPackagingPathCA}
+                        onChange={(value) => updateField("labelPackagingPathCA", value)}
+                      />
+                    </div>
+                  </VersionEditorSection>
+
+                  <VersionEditorSection
+                    title="Version notes"
+                    description="Notes are part of the SKU content. Change reason explains why this version was created."
+                  >
+                    <label className="block text-sm">
+                      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Notes
+                      </span>
+                      <Textarea
+                        value={form.notes}
+                        onChange={(event) => updateField("notes", event.target.value)}
+                        className="min-h-24"
+                      />
+                    </label>
+                    <div className="mt-3">
+                      <ChangeReasonField
+                        value={form.changeReason}
+                        onChange={(value) => updateField("changeReason", value)}
+                      />
+                    </div>
+                  </VersionEditorSection>
+
+                  <div className="sticky bottom-0 z-10 -mx-4 flex flex-col gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs text-muted-foreground">
+                      Saving creates version {currentVersion + 1} for this Open Stock SKU.
+                    </p>
+                    <Button
+                      type="button"
+                      className="bg-primaryCol text-white"
+                      disabled={saving}
+                      onClick={() => save(item)}
+                    >
+                      Save new version
+                    </Button>
+                  </div>
                 </div>
-                <div className="sm:col-span-2">
-                  <Button type="button" className="bg-primaryCol text-white" disabled={saving} onClick={() => save(item)}>
-                    Save version
-                  </Button>
-                </div>
-              </div>
               </div>
             )}
           </div>
@@ -2225,6 +2685,113 @@ function OpenStockEditList({
       })}
     </div>
   );
+}
+
+function VersionEditorSection({
+  title,
+  description,
+  action,
+  children,
+}: {
+  title: string;
+  description?: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-lg border bg-card px-4 py-4">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h5 className="text-sm font-semibold">{title}</h5>
+          {description && (
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
+          )}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function VersionTextField({
+  label,
+  value,
+  onChange,
+  type = "text",
+  placeholder,
+  className,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: string;
+  placeholder?: string;
+  className?: string;
+}) {
+  return (
+    <label className={cn("block text-sm", className)}>
+      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {label}
+      </span>
+      <Input
+        type={type}
+        value={value}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function VersionSelectField({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: Array<[string, string]>;
+}) {
+  return (
+    <label className="block text-sm">
+      <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {label}
+      </span>
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+      >
+        {options.map(([optionValue, optionLabel]) => (
+          <option key={optionValue || "empty"} value={optionValue}>
+            {optionLabel}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function createOpenStockCultureForm(culture: string): OpenStockVersionCultureForm {
+  return {
+    culture,
+    productName: "",
+    shortDescription: "",
+    longDescription: "",
+    savingsAmount: "",
+    onSaleDate: "",
+    offSaleDate: "",
+    unitOfMeasureTitle: "",
+    unitOfMeasureValue: "",
+  };
+}
+
+function toDateInputValue(value: string | null | undefined) {
+  if (!value) return "";
+  return value.slice(0, 10);
 }
 
 function OpenStockSummaryCell({
@@ -2255,7 +2822,10 @@ function formatOpenStockStatus(status: string) {
 }
 
 function formatCultureCode(value: string) {
-  return CULTURE_LABELS[value as CultureCode] ?? value;
+  const hyphenated = value.replace(/^([a-z]{2})([A-Z]{2})$/, (_, language, region) =>
+    `${language}-${region}`
+  );
+  return CULTURE_LABELS[hyphenated as CultureCode] ?? value;
 }
 
 function CouponsTable({

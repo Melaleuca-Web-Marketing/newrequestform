@@ -92,4 +92,5 @@ export type OpenStockDTO = Omit<
     }
   >;
   history: OSWithRels["OpenStockSKUHistory"];
+  currentVersion?: number;
 };

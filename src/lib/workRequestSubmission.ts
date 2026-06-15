@@ -5,6 +5,10 @@ import {
   richTextToPlainText,
   sanitizeRichTextHtml,
 } from "@/lib/richText";
+import {
+  renderSubmittedWorkItemsHtml,
+  type AdoWorkItemSummary,
+} from "@/lib/adoWorkItemHtml";
 
 export type SubmissionReadiness = {
   isReady: boolean;
@@ -58,6 +62,8 @@ export type SubmissionPayload = {
     data: unknown;
   }>;
 };
+
+type SubmissionWorkItem = SubmissionPayload["workItems"][number];
 
 export type WorkRequestSubmissionData = NonNullable<
   Awaited<ReturnType<typeof loadWorkRequestForSubmission>>
@@ -221,6 +227,146 @@ export function buildSubmissionPayload(
   const dueDate = request.dueDate?.toISOString() ?? null;
   const adoDueDate = dueDate?.slice(0, 10) ?? null;
   const requestTypes = getSubmissionRequestTypes(request);
+  const workItems: SubmissionWorkItem[] = [
+    ...openStockItems.map((sku) => ({
+      type: "open-stock-sku" as const,
+      summary: `Open Stock SKU ${sku.sku}`,
+      data: {
+        sku: sku.sku,
+        stamp: sku.stamp,
+        offSaleMessage: sku.offSaleMessage,
+        pdpWorkRequest: sku.pdpWorkRequest,
+        notes: sku.notes,
+        content: sku.content.map((culture) => ({
+          culture: culture.culture,
+          productName: culture.productName,
+          shortDescription: culture.shortDescription,
+          longDescription: culture.longDescription,
+          savingsAmount: culture.savingsAmount.toString(),
+          onSaleDate: culture.onSaleDate?.toISOString() ?? null,
+          offSaleDate: culture.offSaleDate?.toISOString() ?? null,
+          unitOfMeasureTitle: culture.unitOfMeasureTitle,
+          unitOfMeasureValue: culture.unitOfMeasureValue,
+        })),
+        accessories: sku.accessories.map((item) => item.accessorySku),
+        recommendedProducts: sku.recommendedProducts.map((item) => item.recommendedSku),
+      },
+    })),
+    ...request.coupons.map((coupon) => ({
+      type: "coupon-promo" as const,
+      summary: `Coupon / Promo ${coupon.couponCode}`,
+      data: {
+        couponCode: coupon.couponCode,
+        cultures: coupon.cultures.map((culture) => ({
+          cultureCode: culture.cultureCode,
+          name: culture.name,
+          shortDescription: culture.shortDescription,
+        })),
+        markets: coupon.markets.map((market) => ({
+          market: market.market,
+          savings: market.savings?.toString() ?? null,
+          currency: market.currency,
+        })),
+      },
+    })),
+    ...couponWorkbookUploads.map((upload) => ({
+      type: "coupon-promo" as const,
+      summary: `Coupon / Promo workbook ${upload.fileName}`,
+      data: {
+        kind: upload.kind,
+        fileName: upload.fileName,
+        mimeType: upload.mimeType,
+        sizeBytes: upload.sizeBytes,
+        downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/promotions/${upload.id}/download`,
+        uploadedAt: upload.uploadedAt.toISOString(),
+      },
+    })),
+    ...incrementalPromoUploads.map((upload) => ({
+      type: "upload-promo" as const,
+      summary: `Incremental promo upload ${upload.fileName}`,
+      data: {
+        kind: upload.kind,
+        fileName: upload.fileName,
+        mimeType: upload.mimeType,
+        sizeBytes: upload.sizeBytes,
+        downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/promotions/${upload.id}/download`,
+        uploadedAt: upload.uploadedAt.toISOString(),
+      },
+    })),
+    ...(request.emailRequest
+      ? [
+          {
+            type: "email-campaign" as const,
+            summary: `Email Campaign ${request.emailRequest.emailName}`,
+            data: {
+              emailName: request.emailRequest.emailName,
+              sendDate: request.emailRequest.sendDate?.toISOString() ?? null,
+              subject: request.emailRequest.subject,
+              preheader: request.emailRequest.preheader,
+              bodyCopy: request.emailRequest.bodyCopy,
+              deptBilled: request.emailRequest.deptBilled,
+              sendList: request.emailRequest.sendList,
+              sendFrom: request.emailRequest.sendFrom,
+              markets: request.emailRequest.markets.map((market) => market.market),
+              cultures: request.emailRequest.cultures.map((culture) => culture.cultureCode),
+              assets: request.emailRequest.assets.map((asset) => ({
+                imagePath: asset.imagePath,
+                linkTo: asset.linkTo,
+                orderIndex: asset.orderIndex,
+              })),
+            },
+          },
+        ]
+      : []),
+    ...request.generalWebRequests.map((item) => ({
+      type: "general-web-request" as const,
+      summary: `General Web Request ${item.title}`,
+      data: {
+        title: item.title,
+        detailsHtml: sanitizeRichTextHtml(item.detailsHtml) || null,
+        detailsText: richTextToPlainText(item.detailsHtml) || null,
+        detailsImages: extractRichTextImages(item.detailsHtml),
+        imagePaths: splitLines(item.imagePaths),
+        attachments: item.attachments.map((attachment) => ({
+          id: attachment.id,
+          fileName: attachment.fileName,
+          mimeType: attachment.mimeType,
+          sizeBytes: attachment.sizeBytes,
+          downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/generalWeb/${item.id}/attachments/${attachment.id}/download`,
+          uploadedAt: attachment.uploadedAt.toISOString(),
+        })),
+        createdAt: item.createdAt.toISOString(),
+        updatedAt: item.updatedAt.toISOString(),
+      },
+    })),
+    ...request.growUpdates.map((grow) => ({
+      type: "grow-update" as const,
+      summary: `GROW Update (${grow.banners.length} slots)`,
+      data: {
+        goLiveStart: grow.goLiveStart?.toISOString() ?? null,
+        goLiveEnd: grow.goLiveEnd?.toISOString() ?? null,
+        designLink: grow.designLink,
+        notes: grow.notes,
+        banners: grow.banners
+          .slice()
+          .sort((a, b) => a.position - b.position)
+          .map((banner) => ({
+            page: banner.page,
+            slotKey: banner.slotKey,
+            position: banner.position,
+            size: banner.size,
+            ctaLabel: banner.ctaLabel,
+            linkDirection: banner.linkDirection,
+            imageInfo: banner.imageInfo,
+            imagePath: banner.imagePath,
+            text: Object.fromEntries(
+              banner.content.map((c) => [c.locale, c.text ?? ""])
+            ),
+          })),
+        updatedAt: grow.updatedAt.toISOString(),
+      },
+    })),
+  ];
 
   return {
     requestId: request.id,
@@ -249,152 +395,14 @@ export function buildSubmissionPayload(
       dueDate: adoDueDate,
       sourceUrl,
       notesHtml,
+      workItems,
     }),
     notes: notesText || null,
     notesHtml: notesHtml || null,
     notesText: notesText || null,
     notesImages: extractRichTextImages(request.notes),
     sourceUrl,
-    workItems: [
-      ...openStockItems.map((sku) => ({
-        type: "open-stock-sku" as const,
-        summary: `Open Stock SKU ${sku.sku}`,
-        data: {
-          sku: sku.sku,
-          stamp: sku.stamp,
-          offSaleMessage: sku.offSaleMessage,
-          pdpWorkRequest: sku.pdpWorkRequest,
-          notes: sku.notes,
-          content: sku.content.map((culture) => ({
-            culture: culture.culture,
-            productName: culture.productName,
-            shortDescription: culture.shortDescription,
-            longDescription: culture.longDescription,
-            savingsAmount: culture.savingsAmount.toString(),
-            onSaleDate: culture.onSaleDate?.toISOString() ?? null,
-            offSaleDate: culture.offSaleDate?.toISOString() ?? null,
-            unitOfMeasureTitle: culture.unitOfMeasureTitle,
-            unitOfMeasureValue: culture.unitOfMeasureValue,
-          })),
-          accessories: sku.accessories.map((item) => item.accessorySku),
-          recommendedProducts: sku.recommendedProducts.map((item) => item.recommendedSku),
-        },
-      })),
-      ...request.coupons.map((coupon) => ({
-        type: "coupon-promo" as const,
-        summary: `Coupon / Promo ${coupon.couponCode}`,
-        data: {
-          couponCode: coupon.couponCode,
-          cultures: coupon.cultures.map((culture) => ({
-            cultureCode: culture.cultureCode,
-            name: culture.name,
-            shortDescription: culture.shortDescription,
-          })),
-          markets: coupon.markets.map((market) => ({
-            market: market.market,
-            savings: market.savings?.toString() ?? null,
-            currency: market.currency,
-          })),
-        },
-      })),
-      ...couponWorkbookUploads.map((upload) => ({
-        type: "coupon-promo" as const,
-        summary: `Coupon / Promo workbook ${upload.fileName}`,
-        data: {
-          kind: upload.kind,
-          fileName: upload.fileName,
-          mimeType: upload.mimeType,
-          sizeBytes: upload.sizeBytes,
-          downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/promotions/${upload.id}/download`,
-          uploadedAt: upload.uploadedAt.toISOString(),
-        },
-      })),
-      ...incrementalPromoUploads.map((upload) => ({
-        type: "upload-promo" as const,
-        summary: `Incremental promo upload ${upload.fileName}`,
-        data: {
-          kind: upload.kind,
-          fileName: upload.fileName,
-          mimeType: upload.mimeType,
-          sizeBytes: upload.sizeBytes,
-          downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/promotions/${upload.id}/download`,
-          uploadedAt: upload.uploadedAt.toISOString(),
-        },
-      })),
-      ...(request.emailRequest
-        ? [
-            {
-              type: "email-campaign" as const,
-              summary: `Email Campaign ${request.emailRequest.emailName}`,
-              data: {
-                emailName: request.emailRequest.emailName,
-                sendDate: request.emailRequest.sendDate?.toISOString() ?? null,
-                subject: request.emailRequest.subject,
-                preheader: request.emailRequest.preheader,
-                bodyCopy: request.emailRequest.bodyCopy,
-                deptBilled: request.emailRequest.deptBilled,
-                sendList: request.emailRequest.sendList,
-                sendFrom: request.emailRequest.sendFrom,
-                markets: request.emailRequest.markets.map((market) => market.market),
-                cultures: request.emailRequest.cultures.map((culture) => culture.cultureCode),
-                assets: request.emailRequest.assets.map((asset) => ({
-                  imagePath: asset.imagePath,
-                  linkTo: asset.linkTo,
-                  orderIndex: asset.orderIndex,
-                })),
-              },
-            },
-          ]
-        : []),
-      ...request.generalWebRequests.map((item) => ({
-        type: "general-web-request" as const,
-        summary: `General Web Request ${item.title}`,
-        data: {
-          title: item.title,
-          detailsHtml: sanitizeRichTextHtml(item.detailsHtml) || null,
-          detailsText: richTextToPlainText(item.detailsHtml) || null,
-          detailsImages: extractRichTextImages(item.detailsHtml),
-          imagePaths: splitLines(item.imagePaths),
-          attachments: item.attachments.map((attachment) => ({
-            id: attachment.id,
-            fileName: attachment.fileName,
-            mimeType: attachment.mimeType,
-            sizeBytes: attachment.sizeBytes,
-            downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/generalWeb/${item.id}/attachments/${attachment.id}/download`,
-            uploadedAt: attachment.uploadedAt.toISOString(),
-          })),
-          createdAt: item.createdAt.toISOString(),
-          updatedAt: item.updatedAt.toISOString(),
-        },
-      })),
-      ...request.growUpdates.map((grow) => ({
-        type: "grow-update" as const,
-        summary: `GROW Update (${grow.banners.length} slots)`,
-        data: {
-          goLiveStart: grow.goLiveStart?.toISOString() ?? null,
-          goLiveEnd: grow.goLiveEnd?.toISOString() ?? null,
-          designLink: grow.designLink,
-          notes: grow.notes,
-          banners: grow.banners
-            .slice()
-            .sort((a, b) => a.position - b.position)
-            .map((banner) => ({
-              page: banner.page,
-              slotKey: banner.slotKey,
-              position: banner.position,
-              size: banner.size,
-              ctaLabel: banner.ctaLabel,
-              linkDirection: banner.linkDirection,
-              imageInfo: banner.imageInfo,
-              imagePath: banner.imagePath,
-              text: Object.fromEntries(
-                banner.content.map((c) => [c.locale, c.text ?? ""])
-              ),
-            })),
-          updatedAt: grow.updatedAt.toISOString(),
-        },
-      })),
-    ],
+    workItems,
   };
 }
 
@@ -457,6 +465,7 @@ function buildAdoDescriptionHtml({
   dueDate,
   sourceUrl,
   notesHtml,
+  workItems,
 }: {
   requestId: number;
   requesterName: string | null;
@@ -464,6 +473,7 @@ function buildAdoDescriptionHtml({
   dueDate: string | null;
   sourceUrl: string;
   notesHtml: string;
+  workItems: AdoWorkItemSummary[];
 }) {
   const requester = [requesterName, requesterEmail ? `&lt;${escapeHtml(requesterEmail)}&gt;` : null]
     .filter(Boolean)
@@ -475,6 +485,7 @@ function buildAdoDescriptionHtml({
     `<p><strong>Source request:</strong> <a href="${escapeHtml(sourceUrl)}">Open request in app</a></p>`,
     `<p><strong>Request ID:</strong> ${requestId}</p>`,
     notesHtml ? `<hr />${notesHtml}` : "",
+    `<hr />${renderSubmittedWorkItemsHtml(workItems)}`,
   ]
     .filter(Boolean)
     .join("");

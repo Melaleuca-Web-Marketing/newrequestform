@@ -1,8 +1,16 @@
 "use client";
 
 import * as React from "react";
+import { ExternalLink, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { buildGrowPreviewHtml, type GrowPreviewBanner } from "./growPreviewHtml";
 import { findSlot, type GrowPageKey } from "@/lib/grow/slotTemplate";
+
+type PreviewLinkClick = {
+  href: string;
+  label: string;
+  isSamePage: boolean;
+};
 
 export default function GrowPreviewPane({
   page,
@@ -18,6 +26,7 @@ export default function GrowPreviewPane({
   pauseHeroAutoplay?: boolean;
 }) {
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
+  const [previewLink, setPreviewLink] = React.useState<PreviewLinkClick | null>(null);
 
   const html = React.useMemo(
     () => buildGrowPreviewHtml({ page, locale, banners }),
@@ -54,10 +63,66 @@ export default function GrowPreviewPane({
     postHeroAutoplayPause(Boolean(pauseHeroAutoplay));
   }, [pauseHeroAutoplay]);
 
+  React.useEffect(() => {
+    function handlePreviewMessage(event: MessageEvent) {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      if (!event.data || event.data.type !== "previewLinkClick") return;
+
+      const href = typeof event.data.href === "string" ? event.data.href : "";
+      if (!href) return;
+
+      setPreviewLink({
+        href,
+        label: typeof event.data.label === "string" ? event.data.label : "Link",
+        isSamePage: Boolean(event.data.isSamePage),
+      });
+    }
+
+    window.addEventListener("message", handlePreviewMessage);
+    return () => window.removeEventListener("message", handlePreviewMessage);
+  }, []);
+
+  function openPreviewLink() {
+    if (!previewLink || previewLink.isSamePage) return;
+    window.open(previewLink.href, "_blank", "noopener,noreferrer");
+  }
+
   return (
     <aside className="mt-2 min-w-0 lg:sticky lg:top-4 lg:mt-0 lg:self-start">
-      <div className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        Live Preview
+      <div className="mb-2 flex items-center justify-between gap-3 px-1">
+        <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Live Preview
+        </div>
+        {previewLink && (
+          <div className="flex min-w-0 items-center gap-2 rounded-md border bg-background px-2 py-1 text-xs shadow-sm">
+            <span className="min-w-0 truncate text-muted-foreground">
+              {previewLink.isSamePage ? "Jumped to" : "Link"}:{" "}
+              <span className="font-medium text-foreground">{previewLink.href}</span>
+            </span>
+            {!previewLink.isSamePage && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 gap-1 px-2 text-xs"
+                onClick={openPreviewLink}
+              >
+                <ExternalLink className="h-3 w-3" />
+                Open
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6"
+              aria-label="Dismiss preview link"
+              onClick={() => setPreviewLink(null)}
+            >
+              <X className="h-3 w-3" />
+            </Button>
+          </div>
+        )}
       </div>
       <iframe
         ref={iframeRef}

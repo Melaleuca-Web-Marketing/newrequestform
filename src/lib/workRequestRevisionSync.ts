@@ -5,6 +5,7 @@ import {
   richTextToPlainText,
   sanitizeRichTextHtml,
 } from "@/lib/richText";
+import { renderRevisionSnapshotHtml } from "@/lib/adoWorkItemHtml";
 
 type RevisionSyncClient = Prisma.TransactionClient | typeof prisma;
 
@@ -130,9 +131,18 @@ export function buildRevisionSyncPayload({
 }) {
   const appBaseUrl = sourceUrl.replace(/\/workRequest\/\d+$/, "");
   const startDate = formatAdoDate(workRequest.dueDate);
+  const discussionComment = buildRevisionDiscussion(revisions);
+  const adoUpdateCommentHtml = buildRevisionUpdateCommentHtml({
+    title: workRequest.title,
+    requestId: workRequest.id,
+    appBaseUrl,
+    sourceUrl,
+    revisions,
+  });
 
   return {
     eventType: "work-request.revision",
+    operation: "update",
     requestId: workRequest.id,
     title: workRequest.title,
     requester: {
@@ -153,14 +163,15 @@ export function buildRevisionSyncPayload({
     adoWorkRequestId: workRequest.adoWorkRequestId ?? workRequest.adoRequest,
     adoWorkRequestUrl: workRequest.adoWorkRequestUrl,
     sourceUrl,
+    adoUpdateCommentHtml,
     adoDescriptionHtml: buildRevisionDescriptionHtml({
       title: workRequest.title,
       requesterName: workRequest.requesterName,
       requesterEmail: workRequest.requesterEmail,
       sourceUrl,
-      discussionComment: buildRevisionDiscussion(revisions),
+      discussionComment,
     }),
-    discussionComment: buildRevisionDiscussion(revisions),
+    discussionComment,
     revisions: revisions.map((revision) => ({
       revisionId: revision.id,
       entityType: revision.entityType,
@@ -262,6 +273,54 @@ export async function markRevisionsSyncFailed({
       })
     )
   );
+}
+
+function buildRevisionUpdateCommentHtml({
+  title,
+  requestId,
+  appBaseUrl,
+  sourceUrl,
+  revisions,
+}: {
+  title: string | null;
+  requestId: number;
+  appBaseUrl: string;
+  sourceUrl: string;
+  revisions: RevisionSyncItem[];
+}) {
+  const items = revisions
+    .map((revision) => {
+      const label = formatEntityType(revision.entityType);
+      const action =
+        revision.version === 1
+          ? `${label} #${revision.entityId} added as Version 1`
+          : `${label} #${revision.entityId} saved as Version ${revision.version}`;
+      const reason = revision.changeReason?.trim();
+      const snapshot = buildRevisionSnapshotForPayload({
+        revision,
+        requestId,
+        appBaseUrl,
+      });
+
+      return [
+        `<li>`,
+        `<strong>${escapeHtml(action)}</strong>`,
+        reason ? `<br /><span>Reason: ${escapeHtml(reason)}</span>` : "",
+        `<br /><span>Created: ${escapeHtml(revision.createdAt.toISOString())}</span>`,
+        renderRevisionSnapshotHtml(revision.entityType, snapshot),
+        `</li>`,
+      ].join("");
+    })
+    .join("");
+
+  return [
+    `<h3>Request form update submitted</h3>`,
+    `<p><strong>Request:</strong> ${escapeHtml(title || "Untitled request")}</p>`,
+    `<p><strong>Source:</strong> <a href="${escapeHtml(sourceUrl)}">Open request in app</a></p>`,
+    `<p><strong>Updated versions:</strong> ${revisions.length}</p>`,
+    `<hr />`,
+    `<ul>${items}</ul>`,
+  ].join("");
 }
 
 function parseSnapshot(value: string) {

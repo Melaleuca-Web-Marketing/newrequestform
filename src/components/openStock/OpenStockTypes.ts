@@ -1,18 +1,36 @@
 import z from "zod";
 import type { Prisma } from "@prisma/client";
-import { Stamp, OffSaleMessage, Culture } from "@prisma/client";
 
 const MARKET_CULTURES = ["enUS", "enCA", "esMX"] as const;
+export const CULTURE_VALUES = [
+  "enUS",
+  "esUS",
+  "enCA",
+  "frCA",
+  "esMX",
+  "enGB",
+  "enIE",
+  "nlNL",
+  "deDE",
+  "plPL",
+  "ltLT",
+] as const;
+export const STAMP_VALUES = ["NONE", "NEW", "LIMITED_TIME"] as const;
+export const OFF_SALE_MESSAGE_VALUES = ["NOT_AVAILABLE", "LIMITED_TIME"] as const;
+
+export type Culture = (typeof CULTURE_VALUES)[number];
+export type Stamp = (typeof STAMP_VALUES)[number];
+export type OffSaleMessage = (typeof OFF_SALE_MESSAGE_VALUES)[number];
 
 export const OpenStockSKUFormSchema = z.object({
   cultures: z
-    .nativeEnum(Culture)
+    .enum(CULTURE_VALUES)
     .array()
     .min(1, "At least one culture must be selected"),
   skuNumber: z.string().min(1, "SKU Number is required"),
   productName: z.string().min(1, "Product Name is required"),
-  stamp: z.nativeEnum(Stamp).optional(),
-  offSaleMessage: z.nativeEnum(OffSaleMessage).optional(),
+  stamp: z.enum(STAMP_VALUES).optional(),
+  offSaleMessage: z.enum(OFF_SALE_MESSAGE_VALUES).optional(),
   shortDescriptionenUS: z.string().min(1, "Short description is required"),
   shortDescriptionenCA: z.string().optional(),
   longDescription: z.string().min(1, "Text Long Description is required"),

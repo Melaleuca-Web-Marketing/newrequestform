@@ -18,8 +18,10 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { DropdownMenuItem } from "@radix-ui/react-dropdown-menu";
-import { SubmissionStatus } from "@prisma/client";
 import { toTitleCase } from "@/lib/textUtils";
+
+const SUBMISSION_STATUS_VALUES = ["NEW", "IN_PROGRESS", "READY", "BLOCKED", "COMPLETE"] as const;
+type SubmissionStatus = (typeof SUBMISSION_STATUS_VALUES)[number];
 
 export const openStockColumns: ColumnDef<OpenStockDTO>[] = [
   {
@@ -68,7 +70,7 @@ export const openStockColumns: ColumnDef<OpenStockDTO>[] = [
             {toTitleCase(row.original.status)}
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            {Object.keys(SubmissionStatus).map((status) => (
+            {SUBMISSION_STATUS_VALUES.map((status) => (
               <DropdownMenuItem key={status}>
                 <Button
                   variant={"ghost"}

@@ -4,7 +4,6 @@ import Image from "next/image";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Stamp, OffSaleMessage } from "@prisma/client";
 import { Card } from "../ui/card";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -30,7 +29,14 @@ import {
 } from "../ui/alert-dialog";
 import { useForm, SubmitHandler, SubmitErrorHandler, Controller, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { OpenStockSKUFormSchema, OpenStockSKUFormData } from "./OpenStockTypes";
+import {
+  OFF_SALE_MESSAGE_VALUES,
+  OpenStockSKUFormSchema,
+  OpenStockSKUFormData,
+  STAMP_VALUES,
+  type OffSaleMessage,
+  type Stamp,
+} from "./OpenStockTypes";
 import { toTitleCase } from "@/lib/textUtils";
 import { DatePicker } from "@/components/ui/datepicker";
 import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
@@ -1236,7 +1242,7 @@ export default function OpenStockSKUForm({
                     <SelectValue placeholder="None" />
                   </SelectTrigger>
                   <SelectContent>
-                    {Object.values(Stamp).map((s) => (
+                    {STAMP_VALUES.map((s) => (
                       <SelectItem key={s} value={s}>{toTitleCase(s)}</SelectItem>
                     ))}
                   </SelectContent>
@@ -1258,7 +1264,7 @@ export default function OpenStockSKUForm({
                     <SelectValue placeholder="None" />
                   </SelectTrigger>
                   <SelectContent>
-                    {Object.values(OffSaleMessage).map((m) => (
+                    {OFF_SALE_MESSAGE_VALUES.map((m) => (
                       <SelectItem key={m} value={m}>{toTitleCase(m)}</SelectItem>
                     ))}
                   </SelectContent>

@@ -3,7 +3,27 @@
 import { useMemo, useState, type FocusEvent } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Check, Loader2, Plus, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  FileText,
+  Home,
+  Image as ImageIcon,
+  Languages,
+  LayoutDashboard,
+  Link2,
+  Loader2,
+  PanelTop,
+  Plus,
+  Rows3,
+  ShieldCheck,
+  Trash2,
+  Video,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,9 +34,11 @@ import {
   GROW_LOCALES,
   GROW_PAGES,
   GROW_UPDATE_CENTER_SECTIONS,
+  findSlot,
   slotsForPage,
   updateCenterSectionForSlot,
   type GrowPageKey,
+  type GrowSlot,
   type GrowUpdateCenterSection,
 } from "@/lib/grow/slotTemplate";
 import type { GrowUpdateDTO, GrowBannerDTO } from "@/lib/grow/growUpdateData";
@@ -24,6 +46,74 @@ import GrowPreviewPane from "./GrowPreviewPane";
 
 const DETAILS_MARKER = "<!-- GROW_DETAILS -->";
 const UPDATE_CENTER_HERO_SLOT = "video-player";
+
+type GrowQaSeverity = "error" | "warning" | "info";
+
+type GrowQaFinding = {
+  severity: GrowQaSeverity;
+  title: string;
+  detail: string;
+  page?: GrowPageKey;
+  slotKey?: string;
+  locale?: string;
+};
+
+type GrowQaResult = {
+  findings: GrowQaFinding[];
+  counts: Record<GrowQaSeverity, number>;
+};
+
+const PAGE_DETAILS: Record<
+  GrowPageKey,
+  { eyebrow: string; title: string; description: string; icon: typeof Home }
+> = {
+  HOME: {
+    eyebrow: "GROW Home Page",
+    title: "Homepage banners and cards",
+    description: "Edit the top banner, hero carousel, monthly incentive cards, and homepage promo tiles.",
+    icon: Home,
+  },
+  UPDATE_CENTER: {
+    eyebrow: "Update Center",
+    title: "Monthly update content",
+    description: "Manage the video header and reusable content blocks grouped by Promotions, Business Updates, and Product Updates.",
+    icon: FileText,
+  },
+};
+
+const HOME_EDITOR_SECTIONS = [
+  {
+    id: "top",
+    title: "Top Banner",
+    description: "Slim sitewide message above the hero carousel.",
+    icon: PanelTop,
+    matches: (slot: GrowSlot) => slot.slotKey === "top-banner",
+  },
+  {
+    id: "hero",
+    title: "Hero Carousel",
+    description: "Primary carousel slides. Focusing a slide pauses preview autoplay.",
+    icon: Video,
+    matches: (slot: GrowSlot) => slot.slotKey.startsWith("hero-"),
+  },
+  {
+    id: "monthly",
+    title: "Monthly Incentives",
+    description: "Three variable promo cards shown below the dashboard row.",
+    icon: Rows3,
+    matches: (slot: GrowSlot) => slot.slotKey.startsWith("monthly-incentives"),
+  },
+  {
+    id: "dashboard",
+    title: "Dashboard Tiles",
+    description: "Additional homepage content tiles and links.",
+    icon: LayoutDashboard,
+    matches: (slot: GrowSlot) =>
+      slot.slotKey !== "top-banner" &&
+      !slot.slotKey.startsWith("hero-") &&
+      !slot.slotKey.startsWith("monthly-incentives"),
+  },
+];
 
 function splitDetailsContent(value: string) {
   const index = value.indexOf(DETAILS_MARKER);
@@ -60,6 +150,194 @@ function sortedUpdateCenterBlocks(banners: GrowBannerDTO[]) {
     .filter((banner) => banner.slotKey !== UPDATE_CENTER_HERO_SLOT)
     .filter((banner) => banner.isVisible !== false)
     .sort((a, b) => orderForBanner(a) - orderForBanner(b));
+}
+
+function plainText(value: string | null | undefined) {
+  return (value ?? "")
+    .replace(new RegExp(DETAILS_MARKER, "g"), " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function hasValue(value: string | null | undefined) {
+  return Boolean((value ?? "").trim());
+}
+
+function hasUrlLikeValue(value: string | null | undefined) {
+  const trimmed = (value ?? "").trim();
+  return /^https?:\/\//i.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("#");
+}
+
+function bannerDisplayName(banner: GrowBannerDTO) {
+  return findSlot(banner.slotKey)?.label ?? (banner.slotKey.startsWith("custom-") ? "Custom block" : banner.slotKey);
+}
+
+function evaluateGrowQa({
+  banners,
+  meta,
+}: {
+  banners: GrowBannerDTO[];
+  meta: { goLiveStart: string; goLiveEnd: string; designLink: string; notes: string };
+}): GrowQaResult {
+  const findings: GrowQaFinding[] = [];
+  const activeBanners = banners.filter((banner) => banner.isVisible !== false);
+
+  if (!meta.goLiveStart) {
+    findings.push({
+      severity: "error",
+      title: "Go-live start is missing",
+      detail: "Add a start date so the implementation team knows when this content should appear.",
+    });
+  }
+
+  if (!meta.goLiveEnd) {
+    findings.push({
+      severity: "warning",
+      title: "Go-live end is missing",
+      detail: "If this update is temporary, add an end date. Leave it blank only when the content is ongoing.",
+    });
+  }
+
+  if (meta.goLiveStart && meta.goLiveEnd && meta.goLiveEnd < meta.goLiveStart) {
+    findings.push({
+      severity: "error",
+      title: "Go-live end is before the start date",
+      detail: "Adjust the date range before handing this request off.",
+    });
+  }
+
+  if (!hasValue(meta.designLink)) {
+    findings.push({
+      severity: "info",
+      title: "Design link is empty",
+      detail: "Add a Figma, DAM, SharePoint, or ticket link if creative reference exists.",
+    });
+  } else if (!hasUrlLikeValue(meta.designLink)) {
+    findings.push({
+      severity: "warning",
+      title: "Design link may not be clickable",
+      detail: "Use a full URL, root-relative path, or anchor link.",
+    });
+  }
+
+  for (const banner of activeBanners) {
+    const slot = findSlot(banner.slotKey);
+    const label = bannerDisplayName(banner);
+    const isImageSlot = Boolean(slot?.image || banner.page === "UPDATE_CENTER");
+    const enUsText = plainText(banner.content["en-US"]);
+    const currentLocalesWithText = GROW_LOCALES.filter((localeItem) =>
+      plainText(banner.content[localeItem.code])
+    );
+
+    if (banner.page === "HOME" && banner.slotKey === "top-banner" && currentLocalesWithText.length === 0) {
+      findings.push({
+        severity: "info",
+        title: "Top banner is empty",
+        detail: "The preview will show the placeholder top banner slot until copy is added.",
+        page: "HOME",
+        slotKey: banner.slotKey,
+        locale: "en-US",
+      });
+      continue;
+    }
+
+    if (currentLocalesWithText.length === 0) {
+      findings.push({
+        severity: "warning",
+        title: `${label} has no copy`,
+        detail: "Add copy or remove the block if it should not be part of this update.",
+        page: banner.page ?? slot?.page,
+        slotKey: banner.slotKey,
+        locale: "en-US",
+      });
+    }
+
+    if (enUsText) {
+      const missingLocales = GROW_LOCALES.filter((localeItem) => {
+        if (localeItem.code === "en-US") return false;
+        return !plainText(banner.content[localeItem.code]);
+      });
+      if (missingLocales.length > 0) {
+        findings.push({
+          severity: "warning",
+          title: `${label} is missing translations`,
+          detail: `Missing ${missingLocales.map((localeItem) => localeItem.short).join(", ")}.`,
+          page: banner.page ?? slot?.page,
+          slotKey: banner.slotKey,
+          locale: missingLocales[0]?.code,
+        });
+      }
+    }
+
+    if (isImageSlot && !hasValue(banner.imageInfo) && !hasValue(banner.imagePath)) {
+      findings.push({
+        severity: "info",
+        title: `${label} is using placeholder artwork`,
+        detail: "Add an image path or confirm the existing fallback artwork is acceptable.",
+        page: banner.page ?? slot?.page,
+        slotKey: banner.slotKey,
+      });
+    }
+
+    if (hasValue(banner.ctaLabel) && !hasValue(banner.linkDirection)) {
+      findings.push({
+        severity: "warning",
+        title: `${label} has CTA text without a link`,
+        detail: "Add the destination path or remove the CTA label.",
+        page: banner.page ?? slot?.page,
+        slotKey: banner.slotKey,
+      });
+    }
+
+    if (hasValue(banner.linkDirection) && !hasUrlLikeValue(banner.linkDirection)) {
+      findings.push({
+        severity: "warning",
+        title: `${label} link may not be clickable`,
+        detail: "Use a full URL, root-relative path, or anchor link.",
+        page: banner.page ?? slot?.page,
+        slotKey: banner.slotKey,
+      });
+    }
+
+    if (banner.page === "UPDATE_CENTER") {
+      const split = splitDetailsContent(banner.content["en-US"] ?? "");
+      const hasDetails = Boolean(plainText(split.details));
+      if (hasDetails && !hasValue(banner.ctaLabel)) {
+        findings.push({
+          severity: "warning",
+          title: `${label} has expanded Details content without button text`,
+          detail: "Add a Details button label so users know the card expands.",
+          page: "UPDATE_CENTER",
+          slotKey: banner.slotKey,
+        });
+      }
+    }
+  }
+
+  for (const section of GROW_UPDATE_CENTER_SECTIONS) {
+    const blockCount = sortedUpdateCenterBlocks(activeBanners).filter(
+      (banner) => sectionForBanner(banner) === section.id
+    ).length;
+    if (blockCount === 0) {
+      findings.push({
+        severity: "info",
+        title: `${section.label} has no blocks`,
+        detail: "This section will be omitted from the Update Center preview unless a block is added.",
+        page: "UPDATE_CENTER",
+      });
+    }
+  }
+
+  return {
+    findings,
+    counts: {
+      error: findings.filter((finding) => finding.severity === "error").length,
+      warning: findings.filter((finding) => finding.severity === "warning").length,
+      info: findings.filter((finding) => finding.severity === "info").length,
+    },
+  };
 }
 
 export default function GrowEditor({
@@ -102,6 +380,41 @@ export default function GrowEditor({
 
     return grouped;
   }, [banners]);
+
+  const pageCounts = useMemo(
+    () => ({
+      HOME: slotsForPage("HOME").length,
+      UPDATE_CENTER:
+        1 + sortedUpdateCenterBlocks(banners).length,
+    }),
+    [banners]
+  );
+
+  const currentPageDetails = PAGE_DETAILS[page];
+  const CurrentPageIcon = currentPageDetails.icon;
+  const currentLocale = GROW_LOCALES.find((l) => l.code === locale) ?? GROW_LOCALES[0];
+  const qaResult = useMemo(() => evaluateGrowQa({ banners, meta }), [banners, meta]);
+
+  function focusQaFinding(finding: GrowQaFinding) {
+    if (finding.page) setPage(finding.page);
+    if (finding.locale) setLocale(finding.locale);
+    if (finding.slotKey) {
+      setFocusedSlotKey(finding.slotKey);
+      window.setTimeout(() => {
+        const slotControl = document.querySelector(`[data-grow-editor-slot="${finding.slotKey}"]`);
+        slotControl?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 50);
+    }
+  }
+
+  function qaSummaryText() {
+    if (qaResult.findings.length === 0) return "All checks passed.";
+    const parts = [];
+    if (qaResult.counts.error) parts.push(`${qaResult.counts.error} error${qaResult.counts.error === 1 ? "" : "s"}`);
+    if (qaResult.counts.warning) parts.push(`${qaResult.counts.warning} warning${qaResult.counts.warning === 1 ? "" : "s"}`);
+    if (qaResult.counts.info) parts.push(`${qaResult.counts.info} note${qaResult.counts.info === 1 ? "" : "s"}`);
+    return parts.join(", ");
+  }
 
   function patchBanner(slotKey: string, patch: Partial<GrowBannerDTO>) {
     setSaved(false);
@@ -288,28 +601,41 @@ export default function GrowEditor({
     }
   }
 
-  function renderHomeEditor() {
-    return pageBanners.map(({ slot, banner }) => {
+  function renderHomeSlotEditor({ slot, banner }: { slot: GrowSlot; banner?: GrowBannerDTO }) {
       if (!banner) return null;
 
       return (
         <div
           key={slot.slotKey}
-          className="rounded-lg border bg-background p-4"
+          data-grow-editor-slot={slot.slotKey}
+          className="rounded-lg border bg-background p-4 shadow-sm"
           onFocus={() => setFocusedSlotKey(slot.slotKey)}
           onBlur={clearFocusedSlotIfLeavingCard}
         >
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <span className="text-sm font-semibold">{slot.label}</span>
-            {slot.hint && <span className="text-xs text-muted-foreground">{slot.hint}</span>}
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <div>
+              <span className="text-sm font-semibold">{slot.label}</span>
+              {slot.hint && <p className="mt-0.5 text-xs text-muted-foreground">{slot.hint}</p>}
+            </div>
+            <span className="rounded-full border bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+              Pos {slot.position + 1}
+            </span>
+          </div>
+          <div className="mb-1 flex items-center justify-between gap-3">
+            <label className="text-xs font-medium uppercase text-muted-foreground">
+              Banner copy
+            </label>
+            <span className="text-xs text-muted-foreground">
+              {currentLocale.label}
+            </span>
           </div>
           <Textarea
             value={banner.content[locale] ?? ""}
             onChange={(e) => patchText(slot.slotKey, e.target.value)}
-            placeholder={`Text (${GROW_LOCALES.find((l) => l.code === locale)?.label})`}
+            placeholder="Enter copy shown in this slot"
             className="min-h-16 text-sm"
           />
-          <div className="mt-2 grid grid-cols-2 gap-2">
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <Input
               value={banner.size ?? ""}
               onChange={(e) => patchBanner(slot.slotKey, { size: e.target.value })}
@@ -339,6 +665,35 @@ export default function GrowEditor({
           </div>
         </div>
       );
+  }
+
+  function renderHomeEditor() {
+    return HOME_EDITOR_SECTIONS.map((section) => {
+      const sectionSlots = pageBanners.filter(({ slot }) => section.matches(slot));
+      if (sectionSlots.length === 0) return null;
+      const SectionIcon = section.icon;
+
+      return (
+        <section key={section.id} className="rounded-xl border bg-muted/20 p-3">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primaryCol/10 text-primaryCol">
+                <SectionIcon className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="text-base font-semibold">{section.title}</h2>
+                <p className="text-xs text-muted-foreground">{section.description}</p>
+              </div>
+            </div>
+            <span className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
+              {sectionSlots.length} {sectionSlots.length === 1 ? "slot" : "slots"}
+            </span>
+          </div>
+          <div className="flex flex-col gap-3">
+            {sectionSlots.map((slotEntry) => renderHomeSlotEditor(slotEntry))}
+          </div>
+        </section>
+      );
     });
   }
 
@@ -348,6 +703,7 @@ export default function GrowEditor({
     return (
       <div
         key={banner.slotKey}
+        data-grow-editor-slot={banner.slotKey}
         className="rounded-lg border bg-background p-4"
         onFocus={() => setFocusedSlotKey(banner.slotKey)}
         onBlur={clearFocusedSlotIfLeavingCard}
@@ -431,7 +787,7 @@ export default function GrowEditor({
             <RichTextEditor
               value={split.summary}
               onChange={(value) => patchSplitText(banner.slotKey, { summary: value })}
-              placeholder={`Card content (${GROW_LOCALES.find((l) => l.code === locale)?.label})`}
+              placeholder={`Card content (${currentLocale.label})`}
               className="text-sm"
             />
           </div>
@@ -475,6 +831,7 @@ export default function GrowEditor({
       <>
         {updateCenterHero && (
           <div
+            data-grow-editor-slot={updateCenterHero.slotKey}
             className="rounded-lg border bg-background p-4"
             onFocus={() => setFocusedSlotKey(updateCenterHero.slotKey)}
             onBlur={clearFocusedSlotIfLeavingCard}
@@ -486,7 +843,7 @@ export default function GrowEditor({
             <RichTextEditor
               value={updateCenterHero.content[locale] ?? ""}
               onChange={(value) => patchText(updateCenterHero.slotKey, value)}
-              placeholder={`Hero content (${GROW_LOCALES.find((l) => l.code === locale)?.label})`}
+              placeholder={`Hero content (${currentLocale.label})`}
               className="text-sm"
             />
             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -544,6 +901,124 @@ export default function GrowEditor({
     );
   }
 
+  function renderQaPanel() {
+    const severityMeta: Record<
+      GrowQaSeverity,
+      { label: string; icon: typeof AlertCircle; className: string; badgeClassName: string }
+    > = {
+      error: {
+        label: "Errors",
+        icon: AlertCircle,
+        className: "text-destructive",
+        badgeClassName: "border-destructive/20 bg-destructive/10 text-destructive",
+      },
+      warning: {
+        label: "Warnings",
+        icon: AlertTriangle,
+        className: "text-amber-700",
+        badgeClassName: "border-amber-200 bg-amber-50 text-amber-800",
+      },
+      info: {
+        label: "Notes",
+        icon: Link2,
+        className: "text-muted-foreground",
+        badgeClassName: "border-muted bg-muted/40 text-muted-foreground",
+      },
+    };
+
+    return (
+      <section className="mb-4 rounded-xl border bg-background p-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex min-w-0 items-start gap-3">
+            <span
+              className={cn(
+                "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
+                qaResult.counts.error
+                  ? "bg-destructive/10 text-destructive"
+                  : qaResult.counts.warning
+                  ? "bg-amber-50 text-amber-700"
+                  : "bg-primaryCol/10 text-primaryCol"
+              )}
+            >
+              {qaResult.findings.length === 0 ? (
+                <CheckCircle2 className="h-5 w-5" />
+              ) : (
+                <ShieldCheck className="h-5 w-5" />
+              )}
+            </span>
+            <div>
+              <p className="text-xs font-semibold uppercase text-muted-foreground">Quality review</p>
+              <h2 className="text-base font-semibold">{qaSummaryText()}</h2>
+              <p className="text-xs text-muted-foreground">
+                Checks cover schedule, copy, translations, images, links, and Update Center details.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(["error", "warning", "info"] as GrowQaSeverity[]).map((severity) => {
+              const meta = severityMeta[severity];
+              const Icon = meta.icon;
+              return (
+                <span
+                  key={severity}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
+                    meta.badgeClassName
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {qaResult.counts[severity]} {meta.label}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        {qaResult.findings.length > 0 ? (
+          <div className="mt-3 grid gap-2 lg:grid-cols-2">
+            {qaResult.findings.slice(0, 8).map((finding, index) => {
+              const meta = severityMeta[finding.severity];
+              const Icon = meta.icon;
+              const target = finding.slotKey ? bannerDisplayName({ slotKey: finding.slotKey } as GrowBannerDTO) : finding.page;
+
+              return (
+                <button
+                  key={`${finding.title}-${index}`}
+                  type="button"
+                  onClick={() => focusQaFinding(finding)}
+                  className="flex min-w-0 items-start gap-2 rounded-lg border bg-muted/20 p-3 text-left transition-colors hover:border-primaryCol/50 hover:bg-primaryCol/5"
+                >
+                  <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", meta.className)} />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">{finding.title}</span>
+                    <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{finding.detail}</span>
+                    {(target || finding.locale) && (
+                      <span className="mt-2 inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        {finding.slotKey && <ImageIcon className="h-3.5 w-3.5" />}
+                        {target && <span>{target}</span>}
+                        {finding.locale && <span className="rounded-full border bg-background px-1.5 py-0.5">{finding.locale}</span>}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="mt-3 rounded-lg border border-dashed bg-primaryCol/5 p-4 text-sm text-primaryCol">
+            No QA issues found for the current GROW request.
+          </div>
+        )}
+
+        {qaResult.findings.length > 8 && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Showing the first 8 findings. Address these and the list will update automatically.
+          </p>
+        )}
+      </section>
+    );
+  }
+
   return (
     <main className="mx-auto grid min-h-[calc(100vh-57px)] gap-6 px-4 py-4 lg:grid-cols-[minmax(0,1fr)_minmax(380px,1fr)]">
       <div className="flex min-w-0 flex-col">
@@ -551,7 +1026,7 @@ export default function GrowEditor({
           <div>
             <h1 className="text-2xl font-bold">GROW Update</h1>
             <p className="text-sm text-muted-foreground">
-              Fill in each banner slot. Switch locale to edit translations.
+              Choose a content area, edit localized copy, and check the live preview as you work.
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => router.push(`/workRequest/${requestId}`)}>
@@ -559,7 +1034,7 @@ export default function GrowEditor({
           </Button>
         </div>
 
-        <div className="mb-4 grid grid-cols-2 gap-3 rounded-lg border bg-muted/20 p-3">
+        <div className="mb-4 grid gap-3 rounded-xl border bg-muted/20 p-3 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium text-muted-foreground">Go-live start</label>
             <Input
@@ -598,23 +1073,72 @@ export default function GrowEditor({
           </div>
         </div>
 
-        <div className="mb-3 flex flex-wrap items-center gap-3">
-          <div className="flex rounded-lg border bg-background p-1 text-sm">
-            {GROW_PAGES.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => setPage(p.key)}
-                className={cn(
-                  "rounded-md px-3 py-1.5 font-medium transition-colors",
-                  page === p.key ? "bg-primaryCol text-white" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {p.label}
-              </button>
-            ))}
+        {renderQaPanel()}
+
+        <section className="mb-4 rounded-xl border bg-background p-3">
+          <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase text-muted-foreground">
+            <LayoutDashboard className="h-4 w-4" />
+            Content area
           </div>
-          <div className="flex rounded-lg border bg-background p-1 text-xs">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {GROW_PAGES.map((p) => {
+              const pageDetails = PAGE_DETAILS[p.key];
+              const PageIcon = pageDetails.icon;
+              const selected = page === p.key;
+
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => setPage(p.key)}
+                  className={cn(
+                    "flex min-h-28 items-start gap-3 rounded-lg border p-4 text-left transition-colors",
+                    selected
+                      ? "border-primaryCol bg-primaryCol/5 shadow-sm ring-1 ring-primaryCol"
+                      : "bg-muted/20 hover:border-primaryCol/50 hover:bg-muted/30"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
+                      selected ? "bg-primaryCol text-white" : "bg-background text-primaryCol"
+                    )}
+                  >
+                    <PageIcon className="h-5 w-5" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-foreground">{pageDetails.eyebrow}</span>
+                    <span className="mt-1 block text-xs leading-5 text-muted-foreground">
+                      {pageDetails.description}
+                    </span>
+                    <span className="mt-2 inline-flex rounded-full border bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                      {pageCounts[p.key]} editable {p.key === "HOME" ? "slots" : "blocks"}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <div className="mb-4 rounded-xl border bg-background p-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primaryCol/10 text-primaryCol">
+                <CurrentPageIcon className="h-5 w-5" />
+              </span>
+              <div>
+                <p className="text-xs font-semibold uppercase text-primaryCol">{currentPageDetails.eyebrow}</p>
+                <h2 className="text-lg font-semibold">{currentPageDetails.title}</h2>
+                <p className="text-xs text-muted-foreground">{currentPageDetails.description}</p>
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase text-muted-foreground">
+                <Languages className="h-4 w-4" />
+                Locale
+              </span>
+              <div className="flex rounded-lg border bg-background p-1 text-xs">
             {GROW_LOCALES.map((l) => (
               <button
                 key={l.code}
@@ -628,6 +1152,8 @@ export default function GrowEditor({
                 {l.short}
               </button>
             ))}
+              </div>
+            </div>
           </div>
         </div>
 

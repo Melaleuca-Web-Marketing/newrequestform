@@ -128,6 +128,9 @@ model WorkRequest {
   powerAutomateRunId String?
   adoWorkRequestId   String?
   adoWorkRequestUrl  String?
+  adoState           String?
+  adoStateReason     String?
+  adoStateUpdatedAt  DateTime?
   workRequestItems   WorkRequestItem[]
   coupons            Coupon[]
   promoUploads       PromotionUpload[]

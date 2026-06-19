@@ -422,6 +422,29 @@ export function parsePowerAutomateResponse(value: unknown) {
       readString(response.powerAutomateRunId) ??
       readString(response.runId) ??
       readString(response.workflowRunId),
+    adoState: readAdoState(response),
+    adoStateReason: readAdoStateReason(response),
+  };
+}
+
+export function parseAdoStatusResponse(value: unknown) {
+  const response = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+
+  return {
+    adoWorkRequestId:
+      readString(response.adoWorkRequestId) ??
+      readString(response.id) ??
+      readString(response.workItemId),
+    adoWorkRequestUrl:
+      readString(response.adoWorkRequestUrl) ??
+      readString(response.url) ??
+      readString(response.workItemUrl),
+    powerAutomateRunId:
+      readString(response.powerAutomateRunId) ??
+      readString(response.runId) ??
+      readString(response.workflowRunId),
+    adoState: readAdoState(response),
+    adoStateReason: readAdoStateReason(response),
   };
 }
 
@@ -440,6 +463,29 @@ export function buildFailedSubmissionUpdate(error: string): Prisma.WorkRequestUp
 
 function readString(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function readAdoState(response: Record<string, unknown>) {
+  const fields = readRecord(response.fields);
+  return (
+    readString(response.adoState) ??
+    readString(response.state) ??
+    readString(fields?.["System.State"])
+  );
+}
+
+function readAdoStateReason(response: Record<string, unknown>) {
+  const fields = readRecord(response.fields);
+  return (
+    readString(response.adoStateReason) ??
+    readString(response.stateReason) ??
+    readString(response.reason) ??
+    readString(fields?.["System.Reason"])
+  );
+}
+
+function readRecord(value: unknown) {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
 function getSubmissionRequestTypes(request: WorkRequestSubmissionData) {

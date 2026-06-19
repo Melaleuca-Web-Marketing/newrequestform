@@ -185,6 +185,9 @@ export async function POST(
         powerAutomateRunId: parsedResponse.powerAutomateRunId,
         adoWorkRequestId: parsedResponse.adoWorkRequestId,
         adoWorkRequestUrl: parsedResponse.adoWorkRequestUrl,
+        adoState: parsedResponse.adoState,
+        adoStateReason: parsedResponse.adoStateReason,
+        adoStateUpdatedAt: parsedResponse.adoState ? new Date() : null,
         adoRequest: parsedResponse.adoWorkRequestId,
       },
       select: {
@@ -194,6 +197,9 @@ export async function POST(
         powerAutomateRunId: true,
         adoWorkRequestId: true,
         adoWorkRequestUrl: true,
+        adoState: true,
+        adoStateReason: true,
+        adoStateUpdatedAt: true,
       },
     });
 
@@ -209,6 +215,8 @@ export async function POST(
       metadata: {
         adoWorkRequestId: parsedResponse.adoWorkRequestId,
         adoWorkRequestUrl: parsedResponse.adoWorkRequestUrl,
+        adoState: parsedResponse.adoState,
+        adoStateReason: parsedResponse.adoStateReason,
         powerAutomateRunId: parsedResponse.powerAutomateRunId,
       },
     });

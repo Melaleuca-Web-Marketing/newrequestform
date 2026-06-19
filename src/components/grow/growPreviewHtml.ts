@@ -27,6 +27,10 @@ const HOME_ASSETS = {
   headerBg: `${CDN}/cdn-cgi/image/quality=85/na/images/grow-homepage/header/header-bkgd.png`,
   melaleucaLogo: `${CDN}/na/images/header/melaleuca-logo-reverse.svg`,
   growLogo: `${CDN}/na/images/grow-homepage/header/grow-nav-logo.png`,
+  searchIcon: "/grow-search-icon3.png",
+  bellIcon: "/grow-bell-icon.png",
+  accountIcon: "/grow-account-icon.png",
+  enrollIcon: "/grow-enroll-icon.png",
   hero: [
     `${CDN}/cdn-cgi/image/quality=85/na/images/grow-homepage/home/growintro.png`,
     `${CDN}/na/images/grow-homepage/home/202606/carousel-2.jpg`,
@@ -165,10 +169,15 @@ function renderGrowHeader() {
         <img class="melaleuca-logo" src="${HOME_ASSETS.melaleucaLogo}" alt="Melaleuca" />
         <img class="grow-logo-img" src="${HOME_ASSETS.growLogo}" alt="GROW" />
         <div class="header-actions">
-          <span class="header-icon search"></span>
-          <span class="header-icon bell"></span>
-          <span class="header-icon account"></span>
-          <span class="enroll">ENROLL</span>
+          <img class="header-action-img search" src="${HOME_ASSETS.searchIcon}" alt="Search" />
+          <span class="header-icon-wrap bell">
+            <img class="header-action-img" src="${HOME_ASSETS.bellIcon}" alt="Notifications" />
+          </span>
+          <img class="header-action-img account" src="${HOME_ASSETS.accountIcon}" alt="Account" />
+          <span class="enroll">
+            <img class="enroll-icon-img" src="${HOME_ASSETS.enrollIcon}" alt="" />
+            ENROLL
+          </span>
         </div>
       </div>
       <nav class="o-topNavigationCarousel category-nav" aria-label="GROW sections">
@@ -963,43 +972,53 @@ export function buildGrowPreviewHtml({
   .header-actions {
     display:flex;
     align-items:center;
-    gap:28px;
+    gap:24px;
   }
-  .header-icon {
+  .header-action-img {
+    display:block;
+    width:34px;
+    height:34px;
+    object-fit:contain;
+    filter:drop-shadow(0 1px 1px rgba(0,0,0,.16));
+  }
+  .header-action-img.search {
+    width:35px;
+    height:35px;
+  }
+  .header-action-img.account {
+    width:36px;
+    height:36px;
+  }
+  .header-icon-wrap {
     position:relative;
-    display:inline-block;
-    width:28px;
-    height:28px;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
   }
-  .header-icon.search {
-    border:4px solid #fff;
-    border-radius:999px;
-  }
-  .header-icon.search:after {
+  .header-icon-wrap.bell:after {
     content:"";
     position:absolute;
-    right:-7px;
-    bottom:-5px;
-    width:13px;
-    height:4px;
-    border-radius:99px;
-    background:#fff;
-    transform:rotate(45deg);
-  }
-  .header-icon.bell {
-    border:4px solid #fff;
-    border-top-left-radius:14px;
-    border-top-right-radius:14px;
-    border-bottom:0;
-  }
-  .header-icon.account {
+    top:1px;
+    right:2px;
+    width:9px;
+    height:9px;
     border-radius:999px;
-    background:#fff;
+    background:#e8182f;
+    border:2px solid #fff;
   }
   .enroll {
+    display:inline-flex;
+    align-items:center;
+    gap:8px;
     color:#fff;
     font-size:21px;
     font-weight:800;
+  }
+  .enroll-icon-img {
+    display:block;
+    width:30px;
+    height:30px;
+    object-fit:contain;
   }
   .category-nav {
     display:flex;
@@ -1879,6 +1898,23 @@ export function buildGrowPreviewHtml({
     outline-offset:4px;
     box-shadow:0 0 0 7px rgba(205,230,64,.35), 0 2px 10px rgba(0,0,0,.18) !important;
   }
+  .hero-slide.preview-highlight {
+    outline:0 !important;
+    box-shadow:none !important;
+  }
+  .hero-slide.preview-highlight.is-active:before {
+    content:"";
+    position:absolute;
+    inset:0;
+    z-index:6;
+    border:4px solid #d9ff57;
+    box-shadow:inset 0 0 0 3px rgba(205,230,64,.35);
+    pointer-events:none;
+  }
+  .hero-slide.preview-highlight:not(.is-active) {
+    outline:0 !important;
+    box-shadow:none !important;
+  }
   @media (max-width: 760px) {
     .eyebrow { display:none; }
     .main-nav { min-height:58px; padding:0 16px; }
@@ -2186,7 +2222,6 @@ export function buildGrowPreviewHtml({
       document.querySelectorAll('.preview-highlight').forEach(function(el){ el.classList.remove('preview-highlight'); });
       if(e.data.selector){
         var els = document.querySelectorAll(e.data.selector);
-        els.forEach(function(el){ el.classList.add('preview-highlight'); });
         if(els[0]){
           var slideIndex = els[0].getAttribute('data-hero-slide');
           if(slideIndex !== null && window.setGrowHeroSlide){
@@ -2195,7 +2230,14 @@ export function buildGrowPreviewHtml({
               window.setGrowHeroMode('visual');
             }
           }
-          els[0].scrollIntoView({ block:'center', inline:'center', behavior:'smooth' });
+          window.requestAnimationFrame(function(){
+            var highlightTarget = slideIndex !== null
+              ? document.querySelector('[data-hero-slide="' + slideIndex + '"].is-active')
+              : els[0];
+            if(!highlightTarget) highlightTarget = els[0];
+            highlightTarget.classList.add('preview-highlight');
+            highlightTarget.scrollIntoView({ block:'center', inline:'center', behavior:'smooth' });
+          });
         }
       }
     });

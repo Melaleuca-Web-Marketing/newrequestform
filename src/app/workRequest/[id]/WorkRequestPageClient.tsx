@@ -48,6 +48,8 @@ import {
   Trash2,
   Globe2,
   Paperclip,
+  Maximize2,
+  RefreshCw,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -206,12 +208,13 @@ type GeneralWebRequestData = {
 
 export type WorkRequestDetailData = Omit<
   WorkRequest,
-  "createdAt" | "updatedAt" | "dueDate" | "submittedAt"
+  "createdAt" | "updatedAt" | "dueDate" | "submittedAt" | "adoStateUpdatedAt"
 > & {
   createdAt: string;
   updatedAt: string;
   dueDate: string | null;
   submittedAt: string | null;
+  adoStateUpdatedAt: string | null;
 };
 
 type SubmissionReadiness = {
@@ -359,7 +362,7 @@ export type WorkRequestPageInitialData = {
 
 const SUBMISSION_STATUS_LABELS: Record<WorkRequestSubmissionStatus, string> = {
   DRAFT: "Draft",
-  READY_TO_SUBMIT: "Ready to submit",
+  READY_TO_SUBMIT: "Ready",
   SUBMITTING: "Submitting",
   PENDING_AUTOMATION: "Pending automation",
   SUBMITTED: "Submitted",
@@ -375,6 +378,17 @@ const SUBMISSION_STATUS_STYLES: Record<WorkRequestSubmissionStatus, string> = {
   SUBMITTED: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
   SUBMISSION_FAILED: "border-destructive/25 bg-destructive/10 text-destructive",
   CANCELLED: "border-muted-foreground/20 bg-muted/40 text-muted-foreground",
+};
+
+const ADO_STATE_STYLES: Record<string, string> = {
+  new: "border-slate-300 bg-slate-100 text-slate-700",
+  "more information": "border-violet-300 bg-violet-50 text-violet-700",
+  active: "border-blue-300 bg-blue-50 text-blue-700",
+  "estimation pending": "border-amber-300 bg-amber-50 text-amber-800",
+  "ready to iterate": "border-cyan-300 bg-cyan-50 text-cyan-700",
+  "in progress": "border-orange-300 bg-orange-50 text-orange-700",
+  closed: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
+  removed: "border-red-300 bg-red-50 text-red-700",
 };
 
 // ── Page ──────────────────────────────────────────────────────────
@@ -413,7 +427,9 @@ export default function WorkRequestPageClient({
   );
   const [submitting, setSubmitting] = useState(false);
   const [syncingRevisions, setSyncingRevisions] = useState(false);
+  const [refreshingAdoStatus, setRefreshingAdoStatus] = useState(false);
   const [editingRequestDetails, setEditingRequestDetails] = useState(false);
+  const [requestDetailsExpanded, setRequestDetailsExpanded] = useState(false);
   const [savingRequestDetails, setSavingRequestDetails] = useState(false);
   const [requestDetailsForm, setRequestDetailsForm] = useState({
     title: initialData.request.title ?? "",
@@ -508,6 +524,19 @@ export default function WorkRequestPageClient({
   const setupStepsVisible = !isHandoffState;
   const adoUpdatesEnabled = displaySubmissionStatus === "SUBMITTED";
   const adoUpdateNeeded = adoUpdatesEnabled && revisionSyncSummary.pendingCount > 0;
+
+  useEffect(() => {
+    if (!requestDetailsExpanded) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setRequestDetailsExpanded(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [requestDetailsExpanded]);
 
   const removeGrowUpdateDraft = useCallback(async (growUpdateId: number) => {
     const confirmed = window.confirm(
@@ -619,6 +648,9 @@ export default function WorkRequestPageClient({
         powerAutomateRunId: submittedRequest?.powerAutomateRunId ?? null,
         adoWorkRequestId: submittedRequest?.adoWorkRequestId ?? null,
         adoWorkRequestUrl: submittedRequest?.adoWorkRequestUrl ?? null,
+        adoState: submittedRequest?.adoState ?? null,
+        adoStateReason: submittedRequest?.adoStateReason ?? null,
+        adoStateUpdatedAt: submittedRequest?.adoStateUpdatedAt ?? null,
         adoRequest: submittedRequest?.adoWorkRequestId ?? current.adoRequest,
       }));
       setDisplaySubmissionStatus(nextStatus);
@@ -641,6 +673,42 @@ export default function WorkRequestPageClient({
       toast.error("Work request was not submitted.");
     } finally {
       setSubmitting(false);
+    }
+  }, [id, refetchActivities]);
+
+  const refreshAdoStatus = useCallback(async () => {
+    setRefreshingAdoStatus(true);
+
+    try {
+      const response = await fetch(`/api/workRequest/${id}/ado-status`, {
+        method: "POST",
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          typeof result.error === "string" ? result.error : "Unable to refresh ADO status."
+        );
+      }
+
+      const updatedRequest = result.workRequest as Partial<WorkRequestDetailData> | undefined;
+      setData((current) => ({
+        ...current,
+        adoState: updatedRequest?.adoState ?? current.adoState,
+        adoStateReason: updatedRequest?.adoStateReason ?? null,
+        adoStateUpdatedAt:
+          typeof updatedRequest?.adoStateUpdatedAt === "string"
+            ? updatedRequest.adoStateUpdatedAt
+            : new Date().toISOString(),
+        adoWorkRequestUrl: updatedRequest?.adoWorkRequestUrl ?? current.adoWorkRequestUrl,
+        powerAutomateRunId: updatedRequest?.powerAutomateRunId ?? current.powerAutomateRunId,
+      }));
+      refetchActivities();
+      toast.success("ADO status refreshed.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to refresh ADO status.");
+    } finally {
+      setRefreshingAdoStatus(false);
     }
   }, [id, refetchActivities]);
 
@@ -677,6 +745,7 @@ export default function WorkRequestPageClient({
   }, [id, refetchActivities]);
 
   function startRequestDetailsEdit() {
+    setRequestDetailsExpanded(false);
     setRequestDetailsForm({
       title: data.title ?? "",
       requesterName: data.requesterName ?? "",
@@ -717,6 +786,20 @@ export default function WorkRequestPageClient({
     }
   }
 
+  const requestDetailFields = (
+    <>
+      <DetailField label="Requester" value={data.requesterName} />
+      <DetailField label="Email" value={data.requesterEmail} />
+      <DetailField label="Go-Live Date" value={formatDate(data.dueDate?.toString() || "") || null} />
+      <DetailField label="Country" value={data.country} />
+      <DetailField label="Department" value={data.department || DEFAULT_WORK_REQUEST_DEPARTMENT} />
+      <DetailField label="Channel" value={data.channel} />
+      <DetailField label="Created" value={formatDate(data.createdAt?.toString() || "")} />
+      {data.adoRequest && <DetailField label="ADO Work Request #" value={data.adoRequest} />}
+      {data.userStory && <DetailField label="User Story #" value={data.userStory} />}
+    </>
+  );
+
   return (
     <main className="w-full px-4 pb-12 sm:px-6 2xl:px-8">
       {/* Breadcrumb */}
@@ -744,15 +827,31 @@ export default function WorkRequestPageClient({
               label="Step 1 - Request created"
             />
           )}
-          <div className="mb-4 flex items-center justify-between gap-3">
+          <div className="mb-4 flex flex-col items-start gap-3">
             <SectionHeading>Request Details</SectionHeading>
-            <EditActions
-              editing={editingRequestDetails}
-              saving={savingRequestDetails}
-              label="Update details"
-              onEdit={startRequestDetailsEdit}
-              onCancel={() => setEditingRequestDetails(false)}
-            />
+            <div className={cn("grid w-full gap-2", editingRequestDetails ? "grid-cols-1" : "grid-cols-2")}>
+              {!editingRequestDetails && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full gap-2"
+                  onClick={() => setRequestDetailsExpanded(true)}
+                >
+                  <Maximize2 className="h-4 w-4" />
+                  Expand
+                </Button>
+              )}
+              <div className="[&>button]:w-full">
+                <EditActions
+                  editing={editingRequestDetails}
+                  saving={savingRequestDetails}
+                  label="Update details"
+                  onEdit={startRequestDetailsEdit}
+                  onCancel={() => setEditingRequestDetails(false)}
+                />
+              </div>
+            </div>
           </div>
           {editingRequestDetails ? (
             <div className="space-y-3">
@@ -839,20 +938,27 @@ export default function WorkRequestPageClient({
           ) : (
             <>
               <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
-                <DetailField label="Requester" value={data.requesterName} />
-                <DetailField label="Email" value={data.requesterEmail} />
-                <DetailField label="Go-Live Date" value={formatDate(data.dueDate?.toString() || "") || null} />
-                <DetailField label="Country" value={data.country} />
-                <DetailField label="Department" value={data.department || DEFAULT_WORK_REQUEST_DEPARTMENT} />
-                <DetailField label="Channel" value={data.channel} />
-                <DetailField label="Created" value={formatDate(data.createdAt?.toString() || "")} />
-                {data.adoRequest && <DetailField label="ADO Work Request #" value={data.adoRequest} />}
-                {data.userStory && <DetailField label="User Story #" value={data.userStory} />}
+                {requestDetailFields}
               </dl>
               {data.notes && (
                 <div className="mt-5 pt-5 border-t">
-                  <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Description</dt>
-                  <RichTextDisplay html={data.notes} />
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      Description
+                    </dt>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => setRequestDetailsExpanded(true)}
+                    >
+                      Read full
+                    </Button>
+                  </div>
+                  <div className="max-h-[420px] overflow-hidden">
+                    <RichTextDisplay html={data.notes} />
+                  </div>
                 </div>
               )}
             </>
@@ -1056,12 +1162,80 @@ export default function WorkRequestPageClient({
               error={data.submissionError}
               adoWorkRequestId={data.adoWorkRequestId ?? data.adoRequest}
               adoWorkRequestUrl={data.adoWorkRequestUrl}
+              adoState={data.adoState}
+              adoStateReason={data.adoStateReason}
+              adoStateUpdatedAt={data.adoStateUpdatedAt}
+              refreshingAdoStatus={refreshingAdoStatus}
+              onRefreshAdoStatus={refreshAdoStatus}
             />
           </Card>
 
           <ActivityTimeline activities={activities} />
         </aside>
       </div>
+      {requestDetailsExpanded && (
+        <div
+          className="fixed inset-0 z-50 bg-black/35 px-4 py-6 sm:px-6"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="expanded-request-details-title"
+        >
+          <div className="mx-auto flex h-full max-w-5xl flex-col overflow-hidden rounded-xl border bg-background shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b px-5 py-4 sm:px-6">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Request #{data.id}
+                </p>
+                <h2
+                  id="expanded-request-details-title"
+                  className="mt-1 text-2xl font-bold leading-tight sm:text-3xl"
+                >
+                  {data.title ?? "Untitled Request"}
+                </h2>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="shrink-0"
+                aria-label="Close expanded request details"
+                onClick={() => setRequestDetailsExpanded(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[300px_minmax(0,1fr)]">
+              <aside className="border-b p-5 sm:p-6 lg:border-b-0 lg:border-r">
+                <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+                  {requestDetailFields}
+                </dl>
+              </aside>
+              <section className="min-h-0 overflow-y-auto p-5 sm:p-6">
+                <div className="mb-4 flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                    Description
+                  </h3>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={startRequestDetailsEdit}
+                  >
+                    Update details
+                  </Button>
+                </div>
+                {data.notes ? (
+                  <div className="max-w-3xl">
+                    <RichTextDisplay html={data.notes} />
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">No description provided.</p>
+                )}
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
@@ -1354,6 +1528,11 @@ function ReviewSubmitPanel({
   error,
   adoWorkRequestId,
   adoWorkRequestUrl,
+  adoState,
+  adoStateReason,
+  adoStateUpdatedAt,
+  refreshingAdoStatus,
+  onRefreshAdoStatus,
 }: {
   readiness: SubmissionReadiness;
   status: WorkRequestSubmissionStatus;
@@ -1366,6 +1545,11 @@ function ReviewSubmitPanel({
   error?: string | null;
   adoWorkRequestId?: string | null;
   adoWorkRequestUrl?: string | null;
+  adoState?: string | null;
+  adoStateReason?: string | null;
+  adoStateUpdatedAt?: string | null;
+  refreshingAdoStatus: boolean;
+  onRefreshAdoStatus: () => void;
 }) {
   const isSubmitted = status === "SUBMITTED";
   const isPendingAutomation = status === "PENDING_AUTOMATION";
@@ -1413,21 +1597,50 @@ function ReviewSubmitPanel({
               label="ADO Request"
               value={adoWorkRequestId ? `#${adoWorkRequestId}` : isSubmitted ? "Created" : "Waiting"}
             />
+            {isSubmitted && (
+              <StatusMetaRow
+                label="ADO State"
+                value={<AdoStateBadge state={adoState} />}
+                detail={adoStateReason}
+              />
+            )}
             <StatusMetaRow
               label="Work Items"
               value={`${readiness.itemCounts.total} versioned`}
             />
           </div>
-          {adoWorkRequestUrl && (
-            <a
-              href={adoWorkRequestUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primaryCol hover:underline"
-            >
-              Open in Azure DevOps
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
+          {(adoWorkRequestUrl || (isSubmitted && adoWorkRequestId)) && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {adoWorkRequestUrl && (
+                <a
+                  href={adoWorkRequestUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-sm font-medium text-primaryCol hover:underline"
+                >
+                  Open in Azure DevOps
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+              {isSubmitted && adoWorkRequestId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5"
+                  disabled={refreshingAdoStatus}
+                  onClick={onRefreshAdoStatus}
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", refreshingAdoStatus && "animate-spin")} />
+                  Refresh status
+                </Button>
+              )}
+            </div>
+          )}
+          {adoStateUpdatedAt && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              ADO status checked {formatDate(adoStateUpdatedAt)}
+            </p>
           )}
         </div>
 
@@ -1482,26 +1695,28 @@ function ReviewSubmitPanel({
 
   return (
     <div>
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <StepEyebrow
-            icon={
-              readiness.isReady ? (
-                <CircleDot className="h-5 w-5 text-primaryCol shrink-0" />
-              ) : (
-                <Clock3 className="h-5 w-5 text-muted-foreground shrink-0" />
-              )
-            }
-            label="Step 3 - Request Status"
-          />
-          <SectionHeading>Request Status</SectionHeading>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {readiness.isReady
-              ? "This request is ready to submit to Azure DevOps."
-              : "Complete the work item requirements before submitting."}
-          </p>
+      <div className="mb-5">
+        <StepEyebrow
+          icon={
+            readiness.isReady ? (
+              <CircleDot className="h-5 w-5 text-primaryCol shrink-0" />
+            ) : (
+              <Clock3 className="h-5 w-5 text-muted-foreground shrink-0" />
+            )
+          }
+          label="Step 3 - Request Status"
+        />
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <SectionHeading>Request Status</SectionHeading>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {readiness.isReady
+                ? "This request is ready to submit to Azure DevOps."
+                : "Complete the work item requirements before submitting."}
+            </p>
+          </div>
+          <StatusBadge status={status} />
         </div>
-        <StatusBadge status={status} />
       </div>
 
       <div className="mb-5 grid grid-cols-2 gap-3">
@@ -1590,13 +1805,46 @@ function StatusBadge({ status }: { status: WorkRequestSubmissionStatus }) {
   );
 }
 
-function StatusMetaRow({ label, value }: { label: string; value: string }) {
+function AdoStateBadge({ state }: { state?: string | null }) {
+  const label = state?.trim() || "Not checked";
+  const style =
+    ADO_STATE_STYLES[label.toLowerCase()] ??
+    "border-muted-foreground/20 bg-muted/40 text-muted-foreground";
+
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold",
+        style
+      )}
+    >
+      {label}
+    </span>
+  );
+}
+
+function StatusMetaRow({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: ReactNode;
+  detail?: string | null;
+}) {
   return (
     <div className="flex items-start justify-between gap-3 border-b pb-3 last:border-b-0 last:pb-0">
       <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         {label}
       </span>
-      <span className="text-right text-sm font-medium">{value}</span>
+      <span className="min-w-0 text-right">
+        <span className="block text-sm font-medium">{value}</span>
+        {detail && (
+          <span className="mt-0.5 block text-xs font-normal leading-snug text-muted-foreground">
+            {detail}
+          </span>
+        )}
+      </span>
     </div>
   );
 }

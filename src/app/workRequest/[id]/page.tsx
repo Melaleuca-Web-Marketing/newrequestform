@@ -29,6 +29,7 @@ function serializeWorkRequest(
     updatedAt: request.updatedAt.toISOString(),
     dueDate: request.dueDate?.toISOString() ?? null,
     submittedAt: request.submittedAt?.toISOString() ?? null,
+    adoStateUpdatedAt: request.adoStateUpdatedAt?.toISOString() ?? null,
   };
 }
 

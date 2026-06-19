@@ -44,6 +44,32 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
+To run on port 3001:
+
+```bash
+npm run dev:3001
+```
+
+### Live SKU Import
+
+The Open Stock SKU form can import current production PDP content from a logged-in Melaleuca browser session. This imports product-owned content such as name, descriptions, stamp, unit of measure, and hero image; pricing is intentionally excluded. Credential-based import runs in one disposable server-side Playwright session: open a visible Chromium window, sign in, scrape the SKU, then close the browser.
+
+Install the Chromium browser once:
+
+```bash
+npx playwright install chromium
+```
+
+Add these optional values to `.env`:
+
+```env
+MELALEUCA_BASE_URL="https://www.melaleuca.com"
+MELALEUCA_LOGIN_PATH="/account/signin"
+MELALEUCA_PDP_PATH="/Product/{sku}?sc_lang=en-US"
+```
+
+`MELALEUCA_LOGIN_PATH` and `MELALEUCA_PDP_PATH` default to the values above. If the PDP route changes, override `MELALEUCA_PDP_PATH` with a path or full URL template that includes `{sku}`.
+
 ## Project Structure
 
 ```

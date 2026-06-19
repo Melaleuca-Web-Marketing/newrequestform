@@ -37,6 +37,7 @@ import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
 import { AlertCircle, AlertTriangle, Check, Copy, Download, Loader2, Plus, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import QaPanel from "./QaPanel";
+import LiveImportPanel from "./LiveImportPanel";
 import { buildQaContext } from "@/lib/qa/context";
 import { runQaChecks } from "@/lib/qa/engine";
 import type { QaResult, QaCatalogRow, QaSpellField } from "@/lib/qa/types";
@@ -1136,6 +1137,10 @@ export default function OpenStockSKUForm({
       </div>
 
       {/* ── Section content ───────────────────────────────────────────────── */}
+      <div className="mb-4">
+        <LiveImportPanel onImport={applyImport} />
+      </div>
+
       <div className="min-w-0 pb-2 space-y-4">
         {/* Section 0 — Markets */}
         <div data-fp-section={0} className="scroll-mt-4 rounded-xl border bg-background p-5">
@@ -1155,8 +1160,9 @@ export default function OpenStockSKUForm({
                         : [...cultures, cultureValue];
                       setValue("cultures", updated, { shouldValidate: true });
                     }}
+                    aria-pressed={checked}
                     className={cn(
-                      "relative flex flex-col items-center gap-2 rounded-xl border p-4 text-center transition-all",
+                      "relative flex flex-col items-center gap-2 rounded-xl border p-4 text-center transition-all outline-none focus-visible:ring-2 focus-visible:ring-primaryCol focus-visible:ring-offset-2",
                       checked
                         ? "border-primaryCol bg-primaryCol/10 ring-1 ring-primaryCol"
                         : "border-border bg-background hover:bg-muted"

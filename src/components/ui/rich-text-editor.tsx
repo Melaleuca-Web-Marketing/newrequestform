@@ -175,6 +175,8 @@ function ToolbarButton({ onClick, active, title, children }: ToolbarButtonProps)
         onClick();
       }}
       title={title}
+      aria-label={title}
+      aria-pressed={active}
       className={cn(
         "rounded p-1.5 transition-colors",
         active

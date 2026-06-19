@@ -1779,11 +1779,20 @@ function ReviewSubmitPanel({
 
       <Button
         type="button"
-        className="w-full bg-primaryCol text-white"
+        className={cn(
+          "w-full text-white",
+          status === "SUBMISSION_FAILED"
+            ? "bg-destructive hover:bg-destructive/90"
+            : "bg-primaryCol"
+        )}
         disabled={!canSubmit}
         onClick={onSubmit}
       >
-        <Send className="h-4 w-4" />
+        {status === "SUBMISSION_FAILED" ? (
+          <AlertCircle className="h-4 w-4" />
+        ) : (
+          <Send className="h-4 w-4" />
+        )}
         {status === "SUBMISSION_FAILED" || isPendingAutomation
           ? "Retry submit"
           : "Submit to ADO"}

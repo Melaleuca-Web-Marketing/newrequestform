@@ -188,6 +188,8 @@ function renderGrowHeader() {
 
 function renderHeroCarousel(banners: Map<string, GrowPreviewBanner>, locale: string) {
   const heroKeys = ["hero-1", "hero-2", "hero-3", "hero-4", "hero-5", "hero-6"];
+  const visibleHeroKeys = heroKeys.filter((slotKey) => banners.get(slotKey)?.isVisible !== false);
+  const activeHeroKeys = visibleHeroKeys.length > 0 ? visibleHeroKeys : [heroKeys[0]];
   const defaultHeadlines = [
     "If you enrolled in May or June you can qualify for Double Pacesetter Bonuses!",
     "Welcome to the new Grow Home",
@@ -197,17 +199,19 @@ function renderHeroCarousel(banners: Map<string, GrowPreviewBanner>, locale: str
     "Success stories and resources",
   ];
 
-  const slideData = heroKeys.map((slotKey, index) => {
+  const slideData = activeHeroKeys.map((slotKey, index) => {
+    const sourceIndex = heroKeys.indexOf(slotKey);
     const banner = banners.get(slotKey);
-    const headline = textFor(banner, locale) || defaultHeadlines[index];
+    const headline = textFor(banner, locale) || defaultHeadlines[sourceIndex] || defaultHeadlines[index];
     const cta = (banner?.ctaLabel ?? "").trim() || "Learn More";
     const link = (banner?.linkDirection ?? "").trim();
     const size = (banner?.size ?? "").trim();
-    const image = imageSourceFor(banner, HOME_ASSETS.hero[index]);
+    const image = imageSourceFor(banner, HOME_ASSETS.hero[sourceIndex] || HOME_ASSETS.hero[index]);
 
     return {
       slotKey,
       index,
+      sourceIndex,
       banner,
       headline,
       cta,
@@ -222,12 +226,11 @@ function renderHeroCarousel(banners: Map<string, GrowPreviewBanner>, locale: str
 
   const slides = slideData
     .map(
-      ({ slotKey, index, banner, headline, cta, link, size, usesFallbackImage }) => `
+      ({ slotKey, index, sourceIndex, banner, headline, cta, link, usesFallbackImage }) => `
         <article class="hero-slide${index === 0 ? " is-active" : ""}${usesFallbackImage ? " is-placeholder-image" : ""}" data-slot="${slotKey}" data-hero-slide="${index}">
-          ${imageLayer({ banner, fallbackUrl: HOME_ASSETS.hero[index] })}
+          ${imageLayer({ banner, fallbackUrl: HOME_ASSETS.hero[sourceIndex] || HOME_ASSETS.hero[index] })}
           ${usesFallbackImage ? `<span class="hero-placeholder-badge">Placeholder image</span>` : ""}
           <div class="hero-copy">
-            ${size ? `<span class="slot-size">${escapeHtml(size)}</span>` : ""}
             <h1>${formatHeroText(headline)}</h1>
             <span class="hero-cta">${escapeHtml(cta)} <b>&rsaquo;</b></span>
             ${link ? `<p class="link-note">${escapeHtml(link)}</p>` : ""}
@@ -248,14 +251,14 @@ function renderHeroCarousel(banners: Map<string, GrowPreviewBanner>, locale: str
       ({ slotKey, index, headline, cta, link, size, imageSource, imageReference, usesFallbackImage, hasCustomContent }) => `
         <button type="button" class="hero-review-card${index === 0 ? " is-active" : ""}" data-hero-review="${index}">
           <span class="hero-review-thumb" style="background-image:url('${escapeHtml(imageSource)}')" aria-hidden="true"></span>
-          <span class="hero-review-card__kicker">Position ${index + 1}</span>
+          <span class="hero-review-card__kicker">Slide ${index + 1}</span>
           <strong>${formatHeroText(headline)}</strong>
           <span>${hasCustomContent ? "Using request copy" : "Using placeholder copy"}</span>
           <dl>
             <div><dt>CTA</dt><dd>${escapeHtml(cta)}</dd></div>
-            <div><dt>Size</dt><dd>${size ? escapeHtml(size) : "Default"}</dd></div>
             <div><dt>Link</dt><dd>${link ? escapeHtml(link) : "Not set"}</dd></div>
             <div><dt>Image</dt><dd>${usesFallbackImage ? "Default artwork" : escapeHtml(imageReference)}</dd></div>
+            <div><dt>Placement</dt><dd>${size ? escapeHtml(size) : "No notes"}</dd></div>
           </dl>
           <small>${escapeHtml(slotKey)}</small>
         </button>`
@@ -439,7 +442,7 @@ function renderQuickLinks() {
   const links = ["Events", "Update Center", "Celebration", "Digital Library", "Melaleuca Foundation"];
 
   return `
-    <section class="quick-links">
+    <section class="quick-links" data-slot="upcoming-events">
       <h2>Quick Links</h2>
       <div>
         ${links
@@ -2236,7 +2239,6 @@ export function buildGrowPreviewHtml({
               : els[0];
             if(!highlightTarget) highlightTarget = els[0];
             highlightTarget.classList.add('preview-highlight');
-            highlightTarget.scrollIntoView({ block:'center', inline:'center', behavior:'smooth' });
           });
         }
       }

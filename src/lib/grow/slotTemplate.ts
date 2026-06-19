@@ -31,9 +31,6 @@ export const GROW_PAGES: { key: GrowPageKey; label: string }[] = [
 
 export const GROW_LOCALES = [
   { code: "en-US", label: "US - English", short: "US-EN" },
-  { code: "en-CA", label: "CA - English", short: "CA-EN" },
-  { code: "es-US", label: "US - Spanish", short: "US-ES" },
-  { code: "fr-CA", label: "CA - French", short: "CA-FR" },
 ] as const;
 
 export type GrowLocale = (typeof GROW_LOCALES)[number]["code"];
@@ -52,16 +49,16 @@ export const GROW_UPDATE_CENTER_SECTIONS: {
 export const GROW_SLOTS: GrowSlot[] = [
   // GROW Home Page
   { page: "HOME", slotKey: "top-banner", label: "Top Banner", position: 0, selector: '[data-slot="top-banner"]', image: false, hint: "Slim banner above the hero carousel." },
-  { page: "HOME", slotKey: "hero-1", label: "Hero Carousel - Pos 1", position: 1, selector: '[data-slot="hero-1"]', image: true },
-  { page: "HOME", slotKey: "hero-2", label: "Hero Carousel - Pos 2", position: 2, selector: '[data-slot="hero-2"]', image: true },
-  { page: "HOME", slotKey: "hero-3", label: "Hero Carousel - Pos 3", position: 3, selector: '[data-slot="hero-3"]', image: true },
-  { page: "HOME", slotKey: "hero-4", label: "Hero Carousel - Pos 4", position: 4, selector: '[data-slot="hero-4"]', image: true },
-  { page: "HOME", slotKey: "hero-5", label: "Hero Carousel - Pos 5", position: 5, selector: '[data-slot="hero-5"]', image: true },
-  { page: "HOME", slotKey: "hero-6", label: "Hero Carousel - Pos 6", position: 6, selector: '[data-slot="hero-6"]', image: true },
+  { page: "HOME", slotKey: "hero-1", label: "Hero Carousel - Slide 1", position: 1, selector: '[data-slot="hero-1"]', image: true },
+  { page: "HOME", slotKey: "hero-2", label: "Hero Carousel - Slide 2", position: 2, selector: '[data-slot="hero-2"]', image: true },
+  { page: "HOME", slotKey: "hero-3", label: "Hero Carousel - Slide 3", position: 3, selector: '[data-slot="hero-3"]', image: true },
+  { page: "HOME", slotKey: "hero-4", label: "Hero Carousel - Slide 4", position: 4, selector: '[data-slot="hero-4"]', image: true },
+  { page: "HOME", slotKey: "hero-5", label: "Hero Carousel - Slide 5", position: 5, selector: '[data-slot="hero-5"]', image: true },
+  { page: "HOME", slotKey: "hero-6", label: "Hero Carousel - Slide 6", position: 6, selector: '[data-slot="hero-6"]', image: true },
   { page: "HOME", slotKey: "monthly-incentives", label: "Monthly Incentive - Pos 1", position: 7, selector: '[data-slot="monthly-incentives"]', image: true, hint: "First monthly incentive card." },
   { page: "HOME", slotKey: "monthly-incentives-2", label: "Monthly Incentive - Pos 2", position: 8, selector: '[data-slot="monthly-incentives-2"]', image: true, hint: "Second monthly incentive card." },
   { page: "HOME", slotKey: "monthly-incentives-3", label: "Monthly Incentive - Pos 3", position: 9, selector: '[data-slot="monthly-incentives-3"]', image: true, hint: "Third monthly incentive card." },
-  { page: "HOME", slotKey: "upcoming-events", label: "Upcoming Events", position: 10, selector: '[data-slot="upcoming-events"]', image: true },
+  { page: "HOME", slotKey: "upcoming-events", label: "Quick Links / Static Tiles", position: 10, selector: '[data-slot="upcoming-events"]', image: false, hint: "General notes for Quick Links and other rarely changed static homepage tiles." },
 
   // Update Center
   { page: "UPDATE_CENTER", slotKey: "video-player", label: "Header Video Banner", position: 0, selector: '[data-slot="video-player"]', image: true, hint: "Full-width monthly video banner." },

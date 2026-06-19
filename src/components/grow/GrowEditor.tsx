@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FocusEvent } from "react";
+import { useEffect, useMemo, useState, type FocusEvent } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -9,7 +9,9 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   CheckCircle2,
+  Download,
   FileText,
   Home,
   Image as ImageIcon,
@@ -27,7 +29,18 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
+import { richTextToPlainText } from "@/lib/richText";
 import RichTextEditor from "@/components/ui/rich-text-editor";
 import {
   GROW_LOCALE_CODES,
@@ -42,10 +55,13 @@ import {
   type GrowUpdateCenterSection,
 } from "@/lib/grow/slotTemplate";
 import type { GrowUpdateDTO, GrowBannerDTO } from "@/lib/grow/growUpdateData";
+import type { GrowLiveImportBanner, GrowLiveImportResult, GrowLiveImportUnmapped } from "@/lib/liveImport/growTypes";
 import GrowPreviewPane from "./GrowPreviewPane";
 
 const DETAILS_MARKER = "<!-- GROW_DETAILS -->";
 const UPDATE_CENTER_HERO_SLOT = "video-player";
+const ENGLISH_LOCALE = "en-US";
+const HERO_SLOT_KEYS = ["hero-1", "hero-2", "hero-3", "hero-4", "hero-5", "hero-6"];
 
 type GrowQaSeverity = "error" | "warning" | "info";
 
@@ -62,6 +78,23 @@ type GrowQaResult = {
   findings: GrowQaFinding[];
   counts: Record<GrowQaSeverity, number>;
 };
+
+type SpellCheckState = {
+  loading: boolean;
+  findings: GrowQaFinding[];
+  error: string | null;
+};
+
+type GrowImportStep =
+  | "idle"
+  | "signing-in"
+  | "clearing-prompts"
+  | "opening-home"
+  | "reading-home"
+  | "opening-update-center"
+  | "reading-update-center"
+  | "ready"
+  | "error";
 
 const PAGE_DETAILS: Record<
   GrowPageKey,
@@ -105,14 +138,24 @@ const HOME_EDITOR_SECTIONS = [
   },
   {
     id: "dashboard",
-    title: "Dashboard Tiles",
-    description: "Additional homepage content tiles and links.",
+    title: "Quick Links / Static Tiles",
+    description: "General request notes for rarely changed homepage resources and quick links.",
     icon: LayoutDashboard,
     matches: (slot: GrowSlot) =>
       slot.slotKey !== "top-banner" &&
       !slot.slotKey.startsWith("hero-") &&
       !slot.slotKey.startsWith("monthly-incentives"),
   },
+];
+
+const GROW_IMPORT_STEPS: Array<{ key: GrowImportStep; label: string }> = [
+  { key: "signing-in", label: "Signing in" },
+  { key: "clearing-prompts", label: "Clearing prompts" },
+  { key: "opening-home", label: "Opening GROW Home" },
+  { key: "reading-home", label: "Reading Home" },
+  { key: "opening-update-center", label: "Opening Update Center" },
+  { key: "reading-update-center", label: "Reading Update Center" },
+  { key: "ready", label: "Ready to review" },
 ];
 
 function splitDetailsContent(value: string) {
@@ -208,13 +251,7 @@ function evaluateGrowQa({
     });
   }
 
-  if (!hasValue(meta.designLink)) {
-    findings.push({
-      severity: "info",
-      title: "Design link is empty",
-      detail: "Add a Figma, DAM, SharePoint, or ticket link if creative reference exists.",
-    });
-  } else if (!hasUrlLikeValue(meta.designLink)) {
+  if (hasValue(meta.designLink) && !hasUrlLikeValue(meta.designLink)) {
     findings.push({
       severity: "warning",
       title: "Design link may not be clickable",
@@ -225,13 +262,15 @@ function evaluateGrowQa({
   for (const banner of activeBanners) {
     const slot = findSlot(banner.slotKey);
     const label = bannerDisplayName(banner);
+    const isGeneralHomeNotes = banner.page === "HOME" && banner.slotKey === "upcoming-events";
     const isImageSlot = Boolean(slot?.image || banner.page === "UPDATE_CENTER");
-    const enUsText = plainText(banner.content["en-US"]);
-    const currentLocalesWithText = GROW_LOCALES.filter((localeItem) =>
-      plainText(banner.content[localeItem.code])
-    );
+    const englishText = plainText(banner.content[ENGLISH_LOCALE]);
 
-    if (banner.page === "HOME" && banner.slotKey === "top-banner" && currentLocalesWithText.length === 0) {
+    if (isGeneralHomeNotes) {
+      continue;
+    }
+
+    if (banner.page === "HOME" && banner.slotKey === "top-banner" && !englishText) {
       findings.push({
         severity: "info",
         title: "Top banner is empty",
@@ -243,7 +282,7 @@ function evaluateGrowQa({
       continue;
     }
 
-    if (currentLocalesWithText.length === 0) {
+    if (!englishText) {
       findings.push({
         severity: "warning",
         title: `${label} has no copy`,
@@ -252,23 +291,6 @@ function evaluateGrowQa({
         slotKey: banner.slotKey,
         locale: "en-US",
       });
-    }
-
-    if (enUsText) {
-      const missingLocales = GROW_LOCALES.filter((localeItem) => {
-        if (localeItem.code === "en-US") return false;
-        return !plainText(banner.content[localeItem.code]);
-      });
-      if (missingLocales.length > 0) {
-        findings.push({
-          severity: "warning",
-          title: `${label} is missing translations`,
-          detail: `Missing ${missingLocales.map((localeItem) => localeItem.short).join(", ")}.`,
-          page: banner.page ?? slot?.page,
-          slotKey: banner.slotKey,
-          locale: missingLocales[0]?.code,
-        });
-      }
     }
 
     if (isImageSlot && !hasValue(banner.imageInfo) && !hasValue(banner.imagePath)) {
@@ -302,7 +324,7 @@ function evaluateGrowQa({
     }
 
     if (banner.page === "UPDATE_CENTER") {
-      const split = splitDetailsContent(banner.content["en-US"] ?? "");
+      const split = splitDetailsContent(banner.content[ENGLISH_LOCALE] ?? "");
       const hasDetails = Boolean(plainText(split.details));
       if (hasDetails && !hasValue(banner.ctaLabel)) {
         findings.push({
@@ -359,7 +381,21 @@ export default function GrowEditor({
   const [locale, setLocale] = useState<string>(GROW_LOCALES[0].code);
   const [focusedSlotKey, setFocusedSlotKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(true); // clean until the first edit
+  const [confirm, setConfirm] = useState<
+    null | { kind: "leave" } | { kind: "removeBlock"; slotKey: string; label: string }
+  >(null);
+  const [showQaDetails, setShowQaDetails] = useState(false);
+  const [spellCheck, setSpellCheck] = useState<SpellCheckState>({
+    loading: false,
+    findings: [],
+    error: null,
+  });
+  const [importCredentials, setImportCredentials] = useState({ username: "", password: "" });
+  const [importingGrow, setImportingGrow] = useState(false);
+  const [growImportStep, setGrowImportStep] = useState<GrowImportStep>("idle");
+  const [growImportResult, setGrowImportResult] = useState<GrowLiveImportResult | null>(null);
+  const [growImportPanelOpen, setGrowImportPanelOpen] = useState(true);
 
   const pageBanners = slotsForPage(page).map((slot) => ({
     slot,
@@ -393,7 +429,114 @@ export default function GrowEditor({
   const currentPageDetails = PAGE_DETAILS[page];
   const CurrentPageIcon = currentPageDetails.icon;
   const currentLocale = GROW_LOCALES.find((l) => l.code === locale) ?? GROW_LOCALES[0];
-  const qaResult = useMemo(() => evaluateGrowQa({ banners, meta }), [banners, meta]);
+  const heroSlideCount = useMemo(() => {
+    const visibleCount = HERO_SLOT_KEYS.filter((slotKey) => {
+      const banner = banners.find((item) => item.slotKey === slotKey);
+      return banner?.isVisible !== false;
+    }).length;
+
+    return Math.max(1, visibleCount || HERO_SLOT_KEYS.length);
+  }, [banners]);
+  const baseQaResult = useMemo(() => evaluateGrowQa({ banners, meta }), [banners, meta]);
+  const qaResult = useMemo(() => {
+    const findings = [...baseQaResult.findings, ...spellCheck.findings];
+    if (spellCheck.error) {
+      findings.push({
+        severity: "info",
+        title: "Spell check unavailable",
+        detail: spellCheck.error,
+      });
+    }
+
+    return {
+      findings,
+      counts: {
+        error: findings.filter((finding) => finding.severity === "error").length,
+        warning: findings.filter((finding) => finding.severity === "warning").length,
+        info: findings.filter((finding) => finding.severity === "info").length,
+      },
+    };
+  }, [baseQaResult, spellCheck]);
+
+  useEffect(() => {
+    const activeBanners = banners.filter((banner) => banner.isVisible !== false);
+    const fields = activeBanners
+      .map((banner) => {
+        const text = richTextToPlainText(banner.content[ENGLISH_LOCALE] ?? "");
+        return {
+          key: banner.slotKey,
+          text,
+          banner,
+        };
+      })
+      .filter((field) => field.text.trim());
+
+    if (fields.length === 0) {
+      setSpellCheck({ loading: false, findings: [], error: null });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(async () => {
+      setSpellCheck((current) => ({ ...current, loading: true, error: null }));
+
+      try {
+        const chunks = [];
+        for (let index = 0; index < fields.length; index += 20) {
+          chunks.push(fields.slice(index, index + 20));
+        }
+
+        const results: Record<string, string[]> = {};
+        for (const chunk of chunks) {
+          const response = await fetch("/api/qa/spellcheck", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              fields: chunk.map((field) => ({ key: field.key, text: field.text })),
+            }),
+            signal: controller.signal,
+          });
+          const json = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(
+              typeof json.error === "string" ? json.error : "Unable to run spell check."
+            );
+          }
+          Object.assign(results, json.results ?? {});
+        }
+
+        const findings = fields.flatMap((field) => {
+          const words = results[field.key] ?? [];
+          if (words.length === 0) return [];
+
+          return [
+            {
+              severity: "warning" as const,
+              title: `${bannerDisplayName(field.banner)} has possible misspellings`,
+              detail: words.slice(0, 8).join(", "),
+              page: field.banner.page,
+              slotKey: field.banner.slotKey,
+              locale: ENGLISH_LOCALE,
+            },
+          ];
+        });
+
+        setSpellCheck({ loading: false, findings, error: null });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setSpellCheck({
+          loading: false,
+          findings: [],
+          error: error instanceof Error ? error.message : "Unable to run spell check.",
+        });
+      }
+    }, 600);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeoutId);
+    };
+  }, [banners]);
 
   function focusQaFinding(finding: GrowQaFinding) {
     if (finding.page) setPage(finding.page);
@@ -507,7 +650,7 @@ export default function GrowEditor({
     });
   }
 
-  function removeBlock(slotKey: string) {
+  function doRemoveBlock(slotKey: string) {
     setSaved(false);
     setBanners((prev) => {
       const current = prev.find((banner) => banner.slotKey === slotKey);
@@ -555,11 +698,96 @@ export default function GrowEditor({
     ]);
   }
 
+  function addImportedUnmappedBlock(
+    item: GrowLiveImportUnmapped,
+    itemIndex: number,
+    sectionId: GrowUpdateCenterSection
+  ) {
+    const timestamp = Date.now();
+    const sectionBlocks = sortedUpdateCenterBlocks(banners).filter(
+      (banner) => sectionForBanner(banner) === sectionId
+    );
+    const nextPosition =
+      Math.max(1000, ...banners.filter((banner) => banner.page === "UPDATE_CENTER").map((banner) => banner.position)) +
+      1;
+    const nextOrder = Math.max(0, ...sectionBlocks.map(orderForBanner)) + 1;
+    const slotKey = `imported-${sectionId.toLowerCase()}-${timestamp}`;
+
+    setBanners((prev) => [
+      ...prev,
+      {
+        id: -timestamp,
+        page: "UPDATE_CENTER",
+        slotKey,
+        position: nextPosition,
+        section: sectionId,
+        displayOrder: nextOrder,
+        isVisible: true,
+        size: null,
+        ctaLabel: item.ctaLabel,
+        linkDirection: item.linkDirection,
+        imageInfo: item.imageInfo,
+        imagePath: null,
+        content: {
+          ...Object.fromEntries(GROW_LOCALE_CODES.map((code) => [code, ""])),
+          [ENGLISH_LOCALE]: item.content?.[ENGLISH_LOCALE] || item.preview || "",
+        },
+      },
+    ]);
+    setGrowImportResult((current) =>
+      current
+        ? {
+            ...current,
+            unmapped: current.unmapped.filter((_, index) => index !== itemIndex),
+          }
+        : current
+    );
+    setSaved(false);
+    setPage("UPDATE_CENTER");
+    setFocusedSlotKey(slotKey);
+    toast.success(`${item.label} added to ${GROW_UPDATE_CENTER_SECTIONS.find((section) => section.id === sectionId)?.label}.`);
+  }
+
   function clearFocusedSlotIfLeavingCard(event: FocusEvent<HTMLDivElement>) {
     const nextFocusedElement = event.relatedTarget;
     if (!nextFocusedElement || !event.currentTarget.contains(nextFocusedElement as Node)) {
       setFocusedSlotKey(null);
     }
+  }
+
+  function setHeroSlideCount(count: number) {
+    setSaved(false);
+    setBanners((prev) =>
+      prev.map((banner) =>
+        HERO_SLOT_KEYS.includes(banner.slotKey)
+          ? { ...banner, isVisible: HERO_SLOT_KEYS.indexOf(banner.slotKey) < count }
+          : banner
+      )
+    );
+    if (focusedSlotKey && HERO_SLOT_KEYS.indexOf(focusedSlotKey) >= count) {
+      setFocusedSlotKey(null);
+    }
+  }
+
+  const dirty = !saved;
+
+  // Warn before a full page unload (refresh/close/browser nav) with unsaved work.
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
+
+  function leaveToRequest() {
+    if (dirty) {
+      setConfirm({ kind: "leave" });
+      return;
+    }
+    router.push(`/workRequest/${requestId}`);
   }
 
   async function save() {
@@ -601,8 +829,376 @@ export default function GrowEditor({
     }
   }
 
+  function importedPreviewText(banner: GrowLiveImportBanner) {
+    return richTextToPlainText(banner.content[ENGLISH_LOCALE] ?? "").slice(0, 180);
+  }
+
+  function applyImportedBanner(imported: GrowLiveImportBanner) {
+    let applied = false;
+    setBanners((prev) =>
+      prev.map((banner) => {
+        if (banner.slotKey !== imported.slotKey) return banner;
+        applied = true;
+        return {
+          ...banner,
+          page: imported.page as GrowBannerDTO["page"],
+          section: imported.section ?? banner.section,
+          displayOrder: imported.displayOrder ?? banner.displayOrder,
+          isVisible: imported.isVisible,
+          size: imported.size,
+          ctaLabel: imported.ctaLabel,
+          linkDirection: imported.linkDirection,
+          imageInfo: imported.imageInfo,
+          imagePath: imported.imagePath,
+          content: {
+            ...banner.content,
+            [ENGLISH_LOCALE]: imported.content[ENGLISH_LOCALE] ?? "",
+          },
+        };
+      })
+    );
+
+    if (applied) {
+      setSaved(false);
+      setPage(imported.page);
+      setFocusedSlotKey(imported.slotKey);
+      toast.success(`${imported.label} applied to draft.`);
+    } else {
+      toast.error(`${imported.label} could not be applied because the slot no longer exists.`);
+    }
+  }
+
+  function applyImportedPage(pageKey: GrowPageKey) {
+    const imports = growImportResult?.pages[pageKey] ?? [];
+    if (!imports.length) return;
+    const importMap = new Map(imports.map((item) => [item.slotKey, item]));
+    setBanners((prev) =>
+      prev.map((banner) => {
+        const imported = importMap.get(banner.slotKey);
+        if (!imported) return banner;
+        return {
+          ...banner,
+          page: imported.page as GrowBannerDTO["page"],
+          section: imported.section ?? banner.section,
+          displayOrder: imported.displayOrder ?? banner.displayOrder,
+          isVisible: imported.isVisible,
+          size: imported.size,
+          ctaLabel: imported.ctaLabel,
+          linkDirection: imported.linkDirection,
+          imageInfo: imported.imageInfo,
+          imagePath: imported.imagePath,
+          content: {
+            ...banner.content,
+            [ENGLISH_LOCALE]: imported.content[ENGLISH_LOCALE] ?? "",
+          },
+        };
+      })
+    );
+    setSaved(false);
+    setPage(pageKey);
+    setGrowImportPanelOpen(false);
+    toast.success(`${pageKey === "HOME" ? "GROW Home Page" : "Update Center"} import applied to draft.`);
+  }
+
+  function applyAllImported() {
+    if (!growImportResult) return;
+    const imports = [...growImportResult.pages.HOME, ...growImportResult.pages.UPDATE_CENTER];
+    if (!imports.length) return;
+    const importMap = new Map(imports.map((item) => [item.slotKey, item]));
+    setBanners((prev) =>
+      prev.map((banner) => {
+        const imported = importMap.get(banner.slotKey);
+        if (!imported) return banner;
+        return {
+          ...banner,
+          page: imported.page as GrowBannerDTO["page"],
+          section: imported.section ?? banner.section,
+          displayOrder: imported.displayOrder ?? banner.displayOrder,
+          isVisible: imported.isVisible,
+          size: imported.size,
+          ctaLabel: imported.ctaLabel,
+          linkDirection: imported.linkDirection,
+          imageInfo: imported.imageInfo,
+          imagePath: imported.imagePath,
+          content: {
+            ...banner.content,
+            [ENGLISH_LOCALE]: imported.content[ENGLISH_LOCALE] ?? "",
+          },
+        };
+      })
+    );
+    setSaved(false);
+    setGrowImportPanelOpen(false);
+    toast.success("Live GROW baseline applied to draft.");
+  }
+
+  async function pullGrowBaseline() {
+    const username = importCredentials.username.trim();
+    const password = importCredentials.password;
+
+    setImportingGrow(true);
+    setGrowImportPanelOpen(true);
+    setGrowImportStep("signing-in");
+    setGrowImportResult(null);
+
+    const timers = [
+      window.setTimeout(() => setGrowImportStep("clearing-prompts"), 2200),
+      window.setTimeout(() => setGrowImportStep("opening-home"), 4800),
+      window.setTimeout(() => setGrowImportStep("reading-home"), 7200),
+      window.setTimeout(() => setGrowImportStep("opening-update-center"), 10600),
+      window.setTimeout(() => setGrowImportStep("reading-update-center"), 13200),
+    ];
+
+    try {
+      const response = await fetch("/api/liveImport/grow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(username || password ? { username, password } : {}),
+      });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(json.error || `Import failed with HTTP ${response.status}.`);
+      }
+      setGrowImportResult(json as GrowLiveImportResult);
+      setImportCredentials((current) => ({ ...current, password: "" }));
+      setGrowImportStep("ready");
+      toast.success("Live GROW baseline is ready to review.");
+    } catch (error) {
+      setGrowImportStep("error");
+      toast.error(error instanceof Error ? error.message : "Unable to pull the live GROW baseline.");
+    } finally {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      setImportingGrow(false);
+    }
+  }
+
+  function renderImportedGroup(pageKey: GrowPageKey, title: string) {
+    const items = growImportResult?.pages[pageKey] ?? [];
+    return (
+      <div className="rounded-lg border bg-background p-3">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold">{title}</h3>
+            <p className="text-xs text-muted-foreground">
+              {items.length ? `${items.length} mapped item${items.length === 1 ? "" : "s"}` : "No mapped items found."}
+            </p>
+          </div>
+          <Button size="sm" variant="outline" disabled={!items.length} onClick={() => applyImportedPage(pageKey)}>
+            Apply page
+          </Button>
+        </div>
+        <div className="grid gap-2">
+          {items.map((item) => (
+            <div key={`${pageKey}-${item.slotKey}`} className="rounded-lg border bg-muted/20 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">{item.label}</p>
+                  <p className="text-xs text-muted-foreground">{item.slotKey}</p>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => applyImportedBanner(item)}>
+                  Apply slot
+                </Button>
+              </div>
+              <p className="mt-2 line-clamp-3 text-xs leading-5 text-muted-foreground">
+                {importedPreviewText(item) || "No text content detected."}
+              </p>
+              {(item.imageInfo || item.ctaLabel || item.linkDirection) && (
+                <div className="mt-2 grid gap-1 text-xs text-muted-foreground">
+                  {item.imageInfo && <span className="truncate">Image: {item.imageInfo}</span>}
+                  {item.ctaLabel && <span>CTA: {item.ctaLabel}</span>}
+                  {item.linkDirection && <span className="truncate">Link: {item.linkDirection}</span>}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  function renderLiveImportPanel() {
+    const stepIndex = GROW_IMPORT_STEPS.findIndex((step) => step.key === growImportStep);
+    const importedCount = growImportResult
+      ? growImportResult.pages.HOME.length + growImportResult.pages.UPDATE_CENTER.length
+      : 0;
+    return (
+      <section className="mb-4 rounded-xl border bg-background p-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <button
+              type="button"
+              onClick={() => setGrowImportPanelOpen((current) => !current)}
+              className="mb-1 flex items-center gap-2 text-left text-sm font-semibold"
+              aria-expanded={growImportPanelOpen}
+            >
+              <Download className="h-4 w-4 text-primaryCol" />
+              Pull live GROW baseline
+              <ChevronDown
+                className={cn("h-4 w-4 text-muted-foreground transition-transform", growImportPanelOpen && "rotate-180")}
+              />
+            </button>
+            <p className="max-w-2xl text-xs leading-5 text-muted-foreground">
+              {growImportResult && !growImportPanelOpen
+                ? `${importedCount} mapped items imported. Reopen to review or apply more slots.`
+                : "Import the live GROW Home and Update Center pages into a review panel. Nothing changes in this draft until you apply a slot, page, or the full import."}
+            </p>
+          </div>
+          {growImportResult && growImportPanelOpen && (
+            <Button size="sm" className="gap-2" onClick={applyAllImported}>
+              <Check className="h-4 w-4" />
+              Apply all
+            </Button>
+          )}
+        </div>
+
+        {!growImportPanelOpen && growImportResult && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => setGrowImportPanelOpen(true)}>
+              Review import
+            </Button>
+            <Button size="sm" variant="outline" onClick={pullGrowBaseline} disabled={importingGrow} className="gap-2">
+              {importingGrow ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              Refresh baseline
+            </Button>
+          </div>
+        )}
+
+        {growImportPanelOpen && (
+          <>
+            <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+              <Input
+                value={importCredentials.username}
+                onChange={(e) => setImportCredentials((current) => ({ ...current, username: e.target.value }))}
+                placeholder="Melaleuca username"
+                autoComplete="username"
+                className="text-sm"
+              />
+              <Input
+                type="password"
+                value={importCredentials.password}
+                onChange={(e) => setImportCredentials((current) => ({ ...current, password: e.target.value }))}
+                placeholder="Password"
+                autoComplete="current-password"
+                className="text-sm"
+              />
+              <Button onClick={pullGrowBaseline} disabled={importingGrow} className="gap-2">
+                {importingGrow ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                {importingGrow ? "Importing..." : "Import baseline"}
+              </Button>
+            </div>
+
+            {(importingGrow || growImportStep === "ready" || growImportStep === "error") && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {GROW_IMPORT_STEPS.map((step, index) => {
+                  const active = step.key === growImportStep;
+                  const complete = stepIndex > index || growImportStep === "ready";
+                  return (
+                    <span
+                      key={step.key}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
+                        active && "border-primaryCol bg-primaryCol/10 text-primaryCol",
+                        complete && !active && "border-green-200 bg-green-50 text-green-700"
+                      )}
+                    >
+                      {complete && !active ? <CheckCircle2 className="h-3.5 w-3.5" /> : null}
+                      {active && importingGrow ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      {step.label}
+                    </span>
+                  );
+                })}
+                {growImportStep === "error" && (
+                  <span className="inline-flex rounded-full border border-destructive/30 bg-destructive/10 px-2.5 py-1 text-xs font-medium text-destructive">
+                    Import failed
+                  </span>
+                )}
+              </div>
+            )}
+
+            {growImportResult && (
+              <div className="mt-4 grid gap-3 xl:grid-cols-2">
+                {renderImportedGroup("HOME", "GROW Home Page")}
+                {renderImportedGroup("UPDATE_CENTER", "Update Center")}
+                {growImportResult.unmapped.length > 0 && (
+                  <div className="rounded-lg border bg-muted/20 p-3 xl:col-span-2">
+                    <h3 className="text-sm font-semibold">Unmapped / needs review</h3>
+                    <p className="mb-3 text-xs text-muted-foreground">
+                      These items were detected but not applied to a known editable slot.
+                    </p>
+                    <div className="grid gap-2 md:grid-cols-2">
+                      {growImportResult.unmapped.map((item, index) => (
+                        <div key={`${item.page}-${item.label}-${index}`} className="rounded-lg border bg-background p-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">
+                                  {item.page === "HOME" ? "Home" : "Update Center"}
+                                </span>
+                                {item.section && (
+                                  <span className="rounded-full bg-primaryCol/10 px-2 py-0.5 text-xs font-semibold text-primaryCol">
+                                    {GROW_UPDATE_CENTER_SECTIONS.find((section) => section.id === item.section)?.label}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-2 text-sm font-semibold">{item.label}</p>
+                            </div>
+                            {item.page === "UPDATE_CENTER" && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {(item.section
+                                  ? [
+                                      item.section,
+                                      ...GROW_UPDATE_CENTER_SECTIONS.map((section) => section.id).filter(
+                                        (sectionId) => sectionId !== item.section
+                                      ),
+                                    ]
+                                  : GROW_UPDATE_CENTER_SECTIONS.map((section) => section.id)
+                                ).map((sectionId, buttonIndex) => {
+                                  const sectionLabel =
+                                    GROW_UPDATE_CENTER_SECTIONS.find((section) => section.id === sectionId)?.label ??
+                                    "section";
+                                  return (
+                                    <Button
+                                      key={`${item.label}-${sectionId}`}
+                                      size="sm"
+                                      variant={buttonIndex === 0 ? "default" : "outline"}
+                                      onClick={() => addImportedUnmappedBlock(item, index, sectionId)}
+                                      className="gap-1.5"
+                                    >
+                                      <Plus className="h-3.5 w-3.5" />
+                                      {buttonIndex === 0 ? `Add to ${sectionLabel}` : sectionLabel}
+                                    </Button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                          <p className="mt-1 text-xs text-muted-foreground">{item.reason}</p>
+                          <p className="mt-2 line-clamp-3 text-xs leading-5 text-muted-foreground">
+                            {item.preview || "No preview text detected."}
+                          </p>
+                          {(item.imageInfo || item.ctaLabel || item.linkDirection) && (
+                            <div className="mt-2 grid gap-1 text-xs text-muted-foreground">
+                              {item.imageInfo && <span className="truncate">Image: {item.imageInfo}</span>}
+                              {item.ctaLabel && <span>CTA: {item.ctaLabel}</span>}
+                              {item.linkDirection && <span className="truncate">Link: {item.linkDirection}</span>}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    );
+  }
+
   function renderHomeSlotEditor({ slot, banner }: { slot: GrowSlot; banner?: GrowBannerDTO }) {
       if (!banner) return null;
+      const isGeneralHomeNotes = slot.slotKey === "upcoming-events";
 
       return (
         <div
@@ -618,12 +1214,12 @@ export default function GrowEditor({
               {slot.hint && <p className="mt-0.5 text-xs text-muted-foreground">{slot.hint}</p>}
             </div>
             <span className="rounded-full border bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-              Pos {slot.position + 1}
+              {slot.slotKey.startsWith("hero-") ? `Slide ${HERO_SLOT_KEYS.indexOf(slot.slotKey) + 1}` : `Pos ${slot.position + 1}`}
             </span>
           </div>
           <div className="mb-1 flex items-center justify-between gap-3">
             <label className="text-xs font-medium uppercase text-muted-foreground">
-              Banner copy
+              {isGeneralHomeNotes ? "Request notes" : "Banner copy"}
             </label>
             <span className="text-xs text-muted-foreground">
               {currentLocale.label}
@@ -632,44 +1228,52 @@ export default function GrowEditor({
           <Textarea
             value={banner.content[locale] ?? ""}
             onChange={(e) => patchText(slot.slotKey, e.target.value)}
-            placeholder="Enter copy shown in this slot"
-            className="min-h-16 text-sm"
+            placeholder={
+              isGeneralHomeNotes
+                ? "Describe any requested changes to Quick Links or static homepage tiles."
+                : "Enter copy shown in this slot"
+            }
+            className={cn("text-sm", isGeneralHomeNotes ? "min-h-28" : "min-h-16")}
           />
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            <Input
-              value={banner.size ?? ""}
-              onChange={(e) => patchBanner(slot.slotKey, { size: e.target.value })}
-              placeholder="Size"
-              className="text-sm"
-            />
-            <Input
-              value={banner.ctaLabel ?? ""}
-              onChange={(e) => patchBanner(slot.slotKey, { ctaLabel: e.target.value })}
-              placeholder="CTA"
-              className="text-sm"
-            />
-            <Input
-              value={banner.linkDirection ?? ""}
-              onChange={(e) => patchBanner(slot.slotKey, { linkDirection: e.target.value })}
-              placeholder="Link direction"
-              className="col-span-2 text-sm"
-            />
-            {slot.image && (
+          {!isGeneralHomeNotes && (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <Input
-                value={banner.imageInfo ?? ""}
-                onChange={(e) => patchBanner(slot.slotKey, { imageInfo: e.target.value })}
-                placeholder="Image info / path"
-                className="col-span-2 text-sm"
+                value={banner.ctaLabel ?? ""}
+                onChange={(e) => patchBanner(slot.slotKey, { ctaLabel: e.target.value })}
+                placeholder="CTA"
+                className="sm:col-span-2 text-sm"
               />
-            )}
-          </div>
+              <Input
+                value={banner.linkDirection ?? ""}
+                onChange={(e) => patchBanner(slot.slotKey, { linkDirection: e.target.value })}
+                placeholder="Link direction"
+                className="sm:col-span-2 text-sm"
+              />
+              {slot.image && (
+                <Input
+                  value={banner.imageInfo ?? ""}
+                  onChange={(e) => patchBanner(slot.slotKey, { imageInfo: e.target.value })}
+                  placeholder="Image info / path"
+                  className="sm:col-span-2 text-sm"
+                />
+              )}
+              <Input
+                value={banner.size ?? ""}
+                onChange={(e) => patchBanner(slot.slotKey, { size: e.target.value })}
+                placeholder="Placement notes"
+                className="sm:col-span-2 text-sm"
+              />
+            </div>
+          )}
         </div>
       );
   }
 
   function renderHomeEditor() {
     return HOME_EDITOR_SECTIONS.map((section) => {
-      const sectionSlots = pageBanners.filter(({ slot }) => section.matches(slot));
+      const sectionSlots = pageBanners
+        .filter(({ slot }) => section.matches(slot))
+        .filter(({ banner }) => section.id !== "hero" || banner?.isVisible !== false);
       if (sectionSlots.length === 0) return null;
       const SectionIcon = section.icon;
 
@@ -689,6 +1293,35 @@ export default function GrowEditor({
               {sectionSlots.length} {sectionSlots.length === 1 ? "slot" : "slots"}
             </span>
           </div>
+          {section.id === "hero" && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2">
+              <div>
+                <p className="text-sm font-medium">Hero slides in this request</p>
+                <p className="text-xs text-muted-foreground">Choose how many slide positions are part of this update.</p>
+              </div>
+              <div className="flex rounded-lg border bg-muted/30 p-1 text-xs">
+                {HERO_SLOT_KEYS.map((slotKey, index) => {
+                  const count = index + 1;
+                  return (
+                    <button
+                      key={slotKey}
+                      type="button"
+                      onClick={() => setHeroSlideCount(count)}
+                      className={cn(
+                        "h-8 min-w-8 rounded-md px-2 font-semibold transition-colors",
+                        heroSlideCount === count
+                          ? "bg-primaryCol text-white"
+                          : "text-muted-foreground hover:bg-background hover:text-foreground"
+                      )}
+                      aria-pressed={heroSlideCount === count}
+                    >
+                      {count}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="flex flex-col gap-3">
             {sectionSlots.map((slotEntry) => renderHomeSlotEditor(slotEntry))}
           </div>
@@ -741,7 +1374,7 @@ export default function GrowEditor({
               variant="outline"
               size="icon"
               aria-label="Remove block"
-              onClick={() => removeBlock(banner.slotKey)}
+              onClick={() => setConfirm({ kind: "removeBlock", slotKey: banner.slotKey, label: bannerDisplayName(banner) })}
             >
               <Trash2 className="h-4 w-4" />
             </Button>
@@ -927,7 +1560,7 @@ export default function GrowEditor({
     };
 
     return (
-      <section className="mb-4 rounded-xl border bg-background p-3">
+      <section className="rounded-xl border bg-background p-3 text-foreground shadow-xl">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex min-w-0 items-start gap-3">
             <span
@@ -950,11 +1583,17 @@ export default function GrowEditor({
               <p className="text-xs font-semibold uppercase text-muted-foreground">Quality review</p>
               <h2 className="text-base font-semibold">{qaSummaryText()}</h2>
               <p className="text-xs text-muted-foreground">
-                Checks cover schedule, copy, translations, images, links, and Update Center details.
+                Checks cover schedule, English copy, spelling, images, links, and Update Center details.
               </p>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            {spellCheck.loading && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-primaryCol/20 bg-primaryCol/10 px-2.5 py-1 text-xs font-medium text-primaryCol">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Spell check
+              </span>
+            )}
             {(["error", "warning", "info"] as GrowQaSeverity[]).map((severity) => {
               const meta = severityMeta[severity];
               const Icon = meta.icon;
@@ -1026,10 +1665,10 @@ export default function GrowEditor({
           <div>
             <h1 className="text-2xl font-bold">GROW Update</h1>
             <p className="text-sm text-muted-foreground">
-              Choose a content area, edit localized copy, and check the live preview as you work.
+              Choose a content area, edit English copy, and check the live preview as you work.
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => router.push(`/workRequest/${requestId}`)}>
+          <Button variant="outline" size="sm" onClick={leaveToRequest}>
             Return to Request
           </Button>
         </div>
@@ -1060,20 +1699,22 @@ export default function GrowEditor({
             />
           </div>
           <div className="col-span-2">
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Design link</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+              Design reference link <span className="font-normal">(optional)</span>
+            </label>
             <Input
               value={meta.designLink}
               onChange={(e) => {
                 setSaved(false);
                 setMeta((m) => ({ ...m, designLink: e.target.value }));
               }}
-              placeholder="https://..."
+              placeholder="Add later when design is approved"
               className="text-sm"
             />
           </div>
         </div>
 
-        {renderQaPanel()}
+        {renderLiveImportPanel()}
 
         <section className="mb-4 rounded-xl border bg-background p-3">
           <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase text-muted-foreground">
@@ -1133,27 +1774,10 @@ export default function GrowEditor({
                 <p className="text-xs text-muted-foreground">{currentPageDetails.description}</p>
               </div>
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase text-muted-foreground">
-                <Languages className="h-4 w-4" />
-                Locale
-              </span>
-              <div className="flex rounded-lg border bg-background p-1 text-xs">
-            {GROW_LOCALES.map((l) => (
-              <button
-                key={l.code}
-                type="button"
-                onClick={() => setLocale(l.code)}
-                className={cn(
-                  "rounded-md px-2.5 py-1.5 font-medium transition-colors",
-                  locale === l.code ? "bg-primaryCol text-white" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {l.short}
-              </button>
-            ))}
-              </div>
-            </div>
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-background px-2.5 py-1 text-xs font-semibold uppercase text-muted-foreground">
+              <Languages className="h-4 w-4" />
+              English only
+            </span>
           </div>
         </div>
 
@@ -1162,7 +1786,37 @@ export default function GrowEditor({
         </div>
 
         <div className="sticky bottom-4 z-10 mt-4 flex items-center justify-between gap-3 rounded-xl bg-primaryCol px-4 py-3 shadow-lg">
-          <span className="text-xs text-white/80">{saved ? "All changes saved" : "Unsaved changes"}</span>
+          {showQaDetails && (
+            <div className="absolute bottom-full left-0 right-0 mb-3 max-h-[460px] overflow-y-auto">
+              {renderQaPanel()}
+            </div>
+          )}
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <span className="text-xs text-white/80">{saved ? "All changes saved" : "Unsaved changes"}</span>
+            <button
+              type="button"
+              onClick={() => setShowQaDetails((current) => !current)}
+              aria-expanded={showQaDetails}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors",
+                qaResult.counts.error
+                  ? "bg-white text-destructive hover:bg-white/90"
+                  : "bg-white/15 text-white hover:bg-white/25"
+              )}
+            >
+              {spellCheck.loading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : qaResult.counts.error ? (
+                <AlertCircle className="h-3.5 w-3.5" />
+              ) : qaResult.counts.warning ? (
+                <AlertTriangle className="h-3.5 w-3.5" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5" />
+              )}
+              QA: {qaSummaryText()}
+              <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", showQaDetails && "rotate-180")} />
+            </button>
+          </div>
           <Button
             onClick={save}
             disabled={saving}
@@ -1181,6 +1835,39 @@ export default function GrowEditor({
         highlightSlotKey={focusedSlotKey}
         pauseHeroAutoplay={page === "HOME" && Boolean(focusedSlotKey?.startsWith("hero-"))}
       />
+
+      <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirm?.kind === "leave" ? "Discard unsaved changes?" : "Remove this block?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirm?.kind === "leave"
+                ? "This GROW update has unsaved changes. If you leave now, they will be lost."
+                : confirm?.kind === "removeBlock"
+                ? `"${confirm.label}" will be removed from the update. You can re-add it before saving if this was a mistake.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{confirm?.kind === "leave" ? "Keep editing" : "Cancel"}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const c = confirm;
+                setConfirm(null);
+                if (c?.kind === "leave") {
+                  router.push(`/workRequest/${requestId}`);
+                } else if (c?.kind === "removeBlock") {
+                  doRemoveBlock(c.slotKey);
+                }
+              }}
+            >
+              {confirm?.kind === "leave" ? "Discard changes" : "Remove"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   );
 }

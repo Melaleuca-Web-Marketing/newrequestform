@@ -41,7 +41,7 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 
-  --color-primaryCol: #30862d;
+  --color-primaryCol: var(--primaryCol);
   --font-productStore: Roboto, "Times New Roman", sans-serif;
 }
 
@@ -63,6 +63,7 @@
 
 :root {
   --radius: 0.625rem;
+  --primaryCol: #30862d;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -97,6 +98,8 @@
 }
 
 .dark {
+  /* Lighter brand green so text-primaryCol / tints / rings stay legible on dark. */
+  --primaryCol: #5cbf57;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);

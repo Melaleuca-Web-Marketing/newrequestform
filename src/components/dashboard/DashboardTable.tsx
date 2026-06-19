@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   Clock3,
   FileText,
   Plus,
@@ -19,7 +20,6 @@ import { columns } from "./columns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -259,6 +259,7 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
   const [country, setCountry] = useState("");
   const [channel, setChannel] = useState("");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [filtersOpen, setFiltersOpen] = useState(false); // mobile filter disclosure
 
   // Distinct country/channel values present in the data.
   const countries = useMemo(
@@ -403,40 +404,41 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
   return (
     <div className="flex min-h-[calc(100vh-57px)] flex-col lg:flex-row">
       <aside className="w-full shrink-0 border-b bg-muted/30 px-4 py-4 lg:w-64 lg:border-b-0 lg:border-r lg:py-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
             Filters
+            {hasActiveFilters && (
+              <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-primaryCol align-middle" aria-label="filters active" />
+            )}
           </h2>
-          {hasActiveFilters && (
+          <div className="flex items-center gap-1">
+            {hasActiveFilters && (
+              <button
+                onClick={clearFilters}
+                className="flex min-h-8 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3 w-3" />
+                Clear
+              </button>
+            )}
             <button
-              onClick={clearFilters}
-              className="flex min-h-8 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              type="button"
+              onClick={() => setFiltersOpen((o) => !o)}
+              aria-expanded={filtersOpen}
+              className="flex min-h-8 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden"
             >
-              <X className="h-3 w-3" />
-              Clear
+              {filtersOpen ? "Hide" : "Show"}
+              <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", filtersOpen && "rotate-180")} />
             </button>
-          )}
+          </div>
         </div>
 
-        <label
+        <div
           className={cn(
-            "mt-4 flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm transition-colors",
-            hasIdentity ? "cursor-pointer bg-background hover:bg-muted/50" : "cursor-not-allowed opacity-60"
+            "mt-4 grid gap-4 md:grid-cols-[1fr_1fr] lg:flex lg:flex-col lg:gap-5",
+            !filtersOpen && "hidden lg:flex"
           )}
-          title={hasIdentity ? undefined : "Set your name or email on a request to use this."}
         >
-          <span className="flex items-center gap-2 font-medium">
-            <User className="h-4 w-4 text-muted-foreground" />
-            My requests
-          </span>
-          <Switch
-            checked={mineOnly}
-            disabled={!hasIdentity}
-            onCheckedChange={(checked) => handleFilterChange(() => setMineOnly(checked))}
-          />
-        </label>
-
-        <div className="mt-4 grid gap-4 md:grid-cols-[1fr_1fr] lg:flex lg:flex-col lg:gap-5">
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-medium text-muted-foreground">
               Search
@@ -610,7 +612,7 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
       <div className="flex-1 min-w-0 px-4 py-5 sm:px-6 lg:py-6">
         <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between lg:mb-6">
           <div>
-            <h2 className="text-3xl font-bold">Dashboard</h2>
+            <h1 className="text-3xl font-bold">Dashboard</h1>
             <p className="mt-0.5 text-sm text-muted-foreground">
               {filtered.length} request{filtered.length !== 1 ? "s" : ""}
               {hasActiveFilters ? " match your filters" : ""}

@@ -11,7 +11,8 @@
     "prisma:prepare": "node scripts/prepare-prisma-schema.mjs",
     "prisma:generate:sqlite": "node scripts/prepare-prisma-schema.mjs sqlite && prisma generate --schema prisma/schema.generated.prisma",
     "prisma:generate:postgres": "node scripts/prepare-prisma-schema.mjs postgresql && prisma generate --schema prisma/schema.generated.prisma",
-    "prisma:db-push:postgres": "node scripts/prepare-prisma-schema.mjs postgresql && prisma db push --schema prisma/schema.generated.prisma"
+    "prisma:db-push:postgres": "node scripts/prepare-prisma-schema.mjs postgresql && prisma db push --schema prisma/schema.generated.prisma",
+    "deploy:pm2:xvfb": "bash scripts/deploy-pm2-xvfb.sh"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

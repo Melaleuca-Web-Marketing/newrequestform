@@ -3,6 +3,8 @@ import type { DashboardRequest } from "@/components/dashboard/types";
 import { getRevisionSyncSummary } from "@/lib/workRequestRevisionSync";
 import prisma from "../../lib/prisma";
 
+export const dynamic = "force-dynamic";
+
 export default async function Home() {
   const workRequests = await prisma.workRequest.findMany({
     orderBy: { createdAt: "desc" },

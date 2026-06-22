@@ -51,4 +51,5 @@ next-env.d.ts
 
 /app/generated/prisma
 /prisma/dev.db
+/prisma/schema.generated.prisma
 

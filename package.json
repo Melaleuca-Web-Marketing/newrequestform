@@ -7,7 +7,11 @@
     "dev:3001": "next dev --turbopack -p 3001",
     "build": "next build --turbopack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "prisma:prepare": "node scripts/prepare-prisma-schema.mjs",
+    "prisma:generate:sqlite": "node scripts/prepare-prisma-schema.mjs sqlite && prisma generate --schema prisma/schema.generated.prisma",
+    "prisma:generate:postgres": "node scripts/prepare-prisma-schema.mjs postgresql && prisma generate --schema prisma/schema.generated.prisma",
+    "prisma:db-push:postgres": "node scripts/prepare-prisma-schema.mjs postgresql && prisma db push --schema prisma/schema.generated.prisma"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

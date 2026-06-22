@@ -61,6 +61,20 @@ function livePageUrl(pathOrUrl: string) {
     : new URL(pathOrUrl, baseUrl()).toString();
 }
 
+function shouldRunHeadless() {
+  const configured = process.env.PLAYWRIGHT_HEADLESS;
+  if (configured === undefined) return true;
+  return !["0", "false", "no"].includes(configured.toLowerCase());
+}
+
+function browserLaunchArgs() {
+  const args = ["--start-maximized", "--disable-save-password-bubble"];
+  if (process.platform === "linux") {
+    args.push("--no-sandbox", "--disable-dev-shm-usage");
+  }
+  return args;
+}
+
 async function activePage(context: BrowserContext) {
   const page = context.pages()[0] ?? (await context.newPage());
   page.setDefaultTimeout(45_000);
@@ -144,8 +158,8 @@ export async function ensureSession() {
   if (!sessionPromise) {
     sessionPromise = (async () => {
       const browser = await chromium.launch({
-        headless: false,
-        args: ["--start-maximized", "--disable-save-password-bubble"],
+        headless: shouldRunHeadless(),
+        args: browserLaunchArgs(),
       });
       const context = await browser.newContext({
         viewport: { width: 1440, height: 1000 },

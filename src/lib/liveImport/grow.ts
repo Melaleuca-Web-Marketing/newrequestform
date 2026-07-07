@@ -461,9 +461,15 @@ async function extractUpdateCenter(page: Page): Promise<UpdateCenterExtraction> 
         element;
       const detailArea = element.querySelector(".o-accordion__content [class*='text-base'], .o-accordion__content");
 
+      const textWithoutMedia = (source: Element) => {
+        const clone = source.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll("script,style,svg,noscript,picture,img,source,video,iframe,canvas").forEach((node) => node.remove());
+        return clean(clone.textContent);
+      };
+
       const cleanClone = (source: Element) => {
         const clone = source.cloneNode(true) as HTMLElement;
-        clone.querySelectorAll("script,style,svg,noscript").forEach((node) => node.remove());
+        clone.querySelectorAll("script,style,svg,noscript,picture,img,source,video,iframe,canvas").forEach((node) => node.remove());
         clone.querySelectorAll("button").forEach((node) => node.remove());
         clone.querySelectorAll("[class],[style],[data-testid],[data-gtm-promo],[data-opt-promo],[tabindex]").forEach(
           (node) => {
@@ -475,16 +481,11 @@ async function extractUpdateCenter(page: Page): Promise<UpdateCenterExtraction> 
             node.removeAttribute("tabindex");
           }
         );
-        clone.querySelectorAll("img").forEach((image) => {
-          const sourceImage = image as HTMLImageElement;
-          const resolved = absoluteUrl(sourceImage.dataset.src || sourceImage.currentSrc || sourceImage.getAttribute("src") || sourceImage.src);
-          if (resolved) sourceImage.setAttribute("src", resolved);
-        });
         return clone.innerHTML.trim();
       };
 
       return {
-        summaryHtml: cleanClone(summarySource) || `<p>${clean(element.textContent)}</p>`,
+        summaryHtml: cleanClone(summarySource) || `<p>${textWithoutMedia(element)}</p>`,
         detailsHtml: detailArea ? cleanClone(detailArea) : "",
       };
     };

@@ -1234,6 +1234,7 @@ export default function WorkRequestPageClient({
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
+                          <WorkItemExportButtons requestId={id} entityType="grow-update" entityId={grow.id} />
                           <Button asChild variant="outline" size="sm">
                             <Link href={`/workItems/growUpdate/${grow.id}?requestId=${id}`}>
                               Open editor
@@ -2074,12 +2075,14 @@ function EditActions({
   editing,
   saving,
   label = "New version",
+  emphasis = false,
   onEdit,
   onCancel,
 }: {
   editing: boolean;
   saving: boolean;
   label?: string;
+  emphasis?: boolean;
   onEdit: () => void;
   onCancel: () => void;
 }) {
@@ -2093,7 +2096,16 @@ function EditActions({
   }
 
   return (
-    <Button type="button" variant="outline" size="sm" onClick={onEdit}>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={onEdit}
+      className={cn(
+        emphasis &&
+          "border-amber-300 bg-amber-50 text-amber-950 shadow-sm hover:border-amber-400 hover:bg-amber-100 hover:text-amber-950"
+      )}
+    >
       <Plus className="h-3.5 w-3.5" />
       {label}
     </Button>
@@ -2112,6 +2124,34 @@ function VersionButton({
       <History className="h-3.5 w-3.5" />
       {open ? "Hide versions" : "Versions"}
     </Button>
+  );
+}
+
+function WorkItemExportButtons({
+  requestId,
+  entityType,
+  entityId,
+}: {
+  requestId: string;
+  entityType: string;
+  entityId: number;
+}) {
+  const baseHref = `/api/workRequest/${requestId}/workItems/${entityType}/${entityId}/export`;
+  return (
+    <>
+      <Button type="button" variant="outline" size="sm" asChild>
+        <a href={`${baseHref}?format=pdf`}>
+          <Download className="h-3.5 w-3.5" />
+          PDF
+        </a>
+      </Button>
+      <Button type="button" variant="outline" size="sm" asChild>
+        <a href={`${baseHref}?format=xlsx`}>
+          <FileSpreadsheet className="h-3.5 w-3.5" />
+          Excel
+        </a>
+      </Button>
+    </>
   );
 }
 
@@ -2760,6 +2800,18 @@ function OpenStockEditList({
                       View details
                     </Link>
                   </Button>
+                  <Button type="button" variant="outline" size="sm" asChild>
+                    <a href={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=pdf`}>
+                      <Download className="h-3.5 w-3.5" />
+                      PDF
+                    </a>
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" asChild>
+                    <a href={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=xlsx`}>
+                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                      Excel
+                    </a>
+                  </Button>
                   <VersionButton
                     open={versionPanelId === item.id}
                     onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}
@@ -2767,6 +2819,7 @@ function OpenStockEditList({
                   <EditActions
                     editing={editing}
                     saving={saving}
+                    emphasis
                     onEdit={() => startEdit(item)}
                     onCancel={() => setEditingId(null)}
                   />
@@ -3324,6 +3377,7 @@ function CouponsTable({
                 <td className="p-3 text-muted-foreground text-xs">{formatDate(c.createdAt)}</td>
                 <td className="p-3">
                   <div className="flex flex-wrap justify-end gap-2">
+                    <WorkItemExportButtons requestId={requestId} entityType="coupon-promo" entityId={c.id} />
                     <VersionButton
                       open={versionPanelId === c.id}
                       onToggle={() => setVersionPanelId((current) => (current === c.id ? null : c.id))}
@@ -3482,6 +3536,7 @@ function WorkbookUploadsTable({
                 </td>
                 <td className="p-3">
                   <div className="flex flex-wrap justify-end gap-2">
+                    <WorkItemExportButtons requestId={requestId} entityType={entityType} entityId={u.id} />
                     <VersionButton
                       open={versionPanelId === u.id}
                       onToggle={() => setVersionPanelId((current) => (current === u.id ? null : u.id))}
@@ -3671,6 +3726,7 @@ function EmailRequestCard({
           <div className="text-xs text-muted-foreground">Versioned updates enabled</div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
+          <WorkItemExportButtons requestId={requestId} entityType="email-campaign" entityId={email.id} />
           <VersionButton
             open={versionsOpen}
             onToggle={() => setVersionsOpen((current) => !current)}
@@ -4039,6 +4095,7 @@ function SmsNotificationCard({
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
+          <WorkItemExportButtons requestId={requestId} entityType="sms-notification" entityId={sms.id} />
           <VersionButton open={versionsOpen} onToggle={() => setVersionsOpen((current) => !current)} />
           <EditActions
             editing={editing}
@@ -4317,6 +4374,7 @@ function GeneralWebRequestsList({
                 </div>
               </div>
               <div className="flex flex-wrap justify-end gap-2">
+                <WorkItemExportButtons requestId={requestId} entityType="general-web-request" entityId={item.id} />
                 <VersionButton
                   open={versionPanelId === item.id}
                   onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}

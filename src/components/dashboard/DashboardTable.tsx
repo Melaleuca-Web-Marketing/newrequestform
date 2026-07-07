@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowRight,
@@ -10,10 +11,18 @@ import {
   ChevronDown,
   Clock3,
   FileText,
+  Globe2,
+  Mail,
+  MessageSquare,
+  Package,
   Plus,
   Search,
+  Tag,
+  TrendingUp,
+  Upload,
   User,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { DataTable } from "./data-table";
 import { columns } from "./columns";
@@ -27,10 +36,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Spinner } from "@/components/ui/spinner";
 import { DatePicker } from "@/components/ui/datepicker";
+import { FlagLabel } from "@/components/ui/flag-label";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/dateUtils";
+import { getWorkRequestCountryFlag } from "@/lib/flags";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
+import {
+  getVisibleWorkItemTypeIds,
+  type WorkItemTypeId,
+} from "@/lib/userPreferences";
+import { DEFAULT_WORK_REQUEST_DEPARTMENT } from "@/lib/workRequestMetadata";
 import { RequestStatusBadge } from "./requestStatus";
 import type { DashboardRequest } from "./types";
 
@@ -39,12 +64,65 @@ const ITEM_TYPES: { key: keyof DashboardRequest["itemCounts"]; label: string }[]
   { key: "coupons", label: "Coupons" },
   { key: "promoUploads", label: "Promotions" },
   { key: "emailRequests", label: "Email" },
+  { key: "smsNotifications", label: "SMS" },
   { key: "generalWebRequests", label: "General Web" },
 ];
 
 const ALL_SENTINEL = "__all";
 
 const PAGE_SIZE = 25;
+
+type QuickAddType = {
+  id: WorkItemTypeId;
+  label: string;
+  icon: LucideIcon;
+  href: (requestId: string) => string;
+};
+
+const QUICK_ADD_TYPES: QuickAddType[] = [
+  {
+    id: "open-stock-sku",
+    label: "Open Stock SKU",
+    icon: Package,
+    href: (id) => `/workItems/openStock/new?requestId=${id}`,
+  },
+  {
+    id: "coupon-promo",
+    label: "Coupon / Promo",
+    icon: Tag,
+    href: (id) => `/workItems/coupon/new?requestId=${id}`,
+  },
+  {
+    id: "upload-promo",
+    label: "Upload Promo",
+    icon: Upload,
+    href: (id) => `/workItems/uploadPromo/new?requestId=${id}`,
+  },
+  {
+    id: "email",
+    label: "Email Request Form",
+    icon: Mail,
+    href: (id) => `/workItems/emailRequest/new?requestId=${id}`,
+  },
+  {
+    id: "sms",
+    label: "SMS Notification",
+    icon: MessageSquare,
+    href: (id) => `/workItems/smsNotification/new?requestId=${id}`,
+  },
+  {
+    id: "general-web",
+    label: "General Web",
+    icon: Globe2,
+    href: (id) => `/workItems/generalWeb/new?requestId=${id}`,
+  },
+  {
+    id: "grow",
+    label: "GROW Update",
+    icon: TrendingUp,
+    href: (id) => `/workItems/growUpdate/new?requestId=${id}`,
+  },
+];
 
 type DueDateFilter =
   | "all"
@@ -260,6 +338,12 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
   const [channel, setChannel] = useState("");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [filtersOpen, setFiltersOpen] = useState(false); // mobile filter disclosure
+  const [savingQuickAddType, setSavingQuickAddType] =
+    useState<WorkItemTypeId | null>(null);
+  const visibleQuickAddTypeIds = getVisibleWorkItemTypeIds(profile.department);
+  const quickAddTypes = QUICK_ADD_TYPES.filter((type) =>
+    visibleQuickAddTypeIds.includes(type.id)
+  );
 
   // Distinct country/channel values present in the data.
   const countries = useMemo(
@@ -399,6 +483,48 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
   function handleFilterChange(fn: () => void) {
     fn();
     setVisibleCount(PAGE_SIZE);
+  }
+
+  async function createQuickDraft(type: QuickAddType) {
+    setSavingQuickAddType(type.id);
+
+    try {
+      const response = await fetch("/api/workRequest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "quick-draft",
+          requestedWorkItemType: type.id,
+          data: {
+            requesterName: profile.name,
+            requesterEmail: profile.email,
+            department: DEFAULT_WORK_REQUEST_DEPARTMENT,
+          },
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          typeof result?.message === "string"
+            ? result.message
+            : "Unable to create quick draft."
+        );
+      }
+
+      if (typeof result?.id !== "number") {
+        throw new Error("Quick draft was created without an id.");
+      }
+
+      toast.success("Draft request created.");
+      router.push(type.href(String(result.id)));
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to create quick draft."
+      );
+    } finally {
+      setSavingQuickAddType(null);
+    }
   }
 
   return (
@@ -578,7 +704,11 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
                 <SelectContent>
                   <SelectItem value={ALL_SENTINEL}>All countries</SelectItem>
                   {countries.map((c) => (
-                    <SelectItem key={c} value={c}>{c}</SelectItem>
+                    <SelectItem key={c} value={c}>
+                      <FlagLabel flag={getWorkRequestCountryFlag(c)}>
+                        {c}
+                      </FlagLabel>
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -618,12 +748,46 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
               {hasActiveFilters ? " match your filters" : ""}
             </p>
           </div>
-          <Button asChild className="w-full bg-primaryCol text-white sm:w-auto">
-            <Link href="/workRequest/new">
-              <Plus className="h-4 w-4" />
-              New Work Request
-            </Link>
-          </Button>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <Button asChild className="w-full bg-primaryCol text-white sm:w-auto">
+              <Link href="/workRequest/new">
+                <Plus className="h-4 w-4" />
+                New Work Request
+              </Link>
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full sm:w-auto"
+                  disabled={savingQuickAddType !== null}
+                >
+                  {savingQuickAddType ? <Spinner /> : <Plus className="h-4 w-4" />}
+                  Quick Add
+                  <ChevronDown className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel>Quick Add</DropdownMenuLabel>
+                <DropdownMenuGroup>
+                  {quickAddTypes.map((type) => (
+                    <DropdownMenuItem
+                      key={type.id}
+                      disabled={savingQuickAddType !== null}
+                      onSelect={(event) => {
+                        event.preventDefault();
+                        void createQuickDraft(type);
+                      }}
+                    >
+                      <type.icon className="h-4 w-4" />
+                      {type.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
 
         <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">

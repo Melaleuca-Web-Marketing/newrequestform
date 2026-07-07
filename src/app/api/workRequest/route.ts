@@ -6,6 +6,8 @@ import { sanitizeRichTextHtml } from "@/lib/richText";
 import { DEFAULT_WORK_REQUEST_DEPARTMENT } from "@/lib/workRequestMetadata";
 
 type CreateWorkRequestPayload = {
+  mode?: "quick-draft";
+  requestedWorkItemType?: string;
   data?: {
     title?: string;
     requesterName?: string;
@@ -19,6 +21,16 @@ type CreateWorkRequestPayload = {
     userStory?: string;
   };
 };
+
+const QUICK_DRAFT_WORK_ITEM_TYPES = new Set([
+  "open-stock-sku",
+  "coupon-promo",
+  "upload-promo",
+  "email",
+  "sms",
+  "general-web",
+  "grow",
+]);
 
 function parseOptionalDate(rawDate: unknown): Date | null {
   if (typeof rawDate !== "string" || rawDate.trim() === "") return null;
@@ -37,6 +49,70 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as CreateWorkRequestPayload;
     const data = body?.data;
+
+    if (body?.mode === "quick-draft") {
+      if (
+        body.requestedWorkItemType &&
+        !QUICK_DRAFT_WORK_ITEM_TYPES.has(body.requestedWorkItemType)
+      ) {
+        return NextResponse.json(
+          { message: "Invalid quick add work item type" },
+          { status: 400 }
+        );
+      }
+
+      const requesterName = cleanOptionalString(data?.requesterName);
+      const requesterEmail = cleanOptionalString(data?.requesterEmail);
+      const department = cleanOptionalString(data?.department) ?? DEFAULT_WORK_REQUEST_DEPARTMENT;
+
+      const createdRequest = await prisma.$transaction(async (tx) => {
+        const created = await tx.workRequest.create({
+          data: {
+            requesterName,
+            requesterEmail,
+            department,
+            submissionStatus: "DRAFT",
+          },
+        });
+
+        const revision = await createWorkItemRevision(
+          {
+            workRequestId: created.id,
+            entityType: "request-details",
+            entityId: created.id,
+            snapshot: created,
+            changeReason: "Quick draft created",
+            createdByName: requesterName,
+            createdByEmail: requesterEmail,
+          },
+          tx
+        );
+
+        await logWorkRequestActivity(
+          {
+            workRequestId: created.id,
+            action: "request.quick-draft-created",
+            entityType: "request-details",
+            entityId: created.id,
+            title: "Quick draft created",
+            description: body.requestedWorkItemType
+              ? `Draft request created for ${body.requestedWorkItemType}.`
+              : "Draft request created for quick add.",
+            actorName: requesterName,
+            actorEmail: requesterEmail,
+            metadata: {
+              requestedWorkItemType: body.requestedWorkItemType ?? null,
+              version: revision.version,
+            },
+          },
+          tx
+        );
+
+        return { id: created.id };
+      });
+
+      return NextResponse.json(createdRequest, { status: 201 });
+    }
 
     if (!data) {
       return NextResponse.json(

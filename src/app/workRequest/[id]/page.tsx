@@ -167,6 +167,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
         markets: true,
         cultures: true,
         assets: { orderBy: { orderIndex: "asc" } },
+        sendListAttachments: { orderBy: { uploadedAt: "desc" } },
       },
     })
     .then((emailRequest) =>
@@ -174,6 +175,32 @@ export default async function WorkRequestPage({ params }: PageProps) {
         ? {
             ...emailRequest,
             sendDate: emailRequest.sendDate?.toISOString(),
+            sendListAttachments: emailRequest.sendListAttachments.map((attachment) => ({
+              ...attachment,
+              uploadedAt: attachment.uploadedAt.toISOString(),
+            })),
+          }
+        : null
+    );
+
+  const smsNotificationPromise = prisma.smsNotification
+    .findUnique({
+      where: { workRequestId },
+      include: {
+        markets: true,
+        cultures: true,
+        sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+      },
+    })
+    .then((smsNotification) =>
+      smsNotification
+        ? {
+            ...smsNotification,
+            sendDate: smsNotification.sendDate?.toISOString(),
+            sendListAttachments: smsNotification.sendListAttachments.map((attachment) => ({
+              ...attachment,
+              uploadedAt: attachment.uploadedAt.toISOString(),
+            })),
           }
         : null
     );
@@ -187,6 +214,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
     generalWebRequests,
     growUpdates,
     emailRequest,
+    smsNotification,
     activities,
     revisionSyncSummary,
   ] =
@@ -199,6 +227,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
       generalWebRequestsPromise,
       growUpdatesPromise,
       emailRequestPromise,
+      smsNotificationPromise,
       activitiesPromise,
       revisionSyncSummaryPromise,
     ]);
@@ -223,6 +252,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
         generalWebRequests,
         growUpdates,
         emailRequest,
+        smsNotification,
         submissionReadiness,
         displaySubmissionStatus: getDisplaySubmissionStatus(
           request.submissionStatus,

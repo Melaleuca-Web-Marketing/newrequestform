@@ -52,6 +52,7 @@ export async function POST(request: Request) {
           sku: body.data.skuNumber,
           stamp: body.data.stamp,
           offSaleMessage: body.data.offSaleMessage,
+          isPdpRequested: Boolean(body.data.isPdpRequested),
           pdpWorkRequest: body.data.pdpWorkRequest || null,
           status: "NEW",
           notes: body.data.notes || "",

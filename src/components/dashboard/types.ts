@@ -5,6 +5,7 @@ export type DashboardWorkItemCounts = {
   coupons: number;
   promoUploads: number;
   emailRequests: number;
+  smsNotifications: number;
   generalWebRequests: number;
   growUpdates: number;
   total: number;

@@ -107,6 +107,7 @@ export async function POST(
           sku: data.skuNumber as string,
           stamp: (data.stamp as Stamp | undefined) || null,
           offSaleMessage: (data.offSaleMessage as OffSaleMessage | undefined) || null,
+          isPdpRequested: Boolean(data.isPdpRequested),
           pdpWorkRequest: (data.pdpWorkRequest as string | undefined) || null,
           notes: (data.notes as string | undefined)?.trim() || null,
           imageSkusUS: (data.imageSkusUS as string | undefined)?.trim() || null,

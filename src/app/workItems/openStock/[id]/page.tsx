@@ -129,6 +129,7 @@ export default async function OpenStockInfo({ params }: PageProps) {
                 <DetailItem label="Product Title" value={productName} />
                 <DetailItem label="Stamp" value={skuData.stamp ? toTitleCase(skuData.stamp) : "None"} />
                 <DetailItem label="Off Sale Messaging" value={skuData.offSaleMessage ? toTitleCase(skuData.offSaleMessage) : "None"} />
+                <DetailItem label="PDP Requested" value={skuData.isPdpRequested ? "Yes" : "No"} />
                 <DetailItem label="PDP Work Request" value={skuData.pdpWorkRequest || "Not requested"} />
                 <DetailItem label="Current Version" value={`Version ${currentVersion}`} />
               </div>

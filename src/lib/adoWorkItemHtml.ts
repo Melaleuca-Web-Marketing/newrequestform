@@ -43,6 +43,8 @@ function renderWorkItemDataHtml(type: string, data: unknown): string {
       return renderOpenStockHtml(record);
     case "email-campaign":
       return renderEmailCampaignHtml(record);
+    case "sms-notification":
+      return renderSmsNotificationHtml(record);
     case "general-web-request":
       return renderGeneralWebHtml(record);
     case "grow-update":
@@ -64,6 +66,7 @@ function renderOpenStockHtml(data: Record<string, unknown>) {
     ["SKU", data.sku],
     ["Stamp", data.stamp],
     ["Off Sale Messaging", data.offSaleMessage],
+    ["PDP Requested", data.isPdpRequested],
     ["PDP Build Request", data.pdpWorkRequest],
     ["Recommended SKUs", listText(data.recommendedProducts)],
     ["Accessory SKUs", listText(data.accessories)],
@@ -101,10 +104,34 @@ function renderOpenStockHtml(data: Record<string, unknown>) {
   return rows + markets;
 }
 
+function renderSmsNotificationHtml(data: Record<string, unknown>) {
+  return [
+    renderRows([
+      ["Campaign Name", data.campaignName],
+      ["Requestor", data.requestorName],
+      ["Send Date", dateText(data.sendDate)],
+      ["Send List", data.sendList],
+      ["SMS Needed", data.smsNeeded],
+      ["Markets", listText(data.markets)],
+      ["Cultures", listText(data.cultures)],
+      ["Title", data.title],
+      ["Subtitle", data.subtitle],
+      ["Character Count", data.characterCount],
+      ["CTA / Link / Open Behavior", data.ctaLink],
+    ]),
+    data.bodyCopy
+      ? `<p><strong>Body Copy:</strong></p><p>${escapeHtml(readString(data.bodyCopy))}</p>`
+      : "",
+    renderAttachments(data.sendListAttachments),
+  ].join("");
+}
+
 function renderEmailCampaignHtml(data: Record<string, unknown>) {
+  const body = htmlText(data.bodyCopy) || escapeHtml(readString(data.bodyText) || "");
   return [
     renderRows([
       ["Email Name", data.emailName],
+      ["Requestor", data.requestorName],
       ["Subject", data.subject],
       ["Send Date", dateText(data.sendDate)],
       ["Department Billed", data.deptBilled],
@@ -113,8 +140,9 @@ function renderEmailCampaignHtml(data: Record<string, unknown>) {
       ["Markets", listText(data.markets)],
       ["Cultures", listText(data.cultures)],
       ["Preheader", data.preheader],
-      ["Body Copy", data.bodyCopy],
     ]),
+    body ? `<p><strong>Body Copy:</strong></p><div>${body}</div>` : "",
+    renderAttachments(data.sendListAttachments),
     renderAssets(data.assets),
   ].join("");
 }

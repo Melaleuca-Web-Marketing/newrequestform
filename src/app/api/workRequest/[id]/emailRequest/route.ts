@@ -6,6 +6,12 @@ import {
   createWorkItemRevision,
   normalizeRevisionReason,
 } from "@/lib/workItemRevisions";
+import {
+  buildEmailRequestSnapshot,
+  serializeEmailRequest,
+  storeEmailSendListAttachment,
+} from "@/lib/emailRequestFiles";
+import { sanitizeRichTextHtml } from "@/lib/richText";
 
 const nullifyEmpty = z
   .string()
@@ -17,6 +23,7 @@ const Body = z.object({
   emailName: z.string().min(1, "Email name is required"),
   subject: z.string().min(1, "Subject line is required"),
   sendDateYMD: nullifyEmpty,
+  requestorName: nullifyEmpty,
   preheader: nullifyEmpty,
   bodyCopy: nullifyEmpty,
   deptBilled: nullifyEmpty,
@@ -36,6 +43,52 @@ const Body = z.object({
   changeReason: nullifyEmpty,
 });
 
+function parseJsonArray(value: FormDataEntryValue | null) {
+  if (typeof value !== "string" || !value.trim()) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getSendListFiles(form: FormData) {
+  return form
+    .getAll("sendListFiles")
+    .filter((value): value is File => value instanceof File && value.size > 0);
+}
+
+async function parseRequest(req: Request) {
+  const contentType = req.headers.get("content-type") ?? "";
+  if (contentType.includes("multipart/form-data")) {
+    const form = await req.formData();
+    return {
+      raw: {
+        emailName: form.get("emailName"),
+        subject: form.get("subject"),
+        sendDateYMD: form.get("sendDateYMD"),
+        requestorName: form.get("requestorName"),
+        preheader: form.get("preheader"),
+        bodyCopy: form.get("bodyCopy"),
+        deptBilled: form.get("deptBilled"),
+        sendList: form.get("sendList"),
+        sendFrom: form.get("sendFrom"),
+        markets: parseJsonArray(form.get("markets")),
+        cultures: parseJsonArray(form.get("cultures")),
+        assets: parseJsonArray(form.get("assets")),
+        changeReason: form.get("changeReason"),
+      },
+      sendListFiles: getSendListFiles(form),
+    };
+  }
+
+  return {
+    raw: await req.json(),
+    sendListFiles: [] as File[],
+  };
+}
+
 export async function GET(
   _req: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -48,10 +101,15 @@ export async function GET(
 
   const emailRequest = await prisma.emailRequest.findUnique({
     where: { workRequestId },
-    include: { markets: true, cultures: true, assets: { orderBy: { orderIndex: "asc" } } },
+    include: {
+      markets: true,
+      cultures: true,
+      assets: { orderBy: { orderIndex: "asc" } },
+      sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+    },
   });
 
-  return NextResponse.json(emailRequest);
+  return NextResponse.json(emailRequest ? serializeEmailRequest(emailRequest) : null);
 }
 
 export async function POST(
@@ -70,7 +128,8 @@ export async function POST(
       return NextResponse.json({ error: "Email request already exists for this work request" }, { status: 409 });
     }
 
-    const parsed = Body.safeParse(await req.json());
+    const requestPayload = await parseRequest(req);
+    const parsed = Body.safeParse(requestPayload.raw);
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid body", details: parsed.error.flatten() }, { status: 400 });
     }
@@ -78,6 +137,9 @@ export async function POST(
     const d = parsed.data;
     const sendDate = d.sendDateYMD ? new Date(`${d.sendDateYMD}T12:00:00.000Z`) : null;
     const cleanedAssets = d.assets.filter((a) => a.imagePath || a.linkTo);
+    const storedSendListFiles = await Promise.all(
+      requestPayload.sendListFiles.map((file) => storeEmailSendListAttachment({ workRequestId, file }))
+    );
 
     const created = await prisma.$transaction(async (tx) => {
       const email = await tx.emailRequest.create({
@@ -86,8 +148,9 @@ export async function POST(
           emailName: d.emailName,
           subject: d.subject,
           sendDate,
+          requestorName: d.requestorName,
           preheader: d.preheader,
-          bodyCopy: d.bodyCopy,
+          bodyCopy: sanitizeRichTextHtml(d.bodyCopy) || null,
           deptBilled: d.deptBilled,
           sendList: d.sendList,
           sendFrom: d.sendFrom,
@@ -100,8 +163,21 @@ export async function POST(
               linkTo: a.linkTo,
             })),
           },
+          sendListAttachments: {
+            create: storedSendListFiles.map((file) => ({
+              fileName: file.fileName,
+              mimeType: file.mimeType,
+              sizeBytes: file.sizeBytes,
+              storagePath: file.storagePath,
+            })),
+          },
         },
-        include: { markets: true, cultures: true, assets: true },
+        include: {
+          markets: true,
+          cultures: true,
+          assets: { orderBy: { orderIndex: "asc" } },
+          sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+        },
       });
 
       const revision = await createWorkItemRevision(
@@ -109,8 +185,8 @@ export async function POST(
           workRequestId,
           entityType: "email-campaign",
           entityId: email.id,
-          snapshot: email,
-          changeReason: "Initial email campaign",
+          snapshot: buildEmailRequestSnapshot(email),
+          changeReason: "Initial email request form",
         },
         tx
       );
@@ -121,13 +197,14 @@ export async function POST(
           action: "work-item.created",
           entityType: "email-campaign",
           entityId: email.id,
-          title: "Email campaign added",
+          title: "Email request form added",
           description: email.emailName,
           metadata: {
             subject: email.subject,
             markets: email.markets.map((market) => market.market),
             cultures: email.cultures.map((culture) => culture.cultureCode),
             assetCount: email.assets.length,
+            sendListAttachmentCount: email.sendListAttachments.length,
             version: revision.version,
           },
         },
@@ -137,7 +214,7 @@ export async function POST(
       return email;
     });
 
-    return NextResponse.json(created, { status: 201 });
+    return NextResponse.json(serializeEmailRequest(created), { status: 201 });
   } catch (err) {
     console.error("Create email request error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
@@ -155,7 +232,8 @@ export async function PUT(
       return NextResponse.json({ error: "Invalid id" }, { status: 400 });
     }
 
-    const parsed = Body.safeParse(await req.json());
+    const requestPayload = await parseRequest(req);
+    const parsed = Body.safeParse(requestPayload.raw);
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid body", details: parsed.error.flatten() }, { status: 400 });
     }
@@ -164,6 +242,9 @@ export async function PUT(
     const sendDate = d.sendDateYMD ? new Date(`${d.sendDateYMD}T12:00:00.000Z`) : null;
     const cleanedAssets = d.assets.filter((a) => a.imagePath || a.linkTo);
     const changeReason = normalizeRevisionReason(d.changeReason);
+    const storedSendListFiles = await Promise.all(
+      requestPayload.sendListFiles.map((file) => storeEmailSendListAttachment({ workRequestId, file }))
+    );
 
     const updated = await prisma.$transaction(async (tx) => {
       const existing = await tx.emailRequest.findUnique({
@@ -172,6 +253,7 @@ export async function PUT(
           markets: true,
           cultures: true,
           assets: { orderBy: { orderIndex: "asc" } },
+          sendListAttachments: { orderBy: { uploadedAt: "desc" } },
         },
       });
 
@@ -183,8 +265,9 @@ export async function PUT(
           emailName: d.emailName,
           subject: d.subject,
           sendDate,
+          requestorName: d.requestorName,
           preheader: d.preheader,
-          bodyCopy: d.bodyCopy,
+          bodyCopy: sanitizeRichTextHtml(d.bodyCopy) || null,
           deptBilled: d.deptBilled,
           sendList: d.sendList,
           sendFrom: d.sendFrom,
@@ -204,11 +287,24 @@ export async function PUT(
               linkTo: asset.linkTo,
             })),
           },
+          ...(storedSendListFiles.length
+            ? {
+                sendListAttachments: {
+                  create: storedSendListFiles.map((file) => ({
+                    fileName: file.fileName,
+                    mimeType: file.mimeType,
+                    sizeBytes: file.sizeBytes,
+                    storagePath: file.storagePath,
+                  })),
+                },
+              }
+            : {}),
         },
         include: {
           markets: true,
           cultures: true,
           assets: { orderBy: { orderIndex: "asc" } },
+          sendListAttachments: { orderBy: { uploadedAt: "desc" } },
         },
       });
 
@@ -217,7 +313,7 @@ export async function PUT(
           workRequestId,
           entityType: "email-campaign",
           entityId: next.id,
-          snapshot: next,
+          snapshot: buildEmailRequestSnapshot(next),
           changeReason,
         },
         tx
@@ -229,12 +325,13 @@ export async function PUT(
           action: "work-item.updated",
           entityType: "email-campaign",
           entityId: next.id,
-          title: "Email campaign updated",
+          title: "Email request form updated",
           description: `${next.emailName} saved as version ${revision.version}`,
           metadata: {
             subject: next.subject,
             version: revision.version,
             changeReason,
+            addedSendListAttachmentCount: storedSendListFiles.length,
           },
         },
         tx
@@ -247,10 +344,7 @@ export async function PUT(
       return NextResponse.json({ error: "Email request not found" }, { status: 404 });
     }
 
-    return NextResponse.json({
-      ...updated,
-      sendDate: updated.sendDate?.toISOString() ?? null,
-    });
+    return NextResponse.json(serializeEmailRequest(updated));
   } catch (err) {
     console.error("Update email request error:", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

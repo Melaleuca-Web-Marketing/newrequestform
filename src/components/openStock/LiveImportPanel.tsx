@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Circle, Loader2, Search } from "lucide-react";
+import { CheckCircle2, ChevronDown, Circle, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,6 +51,7 @@ export default function LiveImportPanel({
   const [password, setPassword] = useState("");
   const [sku, setSku] = useState("");
   const [importStep, setImportStep] = useState<ImportStepId | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const pollRef = useRef<number | null>(null);
   const progressTimersRef = useRef<number[]>([]);
 
@@ -181,119 +182,159 @@ export default function LiveImportPanel({
 
   return (
     <div className="rounded-xl border bg-background p-3">
-      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <p className="text-sm font-semibold">Import from live SKU</p>
-          <p className="text-xs text-muted-foreground">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((current) => !current)}
+        className="flex w-full items-start justify-between gap-3 text-left"
+      >
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold">
+            Import from live SKU <span className="text-muted-foreground">(Optional)</span>
+          </span>
+          <span className="block text-xs text-muted-foreground">
+            Pull live site content into this form. Leave closed when entering a new SKU manually below.
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
+          <span
+            className={cn(
+              "hidden w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium sm:inline-flex",
+              connection === "connected"
+                ? "border-green-200 bg-green-50 text-green-700"
+                : connection === "awaiting-login"
+                  ? "border-amber-200 bg-amber-50 text-amber-700"
+                  : "bg-muted text-muted-foreground"
+            )}
+          >
+            {connection === "connected" ? (
+              <CheckCircle2 className="h-3.5 w-3.5" />
+            ) : checking ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : null}
+            {statusLabel}
+          </span>
+          <ChevronDown
+            className={cn(
+              "mt-1 h-4 w-4 text-muted-foreground transition-transform",
+              expanded && "rotate-180"
+            )}
+          />
+        </span>
+      </button>
+
+      {expanded ? (
+        <div className="mt-3">
+          <span
+            className={cn(
+              "mb-3 inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium sm:hidden",
+              connection === "connected"
+                ? "border-green-200 bg-green-50 text-green-700"
+                : connection === "awaiting-login"
+                  ? "border-amber-200 bg-amber-50 text-amber-700"
+                  : "bg-muted text-muted-foreground"
+            )}
+          >
+            {connection === "connected" ? (
+              <CheckCircle2 className="h-3.5 w-3.5" />
+            ) : checking ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : null}
+            {statusLabel}
+          </span>
+          <p className="mb-3 text-xs text-muted-foreground">
             Enter credentials to sign in and import in one pass, or leave them blank to open the login window.
           </p>
-        </div>
-        <span
-          className={cn(
-            "inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
-            connection === "connected"
-              ? "border-green-200 bg-green-50 text-green-700"
-              : connection === "awaiting-login"
-                ? "border-amber-200 bg-amber-50 text-amber-700"
-                : "bg-muted text-muted-foreground"
-          )}
-        >
-          {connection === "connected" ? (
-            <CheckCircle2 className="h-3.5 w-3.5" />
-          ) : checking ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : null}
-          {statusLabel}
-        </span>
-      </div>
-      {importing && importStep ? (
-        <div className="mb-3 rounded-lg border border-green-200 bg-green-50/70 p-3">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-green-800">
-              Import in progress
-            </p>
-            <p className="text-xs text-green-700">
-              {IMPORT_STEPS.findIndex((step) => step.id === importStep) + 1} of {IMPORT_STEPS.length}
-            </p>
-          </div>
-          <div className="grid gap-2">
-            {IMPORT_STEPS.map((step, index) => {
-              const activeIndex = IMPORT_STEPS.findIndex((item) => item.id === importStep);
-              const isComplete = index < activeIndex;
-              const isActive = step.id === importStep;
+          {importing && importStep ? (
+            <div className="mb-3 rounded-lg border border-green-200 bg-green-50/70 p-3">
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-green-800">
+                  Import in progress
+                </p>
+                <p className="text-xs text-green-700">
+                  {IMPORT_STEPS.findIndex((step) => step.id === importStep) + 1} of {IMPORT_STEPS.length}
+                </p>
+              </div>
+              <div className="grid gap-2">
+                {IMPORT_STEPS.map((step, index) => {
+                  const activeIndex = IMPORT_STEPS.findIndex((item) => item.id === importStep);
+                  const isComplete = index < activeIndex;
+                  const isActive = step.id === importStep;
 
-              return (
-                <div
-                  key={step.id}
-                  className={cn(
-                    "flex items-start gap-2 rounded-md px-2 py-1.5",
-                    isActive ? "bg-white shadow-sm" : "bg-transparent"
-                  )}
-                >
-                  <span className="mt-0.5 text-green-700">
-                    {isComplete ? (
-                      <CheckCircle2 className="h-4 w-4" />
-                    ) : isActive ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Circle className="h-4 w-4" />
-                    )}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-foreground">{step.label}</span>
-                    {isActive ? (
-                      <span className="block text-xs text-muted-foreground">{step.description}</span>
-                    ) : null}
-                  </span>
-                </div>
-              );
-            })}
+                  return (
+                    <div
+                      key={step.id}
+                      className={cn(
+                        "flex items-start gap-2 rounded-md px-2 py-1.5",
+                        isActive ? "bg-white shadow-sm" : "bg-transparent"
+                      )}
+                    >
+                      <span className="mt-0.5 text-green-700">
+                        {isComplete ? (
+                          <CheckCircle2 className="h-4 w-4" />
+                        ) : isActive ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Circle className="h-4 w-4" />
+                        )}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium text-foreground">{step.label}</span>
+                        {isActive ? (
+                          <span className="block text-xs text-muted-foreground">{step.description}</span>
+                        ) : null}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+          <div className="grid gap-2">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Input
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="Melaleuca username"
+                autoComplete="username"
+                className="h-8 text-sm"
+              />
+              <Input
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Password"
+                type="password"
+                autoComplete="current-password"
+                className="h-8 text-sm"
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    importSku();
+                  }
+                }}
+              />
+            </div>
+            <div className="flex min-w-0 gap-2 lg:col-span-2">
+              <Input
+                value={sku}
+                onChange={(event) => setSku(event.target.value)}
+                placeholder="Live SKU to import"
+                inputMode="numeric"
+                className="h-8 text-sm"
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={importing}
+                onClick={importSku}
+              >
+                {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+                {username.trim() && password ? "Sign in & import" : "Import SKU"}
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}
-      <div className="grid gap-2">
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Input
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            placeholder="Melaleuca username"
-            autoComplete="username"
-            className="h-8 text-sm"
-          />
-          <Input
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="Password"
-            type="password"
-            autoComplete="current-password"
-            className="h-8 text-sm"
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                importSku();
-              }
-            }}
-          />
-        </div>
-        <div className="flex min-w-0 gap-2 lg:col-span-2">
-          <Input
-            value={sku}
-            onChange={(event) => setSku(event.target.value)}
-            placeholder="SKU number"
-            inputMode="numeric"
-            className="h-8 text-sm"
-          />
-          <Button
-            type="button"
-            size="sm"
-            disabled={importing}
-            onClick={importSku}
-          >
-            {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-            {username.trim() && password ? "Sign in & import" : "Import SKU"}
-          </Button>
-        </div>
-      </div>
     </div>
   );
 }

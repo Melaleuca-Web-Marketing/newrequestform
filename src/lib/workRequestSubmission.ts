@@ -18,6 +18,7 @@ export type SubmissionReadiness = {
     coupons: number;
     promoUploads: number;
     emailRequests: number;
+    smsNotifications: number;
     generalWebRequests: number;
     growUpdates: number;
     total: number;
@@ -56,6 +57,7 @@ export type SubmissionPayload = {
       | "coupon-promo"
       | "upload-promo"
       | "email-campaign"
+      | "sms-notification"
       | "general-web-request"
       | "grow-update";
     summary: string;
@@ -112,6 +114,14 @@ export async function loadWorkRequestForSubmission(workRequestId: number) {
           markets: true,
           cultures: true,
           assets: { orderBy: { orderIndex: "asc" } },
+          sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+        },
+      },
+      smsNotification: {
+        include: {
+          markets: true,
+          cultures: true,
+          sendListAttachments: { orderBy: { uploadedAt: "desc" } },
         },
       },
     },
@@ -133,6 +143,7 @@ export function getSubmissionReadiness(
     coupons: request.coupons.length + couponWorkbookUploads.length,
     promoUploads: incrementalPromoUploads.length,
     emailRequests: request.emailRequest ? 1 : 0,
+    smsNotifications: request.smsNotification ? 1 : 0,
     generalWebRequests: request.generalWebRequests.length,
     growUpdates: request.growUpdates.length,
     total:
@@ -141,6 +152,7 @@ export function getSubmissionReadiness(
       couponWorkbookUploads.length +
       incrementalPromoUploads.length +
       (request.emailRequest ? 1 : 0) +
+      (request.smsNotification ? 1 : 0) +
       request.generalWebRequests.length +
       request.growUpdates.length,
   };
@@ -179,8 +191,16 @@ export function getSubmissionReadiness(
   });
 
   if (request.emailRequest) {
-    if (!request.emailRequest.emailName.trim()) errors.push("Email campaign name is required.");
-    if (!request.emailRequest.subject.trim()) errors.push("Email campaign subject is required.");
+    if (!request.emailRequest.emailName.trim()) errors.push("Email request form name is required.");
+    if (!request.emailRequest.subject.trim()) errors.push("Email request subject is required.");
+  }
+
+  if (request.smsNotification) {
+    if (!request.smsNotification.campaignName.trim()) errors.push("SMS notification campaign name is required.");
+    if (!request.smsNotification.bodyCopy.trim()) errors.push("SMS notification body copy is required.");
+    if (request.smsNotification.bodyCopy.length > 160) {
+      errors.push("SMS notification body copy must be 160 characters or fewer.");
+    }
   }
 
   request.generalWebRequests.forEach((item) => {
@@ -235,6 +255,7 @@ export function buildSubmissionPayload(
         sku: sku.sku,
         stamp: sku.stamp,
         offSaleMessage: sku.offSaleMessage,
+        isPdpRequested: sku.isPdpRequested,
         pdpWorkRequest: sku.pdpWorkRequest,
         notes: sku.notes,
         content: sku.content.map((culture) => ({
@@ -297,13 +318,16 @@ export function buildSubmissionPayload(
       ? [
           {
             type: "email-campaign" as const,
-            summary: `Email Campaign ${request.emailRequest.emailName}`,
+            summary: `Email Request Form ${request.emailRequest.emailName}`,
             data: {
               emailName: request.emailRequest.emailName,
+              requestorName: request.emailRequest.requestorName,
               sendDate: request.emailRequest.sendDate?.toISOString() ?? null,
               subject: request.emailRequest.subject,
               preheader: request.emailRequest.preheader,
               bodyCopy: request.emailRequest.bodyCopy,
+              bodyText: richTextToPlainText(request.emailRequest.bodyCopy) || null,
+              bodyImages: extractRichTextImages(request.emailRequest.bodyCopy),
               deptBilled: request.emailRequest.deptBilled,
               sendList: request.emailRequest.sendList,
               sendFrom: request.emailRequest.sendFrom,
@@ -313,6 +337,44 @@ export function buildSubmissionPayload(
                 imagePath: asset.imagePath,
                 linkTo: asset.linkTo,
                 orderIndex: asset.orderIndex,
+              })),
+              sendListAttachments: request.emailRequest.sendListAttachments.map((attachment) => ({
+                id: attachment.id,
+                fileName: attachment.fileName,
+                mimeType: attachment.mimeType,
+                sizeBytes: attachment.sizeBytes,
+                downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/emailRequest/sendListAttachments/${attachment.id}/download`,
+                uploadedAt: attachment.uploadedAt.toISOString(),
+              })),
+            },
+          },
+        ]
+      : []),
+    ...(request.smsNotification
+      ? [
+          {
+            type: "sms-notification" as const,
+            summary: `SMS Notification ${request.smsNotification.campaignName}`,
+            data: {
+              campaignName: request.smsNotification.campaignName,
+              requestorName: request.smsNotification.requestorName,
+              sendDate: request.smsNotification.sendDate?.toISOString() ?? null,
+              sendList: request.smsNotification.sendList,
+              smsNeeded: request.smsNotification.smsNeeded,
+              title: request.smsNotification.title,
+              subtitle: request.smsNotification.subtitle,
+              bodyCopy: request.smsNotification.bodyCopy,
+              characterCount: request.smsNotification.bodyCopy.length,
+              ctaLink: request.smsNotification.ctaLink,
+              markets: request.smsNotification.markets.map((market) => market.market),
+              cultures: request.smsNotification.cultures.map((culture) => culture.cultureCode),
+              sendListAttachments: request.smsNotification.sendListAttachments.map((attachment) => ({
+                id: attachment.id,
+                fileName: attachment.fileName,
+                mimeType: attachment.mimeType,
+                sizeBytes: attachment.sizeBytes,
+                downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/smsNotification/sendListAttachments/${attachment.id}/download`,
+                uploadedAt: attachment.uploadedAt.toISOString(),
               })),
             },
           },
@@ -498,6 +560,7 @@ function getSubmissionRequestTypes(request: WorkRequestSubmissionData) {
   if (request.coupons.length > 0 || couponWorkbookUploads.length > 0) types.push("Coupon / Promo");
   if (incrementalPromoUploads.length > 0) types.push("Incremental Promo");
   if (request.emailRequest) types.push("Email");
+  if (request.smsNotification) types.push("SMS Notification");
   if (request.generalWebRequests.length > 0) types.push("General Web Request");
   if (request.growUpdates.length > 0) types.push("GROW Update");
 

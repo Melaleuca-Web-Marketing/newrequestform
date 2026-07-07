@@ -5,12 +5,14 @@ import { useMemo, useState, Suspense } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Spinner } from "@/components/ui/spinner";
-import { ArrowLeft, ChevronRight, Mail, Plus, X } from "lucide-react";
+import RichTextEditor from "@/components/ui/rich-text-editor";
+import { ArrowLeft, ChevronRight, Mail, Plus, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { ALL_MARKETS, MARKET_LABELS, CULTURE_LABELS, type CultureCode } from "@/lib/cultures";
+import { FlagLabel } from "@/components/ui/flag-label";
+import { getMarketFlag, type FlagInfo } from "@/lib/flags";
 import { cn } from "@/lib/utils";
 
 const AVAILABLE_CULTURES: CultureCode[] = [
@@ -19,12 +21,17 @@ const AVAILABLE_CULTURES: CultureCode[] = [
 
 type Asset = { imagePath: string; linkTo: string };
 
+const SEND_LIST_OPTIONS: string[] = [];
+const SEND_LIST_DATALIST_ID = "email-send-list-options";
+
 function CheckChip({
   label,
+  flag,
   checked,
   onToggle,
 }: {
   label: string;
+  flag?: FlagInfo | null;
   checked: boolean;
   onToggle: () => void;
 }) {
@@ -39,7 +46,7 @@ function CheckChip({
           : "border-border bg-background text-foreground hover:bg-muted"
       )}
     >
-      {label}
+      <FlagLabel flag={flag}>{label}</FlagLabel>
     </button>
   );
 }
@@ -66,11 +73,13 @@ function NewEmailRequestContent() {
 
   const [emailName, setEmailName] = useState("");
   const [sendDate, setSendDate] = useState("");
+  const [requestorName, setRequestorName] = useState("");
   const [subject, setSubject] = useState("");
   const [preheader, setPreheader] = useState("");
   const [bodyCopy, setBodyCopy] = useState("");
   const [deptBilled, setDeptBilled] = useState("");
   const [sendList, setSendList] = useState("");
+  const [sendListFiles, setSendListFiles] = useState<File[]>([]);
   const [sendFrom, setSendFrom] = useState("");
   const [markets, setMarkets] = useState<string[]>([]);
   const [cultures, setCultures] = useState<string[]>([]);
@@ -89,6 +98,9 @@ function NewEmailRequestContent() {
   function removeAsset(idx: number) {
     setAssets((prev) => prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev);
   }
+  function handleSendListFiles(files: FileList | null) {
+    setSendListFiles(Array.from(files ?? []));
+  }
 
   async function submit() {
     if (!requestId) {
@@ -100,24 +112,34 @@ function NewEmailRequestContent() {
 
     setSaving(true);
     try {
+      const body = new FormData();
+      body.append("emailName", emailName.trim());
+      body.append("subject", subject.trim());
+      body.append("sendDateYMD", sendDate || "");
+      body.append("requestorName", requestorName || "");
+      body.append("preheader", preheader || "");
+      body.append("bodyCopy", bodyCopy || "");
+      body.append("deptBilled", deptBilled || "");
+      body.append("sendList", sendList || "");
+      body.append("sendFrom", sendFrom || "");
+      body.append("markets", JSON.stringify(markets));
+      body.append("cultures", JSON.stringify(cultures));
+      body.append(
+        "assets",
+        JSON.stringify(
+          assets
+            .filter((a) => a.imagePath.trim() || a.linkTo.trim())
+            .map((a) => ({
+              imagePath: a.imagePath.trim() || null,
+              linkTo: a.linkTo.trim() || null,
+            }))
+        )
+      );
+      sendListFiles.forEach((file) => body.append("sendListFiles", file));
+
       const res = await fetch(`/api/workRequest/${requestId}/emailRequest`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          emailName: emailName.trim(),
-          subject: subject.trim(),
-          sendDateYMD: sendDate || null,
-          preheader: preheader || null,
-          bodyCopy: bodyCopy || null,
-          deptBilled: deptBilled || null,
-          sendList: sendList || null,
-          sendFrom: sendFrom || null,
-          markets,
-          cultures,
-          assets: assets
-            .filter((a) => a.imagePath.trim() || a.linkTo.trim())
-            .map((a) => ({ imagePath: a.imagePath.trim() || null, linkTo: a.linkTo.trim() || null })),
-        }),
+        body,
       });
 
       if (!res.ok) {
@@ -150,7 +172,7 @@ function NewEmailRequestContent() {
             <ChevronRight className="h-3.5 w-3.5" />
           </>
         )}
-        <span>Add Email Campaign</span>
+        <span>Add Email Request Form</span>
       </div>
 
       {/* Header */}
@@ -159,9 +181,9 @@ function NewEmailRequestContent() {
           <Mail className="h-6 w-6 text-white" />
         </div>
         <div>
-          <h1 className="text-2xl font-bold">Add Email Campaign</h1>
+          <h1 className="text-2xl font-bold">Add Email Request Form</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Fill in the campaign details for the web marketing team.
+            Fill in the email request details for the web marketing team.
           </p>
         </div>
       </div>
@@ -178,6 +200,7 @@ function NewEmailRequestContent() {
                   <CheckChip
                     key={m}
                     label={MARKET_LABELS[m] ?? m}
+                    flag={getMarketFlag(m)}
                     checked={markets.includes(m)}
                     onToggle={() => toggleMarket(m)}
                   />
@@ -203,10 +226,14 @@ function NewEmailRequestContent() {
         {/* Core details */}
         <Card className="px-6 py-5">
           <h2 className="font-semibold text-base mb-4">Email Details</h2>
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-4">
             <div>
               <label className="block text-sm font-medium mb-1.5" htmlFor="send-date">Send Date</label>
               <Input id="send-date" type="date" value={sendDate} onChange={(e) => setSendDate(e.target.value)} />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1.5" htmlFor="requestor-name">Requestor&apos;s Name</label>
+              <Input id="requestor-name" value={requestorName} onChange={(e) => setRequestorName(e.target.value)} />
             </div>
             <div className="md:col-span-2">
               <label className="block text-sm font-medium mb-1.5" htmlFor="email-name">
@@ -223,11 +250,40 @@ function NewEmailRequestContent() {
             </div>
             <div>
               <label className="block text-sm font-medium mb-1.5" htmlFor="send-list">Send List</label>
-              <Input id="send-list" value={sendList} onChange={(e) => setSendList(e.target.value)} />
+              <Input
+                id="send-list"
+                list={SEND_LIST_DATALIST_ID}
+                value={sendList}
+                onChange={(e) => setSendList(e.target.value)}
+                placeholder="Search or enter a send list"
+              />
+              <datalist id={SEND_LIST_DATALIST_ID}>
+                {SEND_LIST_OPTIONS.map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
             </div>
             <div>
               <label className="block text-sm font-medium mb-1.5" htmlFor="send-from">Send From</label>
               <Input id="send-from" value={sendFrom} onChange={(e) => setSendFrom(e.target.value)} placeholder="Display name" />
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-sm font-medium mb-1.5" htmlFor="send-list-files">
+                Targeted Send List Upload
+              </label>
+              <input
+                id="send-list-files"
+                type="file"
+                multiple
+                accept=".csv,.xlsx,.xls,.doc,.docx,.pdf,.txt"
+                className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-muted/80 transition-colors"
+                onChange={(event) => handleSendListFiles(event.currentTarget.files)}
+              />
+              <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Upload className="h-3.5 w-3.5" />
+                Optional. Upload a document or spreadsheet when this should go to a targeted/custom list.
+                {sendListFiles.length > 0 && ` ${sendListFiles.length} file${sendListFiles.length === 1 ? "" : "s"} selected.`}
+              </p>
             </div>
           </div>
         </Card>
@@ -248,7 +304,11 @@ function NewEmailRequestContent() {
             </div>
             <div>
               <label className="block text-sm font-medium mb-1.5" htmlFor="body-copy">Body Copy</label>
-              <Textarea id="body-copy" rows={6} className="h-32" value={bodyCopy} onChange={(e) => setBodyCopy(e.target.value)} placeholder="Main body text" />
+              <RichTextEditor
+                value={bodyCopy}
+                onChange={setBodyCopy}
+                placeholder="Main body text, links, images, and formatting"
+              />
             </div>
           </div>
         </Card>
@@ -258,7 +318,7 @@ function NewEmailRequestContent() {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="font-semibold text-base">Images &amp; Links</h2>
-              <p className="text-sm text-muted-foreground mt-0.5">Image paths and URLs for this email campaign.</p>
+              <p className="text-sm text-muted-foreground mt-0.5">Image paths and URLs for this email request.</p>
             </div>
             <Button type="button" variant="outline" size="sm" onClick={addAsset}>
               <Plus className="h-3.5 w-3.5" />
@@ -298,7 +358,7 @@ function NewEmailRequestContent() {
         {/* Actions */}
         <div className="flex gap-3">
           <Button className="bg-primaryCol text-white flex-1" onClick={submit} disabled={saving}>
-            {saving ? <><Spinner /> Saving…</> : "Submit Email Campaign"}
+            {saving ? <><Spinner /> Saving...</> : "Submit Email Request Form"}
           </Button>
           <Button variant="outline" asChild>
             <Link href={requestId ? `/workRequest/${requestId}` : "/"}>Cancel</Link>

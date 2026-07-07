@@ -15,8 +15,20 @@ export const CULTURE_VALUES = [
   "plPL",
   "ltLT",
 ] as const;
-export const STAMP_VALUES = ["NONE", "NEW", "LIMITED_TIME"] as const;
-export const OFF_SALE_MESSAGE_VALUES = ["NOT_AVAILABLE", "LIMITED_TIME"] as const;
+export const STAMP_VALUES = [
+  "NONE",
+  "LIMITED_TIME",
+  "SAVINGS_PACK",
+  "NEW",
+  "WHILE_SUPPLIES_LAST",
+  "SPECIAL_OFFER",
+  "BLACK_WEEK",
+  "LIMITED_SHELF_LIFE",
+] as const;
+export const OFF_SALE_MESSAGE_VALUES = [
+  "SOLD_OUT",
+  "TEMPORARILY_UNAVAILABLE",
+] as const;
 
 export type Culture = (typeof CULTURE_VALUES)[number];
 export type Stamp = (typeof STAMP_VALUES)[number];
@@ -34,6 +46,7 @@ export const OpenStockSKUFormSchema = z.object({
   shortDescriptionenUS: z.string().min(1, "Short description is required"),
   shortDescriptionenCA: z.string().optional(),
   longDescription: z.string().min(1, "Text Long Description is required"),
+  isPdpRequested: z.boolean().optional(),
   pdpWorkRequest: z.string().optional(),
   savingsAmountenUS: z.string().optional(),
   savingsAmountesMX: z.string().optional(),

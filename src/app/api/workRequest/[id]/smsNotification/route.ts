@@ -1,0 +1,346 @@
+import { NextResponse } from "next/server";
+import prisma from "../../../../../../lib/prisma";
+import { z } from "zod";
+import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import {
+  createWorkItemRevision,
+  normalizeRevisionReason,
+} from "@/lib/workItemRevisions";
+import {
+  buildSmsNotificationSnapshot,
+  serializeSmsNotification,
+  storeSmsSendListAttachment,
+} from "@/lib/smsNotificationFiles";
+
+const nullifyEmpty = z
+  .string()
+  .optional()
+  .nullable()
+  .transform((v) => (v == null || !v.trim() ? null : v.trim()));
+
+const Body = z.object({
+  campaignName: z.string().min(1, "Campaign name is required"),
+  bodyCopy: z
+    .string()
+    .min(1, "Body copy is required")
+    .max(160, "SMS body copy must be 160 characters or fewer"),
+  sendDate: nullifyEmpty,
+  requestorName: nullifyEmpty,
+  sendList: nullifyEmpty,
+  smsNeeded: nullifyEmpty,
+  title: nullifyEmpty,
+  subtitle: nullifyEmpty,
+  ctaLink: nullifyEmpty,
+  markets: z
+    .array(z.enum(["US", "CA", "MX", "GB", "IE", "NL", "DE", "PL", "LT"]))
+    .default([])
+    .transform((arr) => Array.from(new Set(arr))),
+  cultures: z
+    .array(z.string())
+    .default([])
+    .transform((arr) =>
+      Array.from(new Set(arr.map((s) => s.trim()).filter(Boolean)))
+    ),
+  changeReason: nullifyEmpty,
+});
+
+function parseJsonArray(value: FormDataEntryValue | null) {
+  if (typeof value !== "string" || !value.trim()) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getSendListFiles(form: FormData) {
+  return form
+    .getAll("sendListFiles")
+    .filter((value): value is File => value instanceof File && value.size > 0);
+}
+
+async function parseRequest(req: Request) {
+  const contentType = req.headers.get("content-type") ?? "";
+  if (contentType.includes("multipart/form-data")) {
+    const form = await req.formData();
+    return {
+      raw: {
+        campaignName: form.get("campaignName"),
+        bodyCopy: form.get("bodyCopy"),
+        sendDate: form.get("sendDate"),
+        requestorName: form.get("requestorName"),
+        sendList: form.get("sendList"),
+        smsNeeded: form.get("smsNeeded"),
+        title: form.get("title"),
+        subtitle: form.get("subtitle"),
+        ctaLink: form.get("ctaLink"),
+        markets: parseJsonArray(form.get("markets")),
+        cultures: parseJsonArray(form.get("cultures")),
+        changeReason: form.get("changeReason"),
+      },
+      sendListFiles: getSendListFiles(form),
+    };
+  }
+
+  return {
+    raw: await req.json(),
+    sendListFiles: [] as File[],
+  };
+}
+
+function parseSendDate(value: string | null) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export async function GET(
+  _req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params;
+  const workRequestId = Number(id);
+  if (!Number.isFinite(workRequestId)) {
+    return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+  }
+
+  const smsNotification = await prisma.smsNotification.findUnique({
+    where: { workRequestId },
+    include: {
+      markets: true,
+      cultures: true,
+      sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+    },
+  });
+
+  return NextResponse.json(
+    smsNotification ? serializeSmsNotification(smsNotification) : null
+  );
+}
+
+export async function POST(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await params;
+    const workRequestId = Number(id);
+    if (!Number.isFinite(workRequestId)) {
+      return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+    }
+
+    const existing = await prisma.smsNotification.findUnique({
+      where: { workRequestId },
+    });
+    if (existing) {
+      return NextResponse.json(
+        { error: "SMS notification already exists for this work request" },
+        { status: 409 }
+      );
+    }
+
+    const requestPayload = await parseRequest(req);
+    const parsed = Body.safeParse(requestPayload.raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid body", details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const d = parsed.data;
+    const storedSendListFiles = await Promise.all(
+      requestPayload.sendListFiles.map((file) =>
+        storeSmsSendListAttachment({ workRequestId, file })
+      )
+    );
+
+    const created = await prisma.$transaction(async (tx) => {
+      const sms = await tx.smsNotification.create({
+        data: {
+          workRequestId,
+          campaignName: d.campaignName,
+          sendDate: parseSendDate(d.sendDate),
+          requestorName: d.requestorName,
+          sendList: d.sendList,
+          smsNeeded: d.smsNeeded,
+          title: d.title,
+          subtitle: d.subtitle,
+          bodyCopy: d.bodyCopy.trim(),
+          ctaLink: d.ctaLink,
+          markets: { createMany: { data: d.markets.map((m) => ({ market: m })) } },
+          cultures: { createMany: { data: d.cultures.map((c) => ({ cultureCode: c })) } },
+          sendListAttachments: {
+            create: storedSendListFiles.map((file) => ({
+              fileName: file.fileName,
+              mimeType: file.mimeType,
+              sizeBytes: file.sizeBytes,
+              storagePath: file.storagePath,
+            })),
+          },
+        },
+        include: {
+          markets: true,
+          cultures: true,
+          sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+        },
+      });
+
+      const revision = await createWorkItemRevision(
+        {
+          workRequestId,
+          entityType: "sms-notification",
+          entityId: sms.id,
+          snapshot: buildSmsNotificationSnapshot(sms),
+          changeReason: "Initial SMS notification",
+        },
+        tx
+      );
+
+      await logWorkRequestActivity(
+        {
+          workRequestId,
+          action: "work-item.created",
+          entityType: "sms-notification",
+          entityId: sms.id,
+          title: "SMS notification added",
+          description: sms.campaignName,
+          metadata: {
+            markets: sms.markets.map((market) => market.market),
+            cultures: sms.cultures.map((culture) => culture.cultureCode),
+            characterCount: sms.bodyCopy.length,
+            sendListAttachmentCount: sms.sendListAttachments.length,
+            version: revision.version,
+          },
+        },
+        tx
+      );
+
+      return sms;
+    });
+
+    return NextResponse.json(serializeSmsNotification(created), { status: 201 });
+  } catch (err) {
+    console.error("Create SMS notification error:", err);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}
+
+export async function PUT(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await params;
+    const workRequestId = Number(id);
+    if (!Number.isFinite(workRequestId)) {
+      return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+    }
+
+    const requestPayload = await parseRequest(req);
+    const parsed = Body.safeParse(requestPayload.raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid body", details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const d = parsed.data;
+    const changeReason = normalizeRevisionReason(d.changeReason);
+    const storedSendListFiles = await Promise.all(
+      requestPayload.sendListFiles.map((file) =>
+        storeSmsSendListAttachment({ workRequestId, file })
+      )
+    );
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const existing = await tx.smsNotification.findUnique({
+        where: { workRequestId },
+      });
+
+      if (!existing) return null;
+
+      const next = await tx.smsNotification.update({
+        where: { workRequestId },
+        data: {
+          campaignName: d.campaignName,
+          sendDate: parseSendDate(d.sendDate),
+          requestorName: d.requestorName,
+          sendList: d.sendList,
+          smsNeeded: d.smsNeeded,
+          title: d.title,
+          subtitle: d.subtitle,
+          bodyCopy: d.bodyCopy.trim(),
+          ctaLink: d.ctaLink,
+          markets: {
+            deleteMany: {},
+            createMany: { data: d.markets.map((market) => ({ market })) },
+          },
+          cultures: {
+            deleteMany: {},
+            createMany: { data: d.cultures.map((cultureCode) => ({ cultureCode })) },
+          },
+          ...(storedSendListFiles.length
+            ? {
+                sendListAttachments: {
+                  create: storedSendListFiles.map((file) => ({
+                    fileName: file.fileName,
+                    mimeType: file.mimeType,
+                    sizeBytes: file.sizeBytes,
+                    storagePath: file.storagePath,
+                  })),
+                },
+              }
+            : {}),
+        },
+        include: {
+          markets: true,
+          cultures: true,
+          sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+        },
+      });
+
+      const revision = await createWorkItemRevision(
+        {
+          workRequestId,
+          entityType: "sms-notification",
+          entityId: next.id,
+          snapshot: buildSmsNotificationSnapshot(next),
+          changeReason,
+        },
+        tx
+      );
+
+      await logWorkRequestActivity(
+        {
+          workRequestId,
+          action: "work-item.updated",
+          entityType: "sms-notification",
+          entityId: next.id,
+          title: "SMS notification updated",
+          description: `${next.campaignName} saved as version ${revision.version}`,
+          metadata: {
+            version: revision.version,
+            changeReason,
+            characterCount: next.bodyCopy.length,
+            addedSendListAttachmentCount: storedSendListFiles.length,
+          },
+        },
+        tx
+      );
+
+      return next;
+    });
+
+    if (!updated) {
+      return NextResponse.json({ error: "SMS notification not found" }, { status: 404 });
+    }
+
+    return NextResponse.json(serializeSmsNotification(updated));
+  } catch (err) {
+    console.error("Update SMS notification error:", err);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}

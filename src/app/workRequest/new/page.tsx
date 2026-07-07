@@ -35,9 +35,13 @@ import {
   FileText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { FlagLabel } from "@/components/ui/flag-label";
+import { getWorkRequestCountryFlag } from "@/lib/flags";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import {
   DEFAULT_WORK_REQUEST_DEPARTMENT,
+  WORK_REQUEST_COUNTRIES,
+  WORK_REQUEST_DEPARTMENTS,
   WORK_REQUEST_CHANNELS,
 } from "@/lib/workRequestMetadata";
 
@@ -319,9 +323,31 @@ export default function NewWorkRequest() {
                   </Field>
                   <Field>
                     <FieldLabel htmlFor="country">Country *</FieldLabel>
-                    <Input
-                      id="country"
-                      placeholder="Country or market"
+                    <Select
+                      name="country"
+                      value={watch("country") || ""}
+                      onValueChange={(value) =>
+                        setValue("country", value, {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        })
+                      }
+                    >
+                      <SelectTrigger id="country" className="w-full">
+                        <SelectValue placeholder="Select a country or market..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {WORK_REQUEST_COUNTRIES.map((country) => (
+                          <SelectItem key={country} value={country}>
+                            <FlagLabel flag={getWorkRequestCountryFlag(country)}>
+                              {country}
+                            </FlagLabel>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <input
+                      type="hidden"
                       {...register("country", {
                         required: "Country is required",
                       })}
@@ -332,11 +358,32 @@ export default function NewWorkRequest() {
                   </Field>
                   <Field>
                     <FieldLabel htmlFor="department">Department</FieldLabel>
-                    <Input
-                      id="department"
-                      readOnly
-                      className="bg-muted/40"
-                      {...register("department")}
+                    <Select
+                      name="department"
+                      value={watch("department") || DEFAULT_WORK_REQUEST_DEPARTMENT}
+                      onValueChange={(value) =>
+                        setValue("department", value, {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        })
+                      }
+                    >
+                      <SelectTrigger id="department" className="w-full">
+                        <SelectValue placeholder="Select a department..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {WORK_REQUEST_DEPARTMENTS.map((department) => (
+                          <SelectItem key={department} value={department}>
+                            {department}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <input
+                      type="hidden"
+                      {...register("department", {
+                        required: "Department is required",
+                      })}
                     />
                   </Field>
                   <Field>

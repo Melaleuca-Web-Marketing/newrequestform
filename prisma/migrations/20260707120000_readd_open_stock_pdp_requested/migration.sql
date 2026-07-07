@@ -1,0 +1,1 @@
+ALTER TABLE "OpenStock" ADD COLUMN "isPdpRequested" BOOLEAN NOT NULL DEFAULT false;

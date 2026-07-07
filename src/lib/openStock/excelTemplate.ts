@@ -1,4 +1,5 @@
 import type { OpenStockSKUFormData } from "@/components/openStock/OpenStockTypes";
+import { UNIT_OF_MEASURE_TITLES } from "@/lib/openStock/constants";
 
 /**
  * Canonical Excel column definitions for the Open Stock import template.
@@ -7,7 +8,7 @@ import type { OpenStockSKUFormData } from "@/components/openStock/OpenStockTypes
  *
  * `kind` tells the parser how to interpret a cell:
  *  - "field": copy (as trimmed string) into the named form field
- *  - "markets" / "stamp" / "offSale" / "list" / "date" / "number" / "multiline":
+ *  - "markets" / "stamp" / "offSale" / "boolean" / "list" / "date" / "number" / "multiline":
  *    custom handling (see rowToImportPayload)
  */
 export type ColumnKind =
@@ -15,6 +16,7 @@ export type ColumnKind =
   | "markets"
   | "stamp"
   | "offSale"
+  | "boolean"
   | "list"
   | "date"
   | "number"
@@ -29,15 +31,45 @@ export interface ImportColumn {
   width?: number;
 }
 
+export const MARKET_DROPDOWN_OPTIONS = [
+  "US",
+  "CA",
+  "MX",
+  "US, CA",
+  "US, MX",
+  "CA, MX",
+  "US, CA, MX",
+] as const;
+
+export const STAMP_DROPDOWN_OPTIONS = [
+  "Limited Time",
+  "Savings Pack",
+  "New",
+  "While Supplies Last",
+  "Special Offer",
+  "Black Week",
+  "Limited Shelf Life",
+] as const;
+
+export const OFF_SALE_DROPDOWN_OPTIONS = [
+  "Sold Out",
+  "Temporarily Unavailable",
+] as const;
+
+export const UNIT_DROPDOWN_OPTIONS = UNIT_OF_MEASURE_TITLES;
+
+export const YES_NO_DROPDOWN_OPTIONS = ["Yes", "No"] as const;
+
 export const IMPORT_COLUMNS: ImportColumn[] = [
-  { header: "Markets", key: "cultures", kind: "markets", width: 18, help: "Which markets this SKU is for. Comma-separated: US, CA, MX." },
+  { header: "Markets", key: "cultures", kind: "markets", width: 18, help: "Choose from the dropdown: US, CA, MX, or a market combination." },
   { header: "SKU Number", key: "skuNumber", kind: "field", width: 14, help: "Required. e.g. 60113" },
   { header: "Product Name", key: "productName", kind: "field", width: 32, help: "Required. Headline shown on the product page." },
-  { header: "Stamp", key: "stamp", kind: "stamp", width: 14, help: "One of: None, New, Limited Time." },
-  { header: "Off Sale Messaging", key: "offSaleMessage", kind: "offSale", width: 18, help: "One of: None, Not Available, Limited Time." },
+  { header: "Stamp", key: "stamp", kind: "stamp", width: 14, help: "Choose from the dropdown." },
+  { header: "Off Sale Messaging", key: "offSaleMessage", kind: "offSale", width: 18, help: "Choose from the dropdown." },
   { header: "Short Description (US)", key: "shortDescriptionenUS", kind: "field", width: 40, help: "Required. Short copy near the top of the page." },
   { header: "Short Description (Canada)", key: "shortDescriptionenCA", kind: "field", width: 40, help: "Only if different from the US copy." },
   { header: "Long Description", key: "longDescription", kind: "field", width: 50, help: "Required. Full product description." },
+  { header: "PDP Requested for this SKU?", key: "isPdpRequested", kind: "boolean", width: 18, help: "Choose Yes if an enhanced PDP will be requested separately. Text Long Description is still required." },
 
   { header: "Savings (US)", key: "savingsAmountenUS", kind: "number", width: 12, help: "Discount amount, e.g. 5.00" },
   { header: "Savings (Canada)", key: "savingsAmountenCA", kind: "number", width: 14 , help: "Discount amount in CAD." },
@@ -57,7 +89,7 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { header: "Unit Value (Mexico)", key: "unitOfMeasureValueesMX", kind: "field", width: 14, help: "Size number for Mexico." },
   { header: "Unit (Mexico)", key: "unitOfMeasureTitleesMX", kind: "field", width: 14, help: "Unit for Mexico." },
 
-  { header: "Recommended Products", key: "recommendedProducts", kind: "list", width: 24, help: "Comma-separated SKU numbers." },
+  { header: "Recommended Products", key: "recommendedProducts", kind: "list", width: 24, help: "Enter a minimum of 12 product SKU numbers, comma-separated." },
   { header: "Accessories", key: "accessories", kind: "list", width: 24, help: "Comma-separated SKU numbers." },
 
   { header: "Image SKUs (US)", key: "imageSkusUS", kind: "field", width: 18, help: "SKUs featured in the image." },
@@ -89,6 +121,11 @@ const STAMP_MAP: Record<string, string> = {
   NEW: "NEW",
   "LIMITED TIME": "LIMITED_TIME",
   LIMITED: "LIMITED_TIME",
+  "SAVINGS PACK": "SAVINGS_PACK",
+  "WHILE SUPPLIES LAST": "WHILE_SUPPLIES_LAST",
+  "SPECIAL OFFER": "SPECIAL_OFFER",
+  "BLACK WEEK": "BLACK_WEEK",
+  "LIMITED SHELF LIFE": "LIMITED_SHELF_LIFE",
 };
 
 const OFF_SALE_MAP: Record<string, string> = {
@@ -96,7 +133,13 @@ const OFF_SALE_MAP: Record<string, string> = {
   NOTAVAILABLE: "NOT_AVAILABLE",
   "LIMITED TIME": "LIMITED_TIME",
   LIMITED: "LIMITED_TIME",
+  "SOLD OUT": "SOLD_OUT",
+  SOLDOUT: "SOLD_OUT",
+  "TEMPORARILY UNAVAILABLE": "TEMPORARILY_UNAVAILABLE",
 };
+
+const YES_VALUES = new Set(["YES", "Y", "TRUE", "1"]);
+const NO_VALUES = new Set(["NO", "N", "FALSE", "0"]);
 
 function cellToString(value: unknown): string {
   if (value == null) return "";
@@ -111,21 +154,79 @@ function cellToString(value: unknown): string {
   return String(value).trim();
 }
 
-/** Local-time YYYY-MM-DD; matches the form's date string format. */
+function datePartsToString(year: number, month: number, day: number) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return "";
+  }
+
+  const normalizedYear = year < 100 ? year + (year >= 70 ? 1900 : 2000) : year;
+  const date = new Date(Date.UTC(normalizedYear, month - 1, day));
+  if (
+    date.getUTCFullYear() !== normalizedYear ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return "";
+  }
+
+  return [
+    String(normalizedYear).padStart(4, "0"),
+    String(month).padStart(2, "0"),
+    String(day).padStart(2, "0"),
+  ].join("-");
+}
+
+function excelSerialDateToString(value: number) {
+  if (!Number.isFinite(value) || value <= 0 || value > 60000) return "";
+  const wholeDays = Math.floor(value);
+  const utc = Date.UTC(1899, 11, 30) + wholeDays * 24 * 60 * 60 * 1000;
+  const date = new Date(utc);
+  return datePartsToString(
+    date.getUTCFullYear(),
+    date.getUTCMonth() + 1,
+    date.getUTCDate()
+  );
+}
+
+/** YYYY-MM-DD; matches the form's date input string format. */
 export function toDateString(value: unknown): string {
   if (value instanceof Date) {
-    const y = value.getFullYear();
-    const m = String(value.getMonth() + 1).padStart(2, "0");
-    const d = String(value.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
+    return datePartsToString(
+      value.getUTCFullYear(),
+      value.getUTCMonth() + 1,
+      value.getUTCDate()
+    );
+  }
+  if (typeof value === "number") {
+    return excelSerialDateToString(value);
+  }
+  if (value && typeof value === "object") {
+    const obj = value as { result?: unknown; text?: string; richText?: { text: string }[] };
+    if (obj.result != null) return toDateString(obj.result);
+    if (typeof obj.text === "string") return toDateString(obj.text);
+    if (Array.isArray(obj.richText)) {
+      return toDateString(obj.richText.map((part) => part.text).join(""));
+    }
   }
   const s = String(value ?? "").trim();
   if (!s) return "";
-  // Accept already-formatted strings; normalize common M/D/Y too.
+  const numeric = Number(s);
+  if (/^\d+(\.\d+)?$/.test(s)) return excelSerialDateToString(numeric);
+
+  // Accept already-formatted strings and normalize common M/D/Y input.
   const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (iso) {
-    return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
+    return datePartsToString(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   }
+  const monthFirst = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+  if (monthFirst) {
+    return datePartsToString(
+      Number(monthFirst[3]),
+      Number(monthFirst[1]),
+      Number(monthFirst[2])
+    );
+  }
+
   const parsed = new Date(s);
   return Number.isNaN(parsed.getTime()) ? "" : toDateString(parsed);
 }
@@ -144,6 +245,7 @@ function emptyFields(): OpenStockSKUFormData {
     productName: "",
     shortDescriptionenUS: "",
     longDescription: "",
+    isPdpRequested: false,
   } as OpenStockSKUFormData;
 }
 
@@ -207,6 +309,15 @@ export function rowToImportPayload(
       case "offSale": {
         const mapped = OFF_SALE_MAP[str.trim().toUpperCase()];
         if (mapped) (fields as Record<string, unknown>).offSaleMessage = mapped;
+        break;
+      }
+      case "boolean": {
+        const normalized = str.trim().toUpperCase();
+        if (YES_VALUES.has(normalized)) {
+          (fields as Record<string, unknown>)[col.key] = true;
+        } else if (NO_VALUES.has(normalized)) {
+          (fields as Record<string, unknown>)[col.key] = false;
+        }
         break;
       }
       case "list": {

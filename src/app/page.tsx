@@ -23,6 +23,9 @@ export default async function Home() {
       emailRequest: {
         select: { id: true },
       },
+      smsNotification: {
+        select: { id: true },
+      },
       activities: {
         orderBy: { createdAt: "desc" },
         take: 1,
@@ -42,6 +45,7 @@ export default async function Home() {
         _count,
         promoUploads,
         emailRequest,
+        smsNotification,
         activities,
         ...workRequest
       } = request;
@@ -52,6 +56,7 @@ export default async function Home() {
         coupons: _count.coupons + couponWorkbookCount,
         promoUploads: incrementalPromoUploadCount,
         emailRequests: emailRequest ? 1 : 0,
+        smsNotifications: smsNotification ? 1 : 0,
         generalWebRequests: _count.generalWebRequests,
         growUpdates: _count.growUpdates,
         total:
@@ -60,6 +65,7 @@ export default async function Home() {
           couponWorkbookCount +
           incrementalPromoUploadCount +
           (emailRequest ? 1 : 0) +
+          (smsNotification ? 1 : 0) +
           _count.generalWebRequests +
           _count.growUpdates,
       };
@@ -90,6 +96,7 @@ function formatItemSummary(counts: DashboardRequest["itemCounts"]) {
     counts.coupons > 0 && `${counts.coupons} Coupon${counts.coupons === 1 ? "" : "s"}`,
     counts.promoUploads > 0 && `${counts.promoUploads} Upload${counts.promoUploads === 1 ? "" : "s"}`,
     counts.emailRequests > 0 && `${counts.emailRequests} Email`,
+    counts.smsNotifications > 0 && `${counts.smsNotifications} SMS`,
     counts.generalWebRequests > 0 && `${counts.generalWebRequests} General Web`,
     counts.growUpdates > 0 && `${counts.growUpdates} GROW Update${counts.growUpdates === 1 ? "" : "s"}`,
   ].filter(Boolean);

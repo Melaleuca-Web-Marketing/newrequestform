@@ -3,6 +3,8 @@
 import * as React from "react";
 import DOMPurify from "isomorphic-dompurify";
 import { useCatalogPreview } from "@/lib/useCatalogPreview";
+import { catalogImageUrl } from "@/lib/catalogImages";
+import { richTextToPlainText } from "@/lib/richText";
 
 // Maps form field names → CSS selectors inside the preview iframe
 const FIELD_HIGHLIGHT_MAP: Record<string, string> = {
@@ -27,12 +29,8 @@ const FIELD_HIGHLIGHT_MAP: Record<string, string> = {
   __pricingSection:          ".o-productDetails__price.-desktop",
 };
 
-const CDN_PREFIX = "https://mela-cdn-source-prod.s3.us-west-2.amazonaws.com/";
-
 function cdnUrl(path?: string | null) {
-  if (!path) return "/placeholder.png";
-  if (/^https?:\/\//i.test(path)) return path;
-  return CDN_PREFIX + path.replace(/^\/+/, "");
+  return catalogImageUrl(path);
 }
 
 type CultureRow = {
@@ -73,6 +71,10 @@ function escapeHtml(s: string) {
   return (s || "").replace(/[&<>"']/g, (ch) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!)
   );
+}
+
+function catalogTitle(value: string | null | undefined, fallback: string) {
+  return richTextToPlainText(value).replace(/\s+/g, " ").trim() || fallback;
 }
 
 function toDateSpan(on?: string | null, off?: string | null) {
@@ -133,31 +135,70 @@ function renderRecommendedSection(items: DisplayItem[]) {
   const total = items.length;
   const cols = Math.min(5, total);
   return `
-<div class="o-productCarouselVue" style="margin-top:24px;">
-  <div class="o-productCarouselVue__header">
-    <h3 class="o-productCarouselVue__title">RELATED TO THIS ITEM</h3>
-  </div>
-  <div class="o-productCarouselVue__wrapper" aria-label="RELATED TO THIS ITEM" role="region">
-    <div class="js-reco-carousel" data-total="${total}" data-cols="${cols}">
+<div class="preComponentLoader -productCarousel -preComponentLoaded">
+  <div class="o-productCarouselVue preview-recommendations" data-testid="container-productCarousel" style="--preview-visible:${cols};">
+    <div class="o-productCarouselVue__header">
+      <h3 class="o-productCarouselVue__title">RECOMMENDED JUST FOR YOU</h3>
+    </div>
+    <div role="region" class="o-productCarouselVue__wrapper" aria-label="RECOMMENDED JUST FOR YOU" aria-roledescription="carousel">
+      <div class="slick-initialized slick-slider slick-start${total <= cols ? " slick-end" : ""}" currentslide="0" slidecount="${total}" data-preview-carousel data-total="${total}">
+        <div class="slick-list draggable">
+          <div class="slick-track preview-recommendations__track" style="opacity:1;transform:translate3d(0px,0px,0px);" data-preview-carousel-track>
       ${items
         .map(
           (x) => `
-        <div>
-          <article class="m-prodCard -carousel" style="width:100%;">
-            <div class="m-prodCard__row -content">
-              <div class="m-prodCard__header">
-                <div class="m-prodCard__media">
-                  <img src="${escapeHtml(x.img)}" alt="${escapeHtml(x.title)}" class="m-prodCard__hero" />
-                </div>
-                <div class="m-prodCard__heading">
-                  <em class="m-prodCard__title">${escapeHtml(x.title)}</em>
-                </div>
+            <div class="slick-slide slick-active preview-recommendations__slide" aria-hidden="false" aria-roledescription="slide" aria-label="Item ${escapeHtml(x.sku)}">
+              <div>
+                <article class="m-prodCard -carousel" data-productid="${escapeHtml(x.sku)}" style="width:100%;display:inline-block;">
+                  <div class="m-prodCard__row -content">
+                    <div class="m-prodCard__header">
+                      <div class="m-prodCard__media">
+                        <img src="${escapeHtml(x.img)}" alt="${escapeHtml(x.title)}" aria-hidden="true" class="m-prodCard__hero" />
+                      </div>
+                      <div class="m-prodCard__heading">
+                        <em class="m-prodCard__title">${escapeHtml(x.title)}</em>
+                      </div>
+                    </div>
+                    <div class="m-prodCard__body">
+                      <div class="m-prodCard__content -bottom">
+                        <div class="m-prodCard__pricing">
+                          <span class="m-prodCard__text -price -mdBold"><span>$00.00</span></span>
+                        </div>
+                        <div class="m-prodCard__points">
+                          <span class="m-prodCard__text -points">0 Points</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="m-prodCard__row -actions">
+                    <div class="m-prodCard__button -shelfToggle">
+                      <button type="button" aria-label="Select ${escapeHtml(x.title)}" aria-disabled="false" class="a-button justify-center -shelfToggle w-auto">
+                        <span class="sr-only md:not-sr-only md:block">SELECT</span>
+                      </button>
+                    </div>
+                  </div>
+                </article>
               </div>
-            </div>
-          </article>
-        </div>`
+            </div>`
         )
         .join("")}
+          </div>
+        </div>
+      </div>
+      <nav class="o-productCarouselVue__actions">
+        <div class="o-productCarouselVue__arrows">
+          <button aria-label="Previous recommended products" class="o-productCarouselVue__button slick-prev slick-disabled" type="button" data-preview-carousel-prev>
+            <span aria-hidden="true" class="slick-arrow-icon a-arrow -lg -left ml-12 mt-12 -thin">
+              <span class="a-arrow__icon border-white">Previous</span>
+            </span>
+          </button>
+          <button aria-label="Next recommended products" class="o-productCarouselVue__button slick-next${total <= cols ? " slick-disabled" : ""}" type="button" data-preview-carousel-next>
+            <span aria-hidden="true" class="slick-arrow-icon a-arrow -lg -right ml-12 mt-12 -thin">
+              <span class="a-arrow__icon border-white">Next</span>
+            </span>
+          </button>
+        </div>
+      </nav>
     </div>
   </div>
 </div>`;
@@ -384,6 +425,54 @@ function buildPreviewHtml(product: ProductForm, culture: string, extras: { acces
     </main>
   </div>
   <script>
+    (function() {
+      function setupPreviewCarousel(root) {
+        var track = root.querySelector('[data-preview-carousel-track]');
+        var carousel = root.querySelector('[data-preview-carousel]');
+        var prev = root.querySelector('[data-preview-carousel-prev]');
+        var next = root.querySelector('[data-preview-carousel-next]');
+        if (!track || !carousel || !prev || !next) return;
+
+        var total = Number(carousel.getAttribute('data-total') || 0);
+        var current = 0;
+
+        function visibleCount() {
+          var list = carousel.querySelector('.slick-list');
+          var slide = track.querySelector('.slick-slide');
+          var listWidth = list ? list.getBoundingClientRect().width : carousel.getBoundingClientRect().width;
+          var slideWidth = slide ? slide.getBoundingClientRect().width : 170;
+          return Math.max(1, Math.min(total, Math.floor(listWidth / Math.max(1, slideWidth))));
+        }
+
+        function update() {
+          var visible = Math.max(1, visibleCount());
+          var max = Math.max(0, total - visible);
+          current = Math.min(current, max);
+          root.style.setProperty('--preview-visible', String(visible));
+          var slide = track.querySelector('.slick-slide');
+          var slideWidth = slide ? slide.getBoundingClientRect().width : 170;
+          track.style.transform = 'translate3d(-' + (current * slideWidth) + 'px, 0, 0)';
+          prev.classList.toggle('slick-disabled', current === 0);
+          next.classList.toggle('slick-disabled', current >= max);
+          carousel.classList.toggle('slick-start', current === 0);
+          carousel.classList.toggle('slick-end', current >= max);
+        }
+
+        prev.addEventListener('click', function() {
+          current = Math.max(0, current - visibleCount());
+          update();
+        });
+        next.addEventListener('click', function() {
+          current = current + visibleCount();
+          update();
+        });
+        window.addEventListener('resize', update);
+        update();
+      }
+
+      document.querySelectorAll('.preview-recommendations').forEach(setupPreviewCarousel);
+    })();
+
     window.addEventListener('message', function(e) {
       if (!e.data || e.data.type !== 'highlight') return;
       document.querySelectorAll('.preview-highlight').forEach(function(el) {
@@ -459,7 +548,11 @@ export default function PreviewPane({
         const sku = (a.accessorySku || "").toUpperCase();
         if (!sku) return null;
         const meta = catalog[sku];
-        return { sku, title: a.accessoryLabel || meta?.productTitle || sku, img: cdnUrl(meta?.imagePath) };
+        return {
+          sku,
+          title: catalogTitle(a.accessoryLabel || meta?.productTitle, sku),
+          img: cdnUrl(meta?.imagePath),
+        };
       })
       .filter(Boolean) as DisplayItem[];
 
@@ -468,7 +561,7 @@ export default function PreviewPane({
         const sku = (r.sku || "").toUpperCase();
         if (!sku) return null;
         const meta = catalog[sku];
-        return { sku, title: meta?.productTitle || sku, img: cdnUrl(meta?.imagePath) };
+        return { sku, title: catalogTitle(meta?.productTitle, sku), img: cdnUrl(meta?.imagePath) };
       })
       .filter(Boolean) as DisplayItem[];
 

@@ -7,8 +7,22 @@ import {
   normalizeRevisionReason,
 } from "@/lib/workItemRevisions";
 
-const STAMPS = new Set(["NONE", "NEW", "LIMITED_TIME"]);
-const OFF_SALE_MESSAGES = new Set(["NOT_AVAILABLE", "LIMITED_TIME"]);
+const STAMPS = new Set([
+  "NONE",
+  "NEW",
+  "LIMITED_TIME",
+  "SAVINGS_PACK",
+  "WHILE_SUPPLIES_LAST",
+  "SPECIAL_OFFER",
+  "BLACK_WEEK",
+  "LIMITED_SHELF_LIFE",
+]);
+const OFF_SALE_MESSAGES = new Set([
+  "NOT_AVAILABLE",
+  "LIMITED_TIME",
+  "SOLD_OUT",
+  "TEMPORARILY_UNAVAILABLE",
+]);
 
 function cleanText(value: unknown) {
   return typeof value === "string" ? value.trim() : undefined;
@@ -77,6 +91,8 @@ export async function PUT(
 
       const sku = cleanText(body?.sku);
       const notes = cleanNullableText(body?.notes);
+      const isPdpRequested =
+        typeof body?.isPdpRequested === "boolean" ? body.isPdpRequested : undefined;
       const pdpWorkRequest = cleanNullableText(body?.pdpWorkRequest);
       const imageSkusUS = cleanNullableText(body?.imageSkusUS);
       const imageHeroPathUS = cleanNullableText(body?.imageHeroPathUS);
@@ -98,6 +114,7 @@ export async function PUT(
         data: {
           ...(sku ? { sku } : {}),
           ...(notes !== undefined ? { notes } : {}),
+          ...(isPdpRequested !== undefined ? { isPdpRequested } : {}),
           ...(pdpWorkRequest !== undefined ? { pdpWorkRequest } : {}),
           ...(imageSkusUS !== undefined ? { imageSkusUS } : {}),
           ...(imageHeroPathUS !== undefined ? { imageHeroPathUS } : {}),

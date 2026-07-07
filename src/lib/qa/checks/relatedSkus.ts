@@ -2,6 +2,29 @@ import { QA_STEP } from "../context";
 import type { QaCheck } from "../types";
 import { normalizeSku } from "./helpers";
 
+const MIN_RECOMMENDED_SKUS = 12;
+
+/** Recommended products should include enough SKUs to fill the PDP carousel. */
+export const recommendedMinimum: QaCheck = {
+  id: "relatedSkus.recommendedMinimum",
+  run: (ctx) => {
+    const recommended = Array.from(
+      new Set(ctx.recommendedProducts.map(normalizeSku).filter(Boolean))
+    );
+    if (recommended.length >= MIN_RECOMMENDED_SKUS) return [];
+
+    return [
+      {
+        checkId: "relatedSkus.recommendedMinimum",
+        severity: "warning",
+        message: `Recommended Products has fewer than ${MIN_RECOMMENDED_SKUS} SKUs.`,
+        detail: `Enter a minimum of ${MIN_RECOMMENDED_SKUS} product SKU numbers. Current count: ${recommended.length}.`,
+        stepIndex: QA_STEP.Related,
+      },
+    ];
+  },
+};
+
 /** Recommended/accessory SKU not found in the catalog index → warning. */
 export const notInCatalog: QaCheck = {
   id: "relatedSkus.notInCatalog",

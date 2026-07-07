@@ -5,13 +5,28 @@ import { logWorkRequestActivity } from "@/lib/workRequestActivity";
 import { createWorkItemRevision } from "@/lib/workItemRevisions";
 import { buildPromoWorkbookSnapshot } from "@/lib/promoWorkbookFiles";
 import { buildGeneralWebRequestSnapshot } from "@/lib/generalWebRequestFiles";
+import { buildSmsNotificationSnapshot } from "@/lib/smsNotificationFiles";
 
 type SnapshotRecord = Record<string, unknown>;
 
 const MARKETS = new Set(["US", "CA", "MX", "GB", "IE", "NL", "DE", "PL", "LT"]);
 const PROMOTION_KINDS = new Set(["INCREMENTAL_PROMO", "COUPON_PROMO"]);
-const STAMPS = new Set(["NONE", "NEW", "LIMITED_TIME"]);
-const OFF_SALE_MESSAGES = new Set(["NOT_AVAILABLE", "LIMITED_TIME"]);
+const STAMPS = new Set([
+  "NONE",
+  "NEW",
+  "LIMITED_TIME",
+  "SAVINGS_PACK",
+  "WHILE_SUPPLIES_LAST",
+  "SPECIAL_OFFER",
+  "BLACK_WEEK",
+  "LIMITED_SHELF_LIFE",
+]);
+const OFF_SALE_MESSAGES = new Set([
+  "NOT_AVAILABLE",
+  "LIMITED_TIME",
+  "SOLD_OUT",
+  "TEMPORARILY_UNAVAILABLE",
+]);
 
 function parseSnapshot(value: string): SnapshotRecord {
   try {
@@ -33,6 +48,10 @@ function nullableText(value: unknown) {
 
 function list(value: unknown) {
   return Array.isArray(value) ? value.filter((entry) => entry && typeof entry === "object") as SnapshotRecord[] : [];
+}
+
+function listEntries(value: unknown) {
+  return Array.isArray(value) ? value : [];
 }
 
 function dateOrNull(value: unknown) {
@@ -82,6 +101,7 @@ export async function POST(
               offSaleMessage: OFF_SALE_MESSAGES.has(offSaleMessage)
                 ? (offSaleMessage as OffSaleMessage)
                 : null,
+              isPdpRequested: snapshot.isPdpRequested === true,
               pdpWorkRequest: nullableText(snapshot.pdpWorkRequest),
               notes: nullableText(snapshot.notes),
               recommendedProducts: {
@@ -328,6 +348,7 @@ export async function POST(
               emailName: text(snapshot.emailName) || existing.emailName,
               subject: text(snapshot.subject) || existing.subject,
               sendDate: dateOrNull(snapshot.sendDate),
+              requestorName: nullableText(snapshot.requestorName),
               preheader: nullableText(snapshot.preheader),
               bodyCopy: nullableText(snapshot.bodyCopy),
               deptBilled: nullableText(snapshot.deptBilled),
@@ -335,15 +356,15 @@ export async function POST(
               sendFrom: nullableText(snapshot.sendFrom),
               markets: {
                 deleteMany: {},
-                create: list(snapshot.markets)
-                  .map((entry) => text(entry.market))
+                create: listEntries(snapshot.markets)
+                  .map((entry) => text((entry as SnapshotRecord).market) || text(entry))
                   .filter((market) => MARKETS.has(market))
                   .map((market) => ({ market: market as Market })),
               },
               cultures: {
                 deleteMany: {},
-                create: list(snapshot.cultures)
-                  .map((entry) => text(entry.cultureCode))
+                create: listEntries(snapshot.cultures)
+                  .map((entry) => text((entry as SnapshotRecord).cultureCode) || text(entry))
                   .filter(Boolean)
                   .map((cultureCode) => ({ cultureCode })),
               },
@@ -355,11 +376,24 @@ export async function POST(
                   linkTo: nullableText(entry.linkTo),
                 })),
               },
+              sendListAttachments: {
+                deleteMany: {},
+                create: list(snapshot.sendListAttachments)
+                  .filter((entry) => text(entry.fileName) && text(entry.storagePath))
+                  .map((entry) => ({
+                    fileName: text(entry.fileName),
+                    mimeType: text(entry.mimeType) || "application/octet-stream",
+                    sizeBytes: Number(entry.sizeBytes ?? 0),
+                    storagePath: text(entry.storagePath),
+                    uploadedAt: dateOrNull(entry.uploadedAt) ?? new Date(),
+                  })),
+              },
             },
             include: {
               markets: true,
               cultures: true,
               assets: { orderBy: { orderIndex: "asc" } },
+              sendListAttachments: { orderBy: { uploadedAt: "desc" } },
             },
           });
 
@@ -380,10 +414,91 @@ export async function POST(
               action: "work-item.reverted",
               entityType: revision.entityType,
               entityId,
-              title: "Email campaign reverted",
+              title: "Email request form reverted",
               description: `${next.emailName} restored from version ${revision.version}`,
               metadata: {
                 subject: next.subject,
+                version: nextRevision.version,
+                revertedFromVersion: revision.version,
+              },
+            },
+            tx
+          );
+
+          return { revision: nextRevision };
+        }
+        case "sms-notification": {
+          const existing = await tx.smsNotification.findFirst({
+            where: { id: entityId, workRequestId },
+          });
+          if (!existing) return null;
+
+          const next = await tx.smsNotification.update({
+            where: { id: entityId },
+            data: {
+              campaignName: text(snapshot.campaignName) || existing.campaignName,
+              sendDate: dateOrNull(snapshot.sendDate),
+              requestorName: nullableText(snapshot.requestorName),
+              sendList: nullableText(snapshot.sendList),
+              smsNeeded: nullableText(snapshot.smsNeeded),
+              title: nullableText(snapshot.title),
+              subtitle: nullableText(snapshot.subtitle),
+              bodyCopy: text(snapshot.bodyCopy) || existing.bodyCopy,
+              ctaLink: nullableText(snapshot.ctaLink),
+              markets: {
+                deleteMany: {},
+                create: listEntries(snapshot.markets)
+                  .map((entry) => text((entry as SnapshotRecord).market) || text(entry))
+                  .filter((market) => MARKETS.has(market))
+                  .map((market) => ({ market: market as Market })),
+              },
+              cultures: {
+                deleteMany: {},
+                create: listEntries(snapshot.cultures)
+                  .map((entry) => text((entry as SnapshotRecord).cultureCode) || text(entry))
+                  .filter(Boolean)
+                  .map((cultureCode) => ({ cultureCode })),
+              },
+              sendListAttachments: {
+                deleteMany: {},
+                create: list(snapshot.sendListAttachments)
+                  .filter((entry) => text(entry.fileName) && text(entry.storagePath))
+                  .map((entry) => ({
+                    fileName: text(entry.fileName),
+                    mimeType: text(entry.mimeType) || "application/octet-stream",
+                    sizeBytes: Number(entry.sizeBytes ?? 0),
+                    storagePath: text(entry.storagePath),
+                    uploadedAt: dateOrNull(entry.uploadedAt) ?? new Date(),
+                  })),
+              },
+            },
+            include: {
+              markets: true,
+              cultures: true,
+              sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+            },
+          });
+
+          const nextRevision = await createWorkItemRevision(
+            {
+              workRequestId,
+              entityType: revision.entityType,
+              entityId,
+              snapshot: buildSmsNotificationSnapshot(next),
+              changeReason: `Reverted to Version ${revision.version}`,
+            },
+            tx
+          );
+
+          await logWorkRequestActivity(
+            {
+              workRequestId,
+              action: "work-item.reverted",
+              entityType: revision.entityType,
+              entityId,
+              title: "SMS notification reverted",
+              description: `${next.campaignName} restored from version ${revision.version}`,
+              metadata: {
                 version: nextRevision.version,
                 revertedFromVersion: revision.version,
               },

@@ -50,13 +50,18 @@ export function richTextToPlainText(value: string | null | undefined) {
   const html = sanitizeRichTextHtml(value);
   if (!html) return "";
 
-  return html
+  const stripped = html
     .replace(/<img\b[^>]*alt="([^"]*)"[^>]*>/gi, " [Image: $1] ")
     .replace(/<img\b[^>]*>/gi, " [Image] ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, "\n")
     .replace(/<[^>]+>/g, "")
-    .replace(/\n{3,}/g, "\n\n")
+    .replace(/\n{3,}/g, "\n\n");
+
+  return decodeHtmlEntities(decodeHtmlEntities(stripped))
+    .replace(/[ \t\u00A0]+/g, " ")
+    .replace(/\s+\n/g, "\n")
+    .replace(/\n\s+/g, "\n")
     .trim();
 }
 
@@ -90,6 +95,39 @@ function escapeHtml(value: string) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+function decodeHtmlEntities(value: string) {
+  const namedEntities: Record<string, string> = {
+    amp: "&",
+    apos: "'",
+    copy: "©",
+    gt: ">",
+    hellip: "…",
+    ldquo: "“",
+    lsquo: "‘",
+    lt: "<",
+    mdash: "—",
+    nbsp: " ",
+    ndash: "–",
+    quot: '"',
+    rdquo: "”",
+    reg: "®",
+    rsquo: "’",
+    trade: "™",
+  };
+
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, (entity, code: string) => {
+    if (code.startsWith("#x") || code.startsWith("#X")) {
+      const parsed = Number.parseInt(code.slice(2), 16);
+      return Number.isFinite(parsed) ? String.fromCodePoint(parsed) : entity;
+    }
+    if (code.startsWith("#")) {
+      const parsed = Number.parseInt(code.slice(1), 10);
+      return Number.isFinite(parsed) ? String.fromCodePoint(parsed) : entity;
+    }
+    return namedEntities[code.toLowerCase()] ?? entity;
+  });
 }
 
 function readHtmlAttribute(attrs: string, name: string) {

@@ -39,6 +39,7 @@ import {
 } from "./OpenStockTypes";
 import { toTitleCase } from "@/lib/textUtils";
 import { DatePicker } from "@/components/ui/datepicker";
+import { COMMON_ACCESSORY_PRESETS } from "@/lib/openStock/accessoryPresets";
 import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
 import { AlertCircle, AlertTriangle, Check, Copy, Download, Loader2, Plus, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -596,6 +597,7 @@ export default function OpenStockSKUForm({
       offSaleMessage: undefined,
       shortDescriptionenUS: "",
       longDescription: "",
+      isPdpRequested: false,
     },
   });
 
@@ -605,6 +607,7 @@ export default function OpenStockSKUForm({
   const cultures = watch("cultures") || [];
   const [recommendedProducts, setRecommendedProducts] = useState<string[]>([]);
   const [accessories, setAccessories] = useState<string[]>([]);
+  const [accessoryPresetValue, setAccessoryPresetValue] = useState("");
   const [separateCAShortDescription, setSeparateCAShortDescription] = useState(false);
   const [separateCAImages, setSeparateCAImages] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -704,6 +707,12 @@ export default function OpenStockSKUForm({
     toast.success("Copied to the other selected markets.");
   }
 
+  function addAccessoryPreset(sku: string) {
+    setAccessoryPresetValue("");
+    if (!sku) return;
+    setAccessories((current) => (current.includes(sku) ? current : [...current, sku]));
+  }
+
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = async (data) => {
     if (existingSkus.has(data.skuNumber.trim().toUpperCase())) {
       // Duplicate gate is independent of the QA gate; "Save anyway" on the
@@ -769,6 +778,7 @@ export default function OpenStockSKUForm({
       offSaleMessage: undefined,
       shortDescriptionenUS: "",
       longDescription: "",
+      isPdpRequested: false,
     });
     setRecommendedProducts([]);
     setAccessories([]);
@@ -1331,6 +1341,33 @@ export default function OpenStockSKUForm({
               />
               <FieldError message={errors.longDescription?.message} />
             </div>
+
+            <Controller
+              control={control}
+              name="isPdpRequested"
+              render={({ field }) => (
+                <label
+                  htmlFor="isPdpRequested"
+                  className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border bg-muted/20 px-4 py-3"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">
+                      PDP Requested for this SKU?
+                    </span>
+                    <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                      Turn this on when an enhanced Product Detail Page will be requested separately. Text Long Description is still required as the backup copy.
+                    </span>
+                  </span>
+                  <Switch
+                    id="isPdpRequested"
+                    checked={Boolean(field.value)}
+                    onCheckedChange={field.onChange}
+                    onBlur={field.onBlur}
+                    className="mt-0.5 shrink-0"
+                  />
+                </label>
+              )}
+            />
           </div>
 
         {/* Section 3 — Savings & Availability (Market Details) */}
@@ -1376,7 +1413,10 @@ export default function OpenStockSKUForm({
         <div data-fp-section={4} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
           <FormSectionHeader step={4} />
             <div data-field="recommendedProducts">
-              <FieldLabel optional htmlFor="recommendedProducts">Recommended Products</FieldLabel>
+              <FieldLabel htmlFor="recommendedProducts">Recommended Products</FieldLabel>
+              <p className="text-xs text-muted-foreground mb-2">
+                Enter a minimum of 12 product SKU numbers.
+              </p>
               <SkuChipInput
                 id="recommendedProducts"
                 value={recommendedProducts}
@@ -1389,6 +1429,23 @@ export default function OpenStockSKUForm({
               <p className="text-xs text-muted-foreground mb-2">
                 Add-on products shown in the accessories panel on the PDP.
               </p>
+              <div className="mb-3">
+                <Select
+                  value={accessoryPresetValue}
+                  onValueChange={addAccessoryPreset}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Add a common accessory..." />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-80">
+                    {COMMON_ACCESSORY_PRESETS.map((preset) => (
+                      <SelectItem key={preset.sku} value={preset.sku}>
+                        {preset.label} ({preset.sku})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <SkuChipInput
                 id="accessories"
                 value={accessories}

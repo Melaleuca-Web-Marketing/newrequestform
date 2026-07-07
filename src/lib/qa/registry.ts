@@ -17,7 +17,7 @@ import {
   veryHighSavings,
   zeroSavings,
 } from "./checks/pricing";
-import { notInCatalog, selfReference } from "./checks/relatedSkus";
+import { notInCatalog, recommendedMinimum, selfReference } from "./checks/relatedSkus";
 import {
   badExtension,
   mainSkuNotInImageList,
@@ -53,6 +53,7 @@ export const ALL_CHECKS: QaCheck[] = [
   nonNumericUom,
   zeroSavings,
   // Related SKUs
+  recommendedMinimum,
   notInCatalog,
   selfReference,
   // Image / packaging paths

@@ -22,6 +22,7 @@ import {
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import {
   Plus,
   ArrowLeft,
@@ -33,6 +34,7 @@ import {
   Tag,
   TrendingUp,
   Mail,
+  MessageSquare,
   Upload,
   Info,
   FileSpreadsheet,
@@ -58,7 +60,9 @@ import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/dateUtils";
 import { OpenStockDTO } from "@/components/openStock/OpenStockTypes";
 import RichTextEditor from "@/components/ui/rich-text-editor";
+import { FlagLabel } from "@/components/ui/flag-label";
 import { MARKET_LABELS, CULTURE_LABELS, type CultureCode } from "@/lib/cultures";
+import { getMarketFlag, getWorkRequestCountryFlag } from "@/lib/flags";
 import {
   getDepartmentLabel,
   getVisibleWorkItemTypeIds,
@@ -68,6 +72,8 @@ import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import { sanitizeRichTextHtml } from "@/lib/richText";
 import {
   DEFAULT_WORK_REQUEST_DEPARTMENT,
+  getWorkRequestCountryOptions,
+  getWorkRequestDepartmentOptions,
   WORK_REQUEST_CHANNELS,
 } from "@/lib/workRequestMetadata";
 
@@ -120,13 +126,24 @@ const REQUEST_TYPES: RequestType[] = [
   },
   {
     id: "email",
-    label: "Email Campaign",
+    label: "Email Request Form",
     shortLabel: "Email",
-    description: "Email campaign creation, templates, or send requests.",
+    description: "Email creation, templates, send requests, or targeted list details.",
     plainDescription:
-      "Use this when you need the team to create or send a marketing email — including subject line, body copy, send date, and assets.",
+      "Use this when you need the team to create or send a marketing email - including subject line, body copy, send date, list details, and assets.",
     icon: Mail,
     href: (id) => `/workItems/emailRequest/new?requestId=${id}`,
+    available: true,
+  },
+  {
+    id: "sms",
+    label: "SMS Notification",
+    shortLabel: "SMS",
+    description: "SMS copy, send date, audience, and CTA/open behavior.",
+    plainDescription:
+      "Use this when you need the team to send an SMS notification - including campaign name, body copy, send date, send list, markets, and languages.",
+    icon: MessageSquare,
+    href: (id) => `/workItems/smsNotification/new?requestId=${id}`,
     available: true,
   },
   {
@@ -175,6 +192,7 @@ type EmailRequestData = {
   id: number;
   emailName: string;
   sendDate?: string | null;
+  requestorName?: string | null;
   subject: string;
   preheader?: string | null;
   bodyCopy?: string | null;
@@ -184,6 +202,35 @@ type EmailRequestData = {
   markets: { market: string }[];
   cultures: { cultureCode: string }[];
   assets: { id: number; imagePath?: string | null; linkTo?: string | null; orderIndex: number }[];
+  sendListAttachments: {
+    id: number;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    uploadedAt: string;
+  }[];
+};
+
+type SmsNotificationData = {
+  id: number;
+  campaignName: string;
+  sendDate?: string | null;
+  requestorName?: string | null;
+  sendList?: string | null;
+  smsNeeded?: string | null;
+  title?: string | null;
+  subtitle?: string | null;
+  bodyCopy: string;
+  ctaLink?: string | null;
+  markets: { market: string }[];
+  cultures: { cultureCode: string }[];
+  sendListAttachments: {
+    id: number;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    uploadedAt: string;
+  }[];
 };
 
 type GeneralWebRequestAttachmentData = {
@@ -225,6 +272,7 @@ type SubmissionReadiness = {
     coupons: number;
     promoUploads: number;
     emailRequests: number;
+    smsNotifications: number;
     generalWebRequests: number;
     growUpdates: number;
     total: number;
@@ -259,6 +307,7 @@ type RevisionEntityType =
   | "coupon-promo-workbook"
   | "upload-promo"
   | "email-campaign"
+  | "sms-notification"
   | "general-web-request";
 
 type WorkItemRevisionData = {
@@ -316,6 +365,7 @@ type OpenStockVersionForm = {
   notes: string;
   stamp: string;
   offSaleMessage: string;
+  isPdpRequested: boolean;
   pdpWorkRequest: string;
   recommendedProducts: string;
   accessories: string;
@@ -354,6 +404,7 @@ export type WorkRequestPageInitialData = {
   generalWebRequests: GeneralWebRequestData[];
   growUpdates: GrowUpdateSummary[];
   emailRequest: EmailRequestData | null;
+  smsNotification: SmsNotificationData | null;
   submissionReadiness: SubmissionReadiness;
   displaySubmissionStatus: WorkRequestSubmissionStatus;
   activities: ActivityData[];
@@ -415,6 +466,9 @@ export default function WorkRequestPageClient({
   const [emailRequest, setEmailRequest] = useState<EmailRequestData | null>(
     initialData.emailRequest
   );
+  const [smsNotification, setSmsNotification] = useState<SmsNotificationData | null>(
+    initialData.smsNotification
+  );
   const [submissionReadiness, setSubmissionReadiness] = useState(
     initialData.submissionReadiness
   );
@@ -463,7 +517,8 @@ export default function WorkRequestPageClient({
       fetch(`/api/workRequest/${id}/generalWeb`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/growUpdate`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/emailRequest`).then((r) => r.json()),
-    ]).then(([skus, coups, promos, generalWeb, growItems, email]) => {
+      fetch(`/api/workRequest/${id}/smsNotification`).then((r) => r.json()),
+    ]).then(([skus, coups, promos, generalWeb, growItems, email, sms]) => {
       setSkuData(skus ?? []);
       setCoupons(Array.isArray(coups) ? coups : []);
       setPromoUploads(Array.isArray(promos) ? promos : []);
@@ -486,6 +541,7 @@ export default function WorkRequestPageClient({
         );
       }
       setEmailRequest(email ?? null);
+      setSmsNotification(sms ?? null);
     });
   }, [id]);
 
@@ -515,7 +571,8 @@ export default function WorkRequestPageClient({
     incrementalPromoUploads.length > 0 ||
     generalWebRequests.length > 0 ||
     growUpdates.length > 0 ||
-    emailRequest !== null;
+    emailRequest !== null ||
+    smsNotification !== null;
   const visibleWorkItemTypeIds = getVisibleWorkItemTypeIds(profile.department);
   const departmentLabel = getDepartmentLabel(profile.department);
   const isHandoffState =
@@ -524,6 +581,12 @@ export default function WorkRequestPageClient({
   const setupStepsVisible = !isHandoffState;
   const adoUpdatesEnabled = displaySubmissionStatus === "SUBMITTED";
   const adoUpdateNeeded = adoUpdatesEnabled && revisionSyncSummary.pendingCount > 0;
+  const requestCountryOptions = getWorkRequestCountryOptions(
+    requestDetailsForm.country
+  );
+  const requestDepartmentOptions = getWorkRequestDepartmentOptions(
+    requestDetailsForm.department
+  );
 
   useEffect(() => {
     if (!requestDetailsExpanded) return;
@@ -791,7 +854,16 @@ export default function WorkRequestPageClient({
       <DetailField label="Requester" value={data.requesterName} />
       <DetailField label="Email" value={data.requesterEmail} />
       <DetailField label="Go-Live Date" value={formatDate(data.dueDate?.toString() || "") || null} />
-      <DetailField label="Country" value={data.country} />
+      <DetailField
+        label="Country"
+        value={
+          data.country ? (
+            <FlagLabel flag={getWorkRequestCountryFlag(data.country)}>
+              {data.country}
+            </FlagLabel>
+          ) : null
+        }
+      />
       <DetailField label="Department" value={data.department || DEFAULT_WORK_REQUEST_DEPARTMENT} />
       <DetailField label="Channel" value={data.channel} />
       <DetailField label="Created" value={formatDate(data.createdAt?.toString() || "")} />
@@ -883,13 +955,53 @@ export default function WorkRequestPageClient({
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Country
                 </span>
-                <Input value={requestDetailsForm.country} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, country: event.target.value }))} />
+                <Select
+                  value={requestDetailsForm.country || ""}
+                  onValueChange={(value) =>
+                    setRequestDetailsForm((current) => ({
+                      ...current,
+                      country: value,
+                    }))
+                  }
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Select a country or market..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {requestCountryOptions.map((country) => (
+                      <SelectItem key={country} value={country}>
+                        <FlagLabel flag={getWorkRequestCountryFlag(country)}>
+                          {country}
+                        </FlagLabel>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </label>
               <label className="block text-sm">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Department
                 </span>
-                <Input readOnly className="bg-muted/40" value={requestDetailsForm.department} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, department: event.target.value }))} />
+                <Select
+                  value={requestDetailsForm.department || DEFAULT_WORK_REQUEST_DEPARTMENT}
+                  onValueChange={(value) =>
+                    setRequestDetailsForm((current) => ({
+                      ...current,
+                      department: value,
+                    }))
+                  }
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Select a department..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {requestDepartmentOptions.map((department) => (
+                      <SelectItem key={department} value={department}>
+                        {department}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </label>
               <label className="block text-sm">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -1088,9 +1200,19 @@ export default function WorkRequestPageClient({
                 </WorkItemSection>
               )}
               {emailRequest && (
-                <WorkItemSection label="Email Campaign" icon={Mail}>
+                <WorkItemSection label="Email Request Form" icon={Mail}>
                   <EmailRequestCard
                     email={emailRequest}
+                    requestId={id}
+                    onUpdated={handleWorkItemUpdated}
+                    adoUpdatesEnabled={adoUpdatesEnabled}
+                  />
+                </WorkItemSection>
+              )}
+              {smsNotification && (
+                <WorkItemSection label="SMS Notification" icon={MessageSquare}>
+                  <SmsNotificationCard
+                    sms={smsNotification}
                     requestId={id}
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
@@ -1724,6 +1846,7 @@ function ReviewSubmitPanel({
         <SummaryCount label="Coupons" value={readiness.itemCounts.coupons} />
         <SummaryCount label="Uploads" value={readiness.itemCounts.promoUploads} />
         <SummaryCount label="Email" value={readiness.itemCounts.emailRequests} />
+        <SummaryCount label="SMS" value={readiness.itemCounts.smsNotifications} />
         <SummaryCount label="General Web" value={readiness.itemCounts.generalWebRequests} />
         <SummaryCount label="GROW" value={readiness.itemCounts.growUpdates} />
       </div>
@@ -1996,6 +2119,12 @@ function formatBytes(n: number) {
   if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
   if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${n} B`;
+}
+
+function formatDateTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
 }
 
 function WorkItemVersionPanel({
@@ -2442,6 +2571,7 @@ function OpenStockEditList({
     notes: "",
     stamp: "",
     offSaleMessage: "",
+    isPdpRequested: false,
     pdpWorkRequest: "",
     recommendedProducts: "",
     accessories: "",
@@ -2465,6 +2595,7 @@ function OpenStockEditList({
       notes: item.notes ?? "",
       stamp: item.stamp ?? "",
       offSaleMessage: item.offSaleMessage ?? "",
+      isPdpRequested: item.isPdpRequested ?? false,
       pdpWorkRequest: item.pdpWorkRequest ?? "",
       recommendedProducts: item.recommendedProducts.map((entry) => entry.recommendedSku).join(", "),
       accessories: item.accessories.map((entry) => entry.accessorySku).join(", "),
@@ -2541,6 +2672,7 @@ function OpenStockEditList({
           notes: form.notes,
           stamp: form.stamp || null,
           offSaleMessage: form.offSaleMessage || null,
+          isPdpRequested: form.isPdpRequested,
           pdpWorkRequest: form.pdpWorkRequest,
           recommendedProducts: form.recommendedProducts.split(",").map((value) => value.trim()).filter(Boolean),
           accessories: form.accessories.split(",").map((value) => value.trim()).filter(Boolean),
@@ -2687,8 +2819,13 @@ function OpenStockEditList({
                         onChange={(value) => updateField("stamp", value)}
                         options={[
                           ["", "None"],
-                          ["NEW", "New"],
                           ["LIMITED_TIME", "Limited Time"],
+                          ["SAVINGS_PACK", "Savings Pack"],
+                          ["NEW", "New"],
+                          ["WHILE_SUPPLIES_LAST", "While Supplies Last"],
+                          ["SPECIAL_OFFER", "Special Offer"],
+                          ["BLACK_WEEK", "Black Week"],
+                          ["LIMITED_SHELF_LIFE", "Limited Shelf Life"],
                         ]}
                       />
                       <VersionSelectField
@@ -2697,8 +2834,8 @@ function OpenStockEditList({
                         onChange={(value) => updateField("offSaleMessage", value)}
                         options={[
                           ["", "None"],
-                          ["NOT_AVAILABLE", "Not Available"],
-                          ["LIMITED_TIME", "Limited Time"],
+                          ["SOLD_OUT", "Sold Out"],
+                          ["TEMPORARILY_UNAVAILABLE", "Temporarily Unavailable"],
                         ]}
                       />
                       <VersionTextField
@@ -2707,6 +2844,21 @@ function OpenStockEditList({
                         onChange={(value) => updateField("pdpWorkRequest", value)}
                         className="lg:col-span-3"
                       />
+                      <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border bg-background px-3 py-3 lg:col-span-3">
+                        <span className="min-w-0">
+                          <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            PDP Requested for this SKU?
+                          </span>
+                          <span className="mt-1 block text-sm text-muted-foreground">
+                            Enhanced PDP requests are submitted separately. Text Long Description remains the backup copy.
+                          </span>
+                        </span>
+                        <Switch
+                          checked={form.isPdpRequested}
+                          onCheckedChange={(checked) => updateField("isPdpRequested", checked)}
+                          className="mt-0.5 shrink-0"
+                        />
+                      </label>
                     </div>
                   </VersionEditorSection>
 
@@ -3161,7 +3313,9 @@ function CouponsTable({
                   <div className="flex flex-wrap gap-1">
                     {c.markets.map((m) => (
                       <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">
-                        {MARKET_LABELS[m.market] ?? m.market}
+                        <FlagLabel flag={getMarketFlag(m.market)}>
+                          {MARKET_LABELS[m.market] ?? m.market}
+                        </FlagLabel>
                         {m.savings && <span className="ml-1 text-muted-foreground">{m.currency}{m.savings}</span>}
                       </span>
                     ))}
@@ -3408,6 +3562,9 @@ function WorkbookUploadsTable({
 
 // ── Email request display ─────────────────────────────────────────
 
+const EMAIL_SEND_LIST_OPTIONS: string[] = [];
+const EMAIL_SEND_LIST_DATALIST_ID = "email-request-send-list-options";
+
 function EmailRequestCard({
   email,
   requestId,
@@ -3422,10 +3579,12 @@ function EmailRequestCard({
   const [editing, setEditing] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const sendListFileRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState({
     emailName: email.emailName,
     subject: email.subject,
     sendDateYMD: email.sendDate ? email.sendDate.slice(0, 10) : "",
+    requestorName: email.requestorName ?? "",
     preheader: email.preheader ?? "",
     bodyCopy: email.bodyCopy ?? "",
     deptBilled: email.deptBilled ?? "",
@@ -3442,6 +3601,7 @@ function EmailRequestCard({
       emailName: email.emailName,
       subject: email.subject,
       sendDateYMD: email.sendDate ? email.sendDate.slice(0, 10) : "",
+      requestorName: email.requestorName ?? "",
       preheader: email.preheader ?? "",
       bodyCopy: email.bodyCopy ?? "",
       deptBilled: email.deptBilled ?? "",
@@ -3457,37 +3617,47 @@ function EmailRequestCard({
   async function save() {
     setSaving(true);
     try {
-      const response = await fetch(`/api/workRequest/${requestId}/emailRequest`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          emailName: form.emailName,
-          subject: form.subject,
-          sendDateYMD: form.sendDateYMD,
-          preheader: form.preheader,
-          bodyCopy: form.bodyCopy,
-          deptBilled: form.deptBilled,
-          sendList: form.sendList,
-          sendFrom: form.sendFrom,
-          markets: form.markets.split(",").map((value) => value.trim()).filter(Boolean),
-          cultures: form.cultures.split(",").map((value) => value.trim()).filter(Boolean),
-          assets: form.assets
+      const body = new FormData();
+      body.append("emailName", form.emailName);
+      body.append("subject", form.subject);
+      body.append("sendDateYMD", form.sendDateYMD);
+      body.append("requestorName", form.requestorName);
+      body.append("preheader", form.preheader);
+      body.append("bodyCopy", form.bodyCopy);
+      body.append("deptBilled", form.deptBilled);
+      body.append("sendList", form.sendList);
+      body.append("sendFrom", form.sendFrom);
+      body.append("markets", JSON.stringify(form.markets.split(",").map((value) => value.trim()).filter(Boolean)));
+      body.append("cultures", JSON.stringify(form.cultures.split(",").map((value) => value.trim()).filter(Boolean)));
+      body.append(
+        "assets",
+        JSON.stringify(
+          form.assets
             .split("\n")
             .map((line) => {
               const [imagePath = "", linkTo = ""] = line.split("|");
               return { imagePath: imagePath.trim(), linkTo: linkTo.trim() };
             })
-            .filter((asset) => asset.imagePath || asset.linkTo),
-          changeReason: form.changeReason,
-        }),
+            .filter((asset) => asset.imagePath || asset.linkTo)
+        )
+      );
+      body.append("changeReason", form.changeReason);
+      Array.from(sendListFileRef.current?.files ?? []).forEach((file) =>
+        body.append("sendListFiles", file)
+      );
+
+      const response = await fetch(`/api/workRequest/${requestId}/emailRequest`, {
+        method: "PUT",
+        body,
       });
 
-      if (!response.ok) throw new Error("Unable to update email campaign");
+      if (!response.ok) throw new Error("Unable to update email request form");
       toast.success(getVersionSavedToast(adoUpdatesEnabled));
       setEditing(false);
+      if (sendListFileRef.current) sendListFileRef.current.value = "";
       onUpdated();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to update email campaign.");
+      toast.error(error instanceof Error ? error.message : "Unable to update email request form.");
     } finally {
       setSaving(false);
     }
@@ -3542,6 +3712,12 @@ function EmailRequestCard({
               </span>
               <Input type="date" value={form.sendDateYMD} onChange={(event) => setForm((current) => ({ ...current, sendDateYMD: event.target.value }))} />
             </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Requestor&apos;s Name
+              </span>
+              <Input value={form.requestorName} onChange={(event) => setForm((current) => ({ ...current, requestorName: event.target.value }))} />
+            </label>
             <label className="block text-sm sm:col-span-2">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Subject Line
@@ -3576,7 +3752,32 @@ function EmailRequestCard({
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Send List
               </span>
-              <Input value={form.sendList} onChange={(event) => setForm((current) => ({ ...current, sendList: event.target.value }))} />
+              <Input
+                list={EMAIL_SEND_LIST_DATALIST_ID}
+                value={form.sendList}
+                onChange={(event) => setForm((current) => ({ ...current, sendList: event.target.value }))}
+                placeholder="Search or enter a send list"
+              />
+              <datalist id={EMAIL_SEND_LIST_DATALIST_ID}>
+                {EMAIL_SEND_LIST_OPTIONS.map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Targeted Send List Upload
+              </span>
+              <input
+                ref={sendListFileRef}
+                type="file"
+                multiple
+                accept=".csv,.xlsx,.xls,.doc,.docx,.pdf,.txt"
+                className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-muted/80 transition-colors"
+              />
+              <span className="mt-1.5 block text-xs text-muted-foreground">
+                Optional. Existing uploaded send-list documents stay attached; new files are added to this version.
+              </span>
             </label>
             <label className="block text-sm sm:col-span-2">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -3584,12 +3785,16 @@ function EmailRequestCard({
               </span>
               <Textarea value={form.preheader} onChange={(event) => setForm((current) => ({ ...current, preheader: event.target.value }))} />
             </label>
-            <label className="block text-sm sm:col-span-2">
+            <div className="block text-sm sm:col-span-2">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Body Copy
               </span>
-              <Textarea value={form.bodyCopy} onChange={(event) => setForm((current) => ({ ...current, bodyCopy: event.target.value }))} className="min-h-28" />
-            </label>
+              <RichTextEditor
+                value={form.bodyCopy}
+                onChange={(value) => setForm((current) => ({ ...current, bodyCopy: value }))}
+                placeholder="Main body text, links, images, and formatting"
+              />
+            </div>
             <label className="block text-sm sm:col-span-2">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Assets
@@ -3612,6 +3817,7 @@ function EmailRequestCard({
         <DetailField label="Email Name" value={email.emailName} />
         <DetailField label="Subject Line" value={email.subject} />
         {email.sendDate && <DetailField label="Send Date" value={formatDate(email.sendDate)} />}
+        {email.requestorName && <DetailField label="Requestor" value={email.requestorName} />}
         {email.deptBilled && <DetailField label="Department Billed" value={email.deptBilled} />}
         {email.sendList && <DetailField label="Send List" value={email.sendList} />}
         {email.sendFrom && <DetailField label="Send From" value={email.sendFrom} />}
@@ -3624,7 +3830,11 @@ function EmailRequestCard({
               <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Countries</dt>
               <div className="flex flex-wrap gap-1">
                 {email.markets.map((m) => (
-                  <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">{MARKET_LABELS[m.market] ?? m.market}</span>
+                  <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                    <FlagLabel flag={getMarketFlag(m.market)}>
+                      {MARKET_LABELS[m.market] ?? m.market}
+                    </FlagLabel>
+                  </span>
                 ))}
               </div>
             </div>
@@ -3654,7 +3864,32 @@ function EmailRequestCard({
       {email.bodyCopy && (
         <div className="pt-3 border-t">
           <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Body Copy</dt>
-          <dd className="text-sm whitespace-pre-wrap leading-relaxed">{email.bodyCopy}</dd>
+          <RichTextDisplay html={email.bodyCopy} />
+        </div>
+      )}
+
+      {email.sendListAttachments.length > 0 && (
+        <div className="pt-3 border-t">
+          <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+            Targeted Send List Documents
+          </dt>
+          <div className="flex flex-col gap-2">
+            {email.sendListAttachments.map((attachment) => (
+              <a
+                key={attachment.id}
+                href={`/api/workRequest/${requestId}/emailRequest/sendListAttachments/${attachment.id}/download`}
+                className="flex items-center justify-between gap-3 rounded-md border bg-background px-3 py-2 text-sm transition-colors hover:bg-muted"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{attachment.fileName}</span>
+                  <span className="text-xs text-muted-foreground">
+                    Uploaded {formatDate(attachment.uploadedAt)}
+                  </span>
+                </span>
+                <Download className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </a>
+            ))}
+          </div>
         </div>
       )}
 
@@ -3690,6 +3925,321 @@ function EmailRequestCard({
 }
 
 // ── Work item type picker (wizard empty state) ────────────────────
+
+const SMS_SEND_LIST_OPTIONS: string[] = [];
+const SMS_SEND_LIST_DATALIST_ID = "sms-notification-send-list-options";
+const SMS_BODY_LIMIT = 160;
+
+function SmsNotificationCard({
+  sms,
+  requestId,
+  onUpdated,
+  adoUpdatesEnabled,
+}: {
+  sms: SmsNotificationData;
+  requestId: string;
+  onUpdated: () => void;
+  adoUpdatesEnabled: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const sendListFileRef = useRef<HTMLInputElement>(null);
+  const [form, setForm] = useState({
+    campaignName: sms.campaignName,
+    sendDate: sms.sendDate ? sms.sendDate.slice(0, 16) : "",
+    requestorName: sms.requestorName ?? "",
+    sendList: sms.sendList ?? "",
+    smsNeeded: sms.smsNeeded ?? "",
+    title: sms.title ?? "",
+    subtitle: sms.subtitle ?? "",
+    bodyCopy: sms.bodyCopy,
+    ctaLink: sms.ctaLink ?? "",
+    markets: sms.markets.map((market) => market.market).join(", "),
+    cultures: sms.cultures.map((culture) => culture.cultureCode).join(", "),
+    changeReason: "",
+  });
+
+  const charactersRemaining = SMS_BODY_LIMIT - form.bodyCopy.length;
+
+  function resetForm() {
+    setForm({
+      campaignName: sms.campaignName,
+      sendDate: sms.sendDate ? sms.sendDate.slice(0, 16) : "",
+      requestorName: sms.requestorName ?? "",
+      sendList: sms.sendList ?? "",
+      smsNeeded: sms.smsNeeded ?? "",
+      title: sms.title ?? "",
+      subtitle: sms.subtitle ?? "",
+      bodyCopy: sms.bodyCopy,
+      ctaLink: sms.ctaLink ?? "",
+      markets: sms.markets.map((market) => market.market).join(", "),
+      cultures: sms.cultures.map((culture) => culture.cultureCode).join(", "),
+      changeReason: "",
+    });
+  }
+
+  async function save() {
+    if (form.bodyCopy.length > SMS_BODY_LIMIT) {
+      toast.error(`Body copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const body = new FormData();
+      body.append("campaignName", form.campaignName);
+      body.append("sendDate", form.sendDate);
+      body.append("requestorName", form.requestorName);
+      body.append("sendList", form.sendList);
+      body.append("smsNeeded", form.smsNeeded);
+      body.append("title", form.title);
+      body.append("subtitle", form.subtitle);
+      body.append("bodyCopy", form.bodyCopy);
+      body.append("ctaLink", form.ctaLink);
+      body.append("markets", JSON.stringify(form.markets.split(",").map((value) => value.trim()).filter(Boolean)));
+      body.append("cultures", JSON.stringify(form.cultures.split(",").map((value) => value.trim()).filter(Boolean)));
+      body.append("changeReason", form.changeReason);
+      Array.from(sendListFileRef.current?.files ?? []).forEach((file) =>
+        body.append("sendListFiles", file)
+      );
+
+      const response = await fetch(`/api/workRequest/${requestId}/smsNotification`, {
+        method: "PUT",
+        body,
+      });
+
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(
+          typeof result?.error === "string"
+            ? result.error
+            : "Unable to update SMS notification"
+        );
+      }
+
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+      setEditing(false);
+      if (sendListFileRef.current) sendListFileRef.current.value = "";
+      onUpdated();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update SMS notification.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold">{sms.campaignName}</div>
+          <div className="text-xs text-muted-foreground">
+            {sms.bodyCopy.length}/{SMS_BODY_LIMIT} characters
+          </div>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2">
+          <VersionButton open={versionsOpen} onToggle={() => setVersionsOpen((current) => !current)} />
+          <EditActions
+            editing={editing}
+            saving={saving}
+            onEdit={() => {
+              resetForm();
+              setEditing(true);
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        </div>
+      </div>
+
+      {versionsOpen && (
+        <WorkItemVersionPanel
+          requestId={requestId}
+          entityType="sms-notification"
+          entityId={sms.id}
+          onReverted={onUpdated}
+          adoUpdatesEnabled={adoUpdatesEnabled}
+        />
+      )}
+
+      {editing && (
+        <div className="rounded-md border bg-background p-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Campaign Name</span>
+              <Input value={form.campaignName} onChange={(event) => setForm((current) => ({ ...current, campaignName: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Send Date / Time</span>
+              <Input type="datetime-local" value={form.sendDate} onChange={(event) => setForm((current) => ({ ...current, sendDate: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Requestor&apos;s Name</span>
+              <Input value={form.requestorName} onChange={(event) => setForm((current) => ({ ...current, requestorName: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">SMS Needed</span>
+              <Input value={form.smsNeeded} onChange={(event) => setForm((current) => ({ ...current, smsNeeded: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Markets</span>
+              <Input value={form.markets} onChange={(event) => setForm((current) => ({ ...current, markets: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Cultures</span>
+              <Input value={form.cultures} onChange={(event) => setForm((current) => ({ ...current, cultures: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Send List</span>
+              <Input
+                list={SMS_SEND_LIST_DATALIST_ID}
+                value={form.sendList}
+                onChange={(event) => setForm((current) => ({ ...current, sendList: event.target.value }))}
+                placeholder="Search or enter a send list"
+              />
+              <datalist id={SMS_SEND_LIST_DATALIST_ID}>
+                {SMS_SEND_LIST_OPTIONS.map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Targeted Send List Upload</span>
+              <input
+                ref={sendListFileRef}
+                type="file"
+                multiple
+                accept=".csv,.xlsx,.xls,.doc,.docx,.pdf,.txt"
+                className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-muted/80 transition-colors"
+              />
+              <span className="mt-1.5 block text-xs text-muted-foreground">
+                Optional. Existing uploaded send-list documents stay attached; new files are added to this version.
+              </span>
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Title</span>
+              <Input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Subtitle</span>
+              <Input value={form.subtitle} onChange={(event) => setForm((current) => ({ ...current, subtitle: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 flex items-center justify-between gap-3">
+                <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Body Copy</span>
+                <span className={cn("text-xs font-medium", charactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>
+                  {form.bodyCopy.length}/{SMS_BODY_LIMIT}
+                </span>
+              </span>
+              <Textarea value={form.bodyCopy} onChange={(event) => setForm((current) => ({ ...current, bodyCopy: event.target.value }))} className="min-h-24" />
+              <span className={cn("mt-1.5 block text-xs", charactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>
+                {charactersRemaining >= 0 ? `${charactersRemaining} characters remaining.` : `${Math.abs(charactersRemaining)} characters over the SMS limit.`}
+              </span>
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">CTA / Link / Open Behavior</span>
+              <Input value={form.ctaLink} onChange={(event) => setForm((current) => ({ ...current, ctaLink: event.target.value }))} />
+            </label>
+            <div className="sm:col-span-2">
+              <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
+            </div>
+            <div className="sm:col-span-2">
+              <Button type="button" className="bg-primaryCol text-white" disabled={saving} onClick={save}>
+                Save version
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3">
+        <DetailField label="Campaign Name" value={sms.campaignName} />
+        {sms.sendDate && <DetailField label="Send Date / Time" value={formatDateTime(sms.sendDate)} />}
+        {sms.requestorName && <DetailField label="Requestor" value={sms.requestorName} />}
+        {sms.sendList && <DetailField label="Send List" value={sms.sendList} />}
+        {sms.smsNeeded && <DetailField label="SMS Needed" value={sms.smsNeeded} />}
+        <DetailField label="Character Count" value={`${sms.bodyCopy.length}/${SMS_BODY_LIMIT}`} />
+      </dl>
+
+      {(sms.markets.length > 0 || sms.cultures.length > 0) && (
+        <div className="grid grid-cols-2 gap-4 border-t pt-3">
+          {sms.markets.length > 0 && (
+            <div>
+              <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Countries</dt>
+              <div className="flex flex-wrap gap-1">
+                {sms.markets.map((m) => (
+                  <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                    <FlagLabel flag={getMarketFlag(m.market)}>{MARKET_LABELS[m.market] ?? m.market}</FlagLabel>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {sms.cultures.length > 0 && (
+            <div>
+              <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Languages</dt>
+              <div className="flex flex-wrap gap-1">
+                {sms.cultures.map((c) => (
+                  <span key={c.cultureCode} className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                    {CULTURE_LABELS[c.cultureCode as CultureCode] ?? c.cultureCode}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="space-y-3 border-t pt-3">
+        {sms.title && (
+          <div>
+            <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Title</dt>
+            <dd className="text-sm">{sms.title}</dd>
+          </div>
+        )}
+        {sms.subtitle && (
+          <div>
+            <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Subtitle</dt>
+            <dd className="text-sm">{sms.subtitle}</dd>
+          </div>
+        )}
+        <div>
+          <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Body Copy</dt>
+          <dd className="whitespace-pre-wrap text-sm leading-relaxed">{sms.bodyCopy}</dd>
+        </div>
+        {sms.ctaLink && (
+          <div>
+            <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">CTA / Link / Open Behavior</dt>
+            <dd className="break-all text-sm">{sms.ctaLink}</dd>
+          </div>
+        )}
+      </div>
+
+      {sms.sendListAttachments.length > 0 && (
+        <div className="border-t pt-3">
+          <dt className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Targeted Send List Documents</dt>
+          <div className="flex flex-col gap-2">
+            {sms.sendListAttachments.map((attachment) => (
+              <a
+                key={attachment.id}
+                href={`/api/workRequest/${requestId}/smsNotification/sendListAttachments/${attachment.id}/download`}
+                className="flex items-center justify-between gap-3 rounded-md border bg-background px-3 py-2 text-sm transition-colors hover:bg-muted"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{attachment.fileName}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {formatBytes(attachment.sizeBytes)} - uploaded {formatDate(attachment.uploadedAt)}
+                  </span>
+                </span>
+                <Download className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function GeneralWebRequestsList({
   items,
@@ -4028,7 +4578,13 @@ function AddItemDropdown({
 
 // ── Shared field component ────────────────────────────────────────
 
-function DetailField({ label, value }: { label: string; value: string | null | undefined }) {
+function DetailField({
+  label,
+  value,
+}: {
+  label: string;
+  value: ReactNode | null | undefined;
+}) {
   return (
     <div>
       <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{label}</dt>

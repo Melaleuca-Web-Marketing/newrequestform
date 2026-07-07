@@ -10,6 +10,7 @@ export type WorkItemRevisionEntityType =
   | "coupon-promo-workbook"
   | "upload-promo"
   | "email-campaign"
+  | "sms-notification"
   | "general-web-request"
   | "grow-update";
 

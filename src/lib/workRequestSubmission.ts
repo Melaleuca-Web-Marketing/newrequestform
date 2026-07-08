@@ -19,6 +19,7 @@ export type SubmissionReadiness = {
     promoUploads: number;
     emailRequests: number;
     smsNotifications: number;
+    whatsappRequests: number;
     generalWebRequests: number;
     growUpdates: number;
     total: number;
@@ -58,6 +59,7 @@ export type SubmissionPayload = {
       | "upload-promo"
       | "email-campaign"
       | "sms-notification"
+      | "whatsapp-request"
       | "general-web-request"
       | "grow-update";
     summary: string;
@@ -74,6 +76,7 @@ export type WorkRequestSubmissionData = NonNullable<
 export const REQUEST_STATUS_LABELS: Record<WorkRequestSubmissionStatus, string> = {
   DRAFT: "Draft",
   READY_TO_SUBMIT: "Ready to submit",
+  DRAFT_SUBMITTED: "Draft submitted",
   SUBMITTING: "Submitting",
   PENDING_AUTOMATION: "Pending automation",
   SUBMITTED: "Submitted",
@@ -124,6 +127,13 @@ export async function loadWorkRequestForSubmission(workRequestId: number) {
           sendListAttachments: { orderBy: { uploadedAt: "desc" } },
         },
       },
+      whatsappRequest: {
+        include: {
+          markets: true,
+          cultures: true,
+          sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+        },
+      },
     },
   });
 }
@@ -144,6 +154,7 @@ export function getSubmissionReadiness(
     promoUploads: incrementalPromoUploads.length,
     emailRequests: request.emailRequest ? 1 : 0,
     smsNotifications: request.smsNotification ? 1 : 0,
+    whatsappRequests: request.whatsappRequest ? 1 : 0,
     generalWebRequests: request.generalWebRequests.length,
     growUpdates: request.growUpdates.length,
     total:
@@ -153,6 +164,7 @@ export function getSubmissionReadiness(
       incrementalPromoUploads.length +
       (request.emailRequest ? 1 : 0) +
       (request.smsNotification ? 1 : 0) +
+      (request.whatsappRequest ? 1 : 0) +
       request.generalWebRequests.length +
       request.growUpdates.length,
   };
@@ -201,6 +213,11 @@ export function getSubmissionReadiness(
     if (request.smsNotification.bodyCopy.length > 160) {
       errors.push("SMS notification body copy must be 160 characters or fewer.");
     }
+  }
+
+  if (request.whatsappRequest) {
+    if (!request.whatsappRequest.messageName.trim()) errors.push("MX WhatsApp request message name is required.");
+    if (!request.whatsappRequest.bodyCopy.trim()) errors.push("MX WhatsApp request body copy is required.");
   }
 
   request.generalWebRequests.forEach((item) => {
@@ -374,6 +391,44 @@ export function buildSubmissionPayload(
                 mimeType: attachment.mimeType,
                 sizeBytes: attachment.sizeBytes,
                 downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/smsNotification/sendListAttachments/${attachment.id}/download`,
+                uploadedAt: attachment.uploadedAt.toISOString(),
+              })),
+            },
+          },
+        ]
+      : []),
+    ...(request.whatsappRequest
+      ? [
+          {
+            type: "whatsapp-request" as const,
+            summary: `MX WhatsApp Request ${request.whatsappRequest.messageName}`,
+            data: {
+              messageName: request.whatsappRequest.messageName,
+              messageTitle: request.whatsappRequest.messageTitle,
+              requestorName: request.whatsappRequest.requestorName,
+              sendDate: request.whatsappRequest.sendDate?.toISOString() ?? null,
+              country: request.whatsappRequest.country,
+              language: request.whatsappRequest.language,
+              departmentBilled: request.whatsappRequest.departmentBilled,
+              sendList: request.whatsappRequest.sendList,
+              attributes: request.whatsappRequest.attributes,
+              bodyCopy: request.whatsappRequest.bodyCopy,
+              autoReplyMessage: request.whatsappRequest.autoReplyMessage,
+              imageHeadline: request.whatsappRequest.imageHeadline,
+              imageInstructions: request.whatsappRequest.imageInstructions,
+              imagePath: request.whatsappRequest.imagePath,
+              cta: request.whatsappRequest.cta,
+              linkTo: request.whatsappRequest.linkTo,
+              acceptedKeywords: request.whatsappRequest.acceptedKeywords,
+              internalNotes: request.whatsappRequest.internalNotes,
+              markets: request.whatsappRequest.markets.map((market) => market.market),
+              cultures: request.whatsappRequest.cultures.map((culture) => culture.cultureCode),
+              sendListAttachments: request.whatsappRequest.sendListAttachments.map((attachment) => ({
+                id: attachment.id,
+                fileName: attachment.fileName,
+                mimeType: attachment.mimeType,
+                sizeBytes: attachment.sizeBytes,
+                downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/whatsappRequest/sendListAttachments/${attachment.id}/download`,
                 uploadedAt: attachment.uploadedAt.toISOString(),
               })),
             },
@@ -561,6 +616,7 @@ function getSubmissionRequestTypes(request: WorkRequestSubmissionData) {
   if (incrementalPromoUploads.length > 0) types.push("Incremental Promo");
   if (request.emailRequest) types.push("Email");
   if (request.smsNotification) types.push("SMS Notification");
+  if (request.whatsappRequest) types.push("MX WhatsApp Request Form");
   if (request.generalWebRequests.length > 0) types.push("General Web Request");
   if (request.growUpdates.length > 0) types.push("GROW Update");
 

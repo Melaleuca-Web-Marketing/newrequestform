@@ -7,6 +7,7 @@ export const WORK_ITEM_TYPE_IDS = [
   "upload-promo",
   "email",
   "sms",
+  "whatsapp",
   "general-web",
   "grow",
 ] as const;
@@ -40,13 +41,13 @@ export const DEFAULT_USER_PROFILE: UserProfilePreferences = {
 const DEPARTMENT_IDS = new Set<string>(DEPARTMENTS.map((department) => department.id));
 
 const WORK_ITEM_DEPARTMENT_ACCESS: Record<DepartmentId, WorkItemTypeId[]> = {
-  "web-marketing": ["open-stock-sku", "coupon-promo", "upload-promo", "email", "sms", "general-web"],
+  "web-marketing": ["open-stock-sku", "coupon-promo", "upload-promo", "email", "sms", "whatsapp", "general-web"],
   "product-marketing": ["open-stock-sku", "coupon-promo", "upload-promo", "general-web"],
   promotions: ["coupon-promo", "upload-promo", "general-web"],
-  "email-marketing": ["email", "sms", "general-web"],
-  creative: ["email", "sms", "general-web"],
+  "email-marketing": ["email", "sms", "whatsapp", "general-web"],
+  creative: ["email", "sms", "whatsapp", "general-web"],
   operations: ["open-stock-sku", "upload-promo", "general-web"],
-  admin: ["open-stock-sku", "coupon-promo", "upload-promo", "email", "sms", "general-web", "grow"],
+  admin: ["open-stock-sku", "coupon-promo", "upload-promo", "email", "sms", "whatsapp", "general-web", "grow"],
 };
 
 export function sanitizeUserProfile(value: unknown): UserProfilePreferences {

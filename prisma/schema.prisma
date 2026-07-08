@@ -24,6 +24,7 @@ enum PromotionKind {
 }
 
 enum SubmissionStatus {
+  DRAFT
   NEW
   IN_PROGRESS
   READY
@@ -34,6 +35,7 @@ enum SubmissionStatus {
 enum WorkRequestSubmissionStatus {
   DRAFT
   READY_TO_SUBMIT
+  DRAFT_SUBMITTED
   SUBMITTING
   PENDING_AUTOMATION
   SUBMITTED
@@ -130,6 +132,7 @@ model WorkRequest {
   adoRequest         String?
   userStory          String?
   submissionStatus   WorkRequestSubmissionStatus @default(DRAFT)
+  draftSubmittedAt   DateTime?
   submittedAt        DateTime?
   submissionError    String?
   powerAutomateRunId String?
@@ -143,6 +146,7 @@ model WorkRequest {
   promoUploads       PromotionUpload[]
   emailRequest       EmailRequest?
   smsNotification    SmsNotification?
+  whatsappRequest    WhatsappRequest?
   generalWebRequests GeneralWebRequest[]
   growUpdates        GrowUpdate[]
   activities         WorkRequestActivity[]
@@ -416,6 +420,69 @@ model SmsNotificationSendListAttachment {
   smsNotification   SmsNotification @relation(fields: [smsNotificationId], references: [id], onDelete: Cascade)
 
   @@index([smsNotificationId])
+  @@index([uploadedAt])
+}
+
+model WhatsappRequest {
+  id                  Int                             @id @default(autoincrement())
+  workRequestId       Int                             @unique
+  sendDate            DateTime?
+  requestorName       String?
+  messageTitle        String?
+  messageName         String
+  country             String?
+  language            String?
+  departmentBilled    String?
+  sendList            String?
+  attributes          String?
+  bodyCopy            String
+  autoReplyMessage    String?
+  imageHeadline       String?
+  imageInstructions   String?
+  imagePath           String?
+  cta                 String?
+  linkTo              String?
+  acceptedKeywords    String?
+  internalNotes       String?
+  workRequest         WorkRequest                     @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  markets             WhatsappRequestMarket[]
+  cultures            WhatsappRequestCulture[]
+  sendListAttachments WhatsappRequestSendListAttachment[]
+
+  @@index([sendDate])
+}
+
+model WhatsappRequestMarket {
+  id                Int             @id @default(autoincrement())
+  whatsappRequestId Int
+  market            Market
+  whatsappRequest   WhatsappRequest @relation(fields: [whatsappRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([whatsappRequestId, market])
+  @@index([market])
+}
+
+model WhatsappRequestCulture {
+  id                Int             @id @default(autoincrement())
+  whatsappRequestId Int
+  cultureCode       String
+  whatsappRequest   WhatsappRequest @relation(fields: [whatsappRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([whatsappRequestId, cultureCode])
+  @@index([cultureCode])
+}
+
+model WhatsappRequestSendListAttachment {
+  id                Int             @id @default(autoincrement())
+  whatsappRequestId Int
+  fileName          String
+  mimeType          String
+  sizeBytes         Int
+  storagePath       String
+  uploadedAt        DateTime        @default(now())
+  whatsappRequest   WhatsappRequest @relation(fields: [whatsappRequestId], references: [id], onDelete: Cascade)
+
+  @@index([whatsappRequestId])
   @@index([uploadedAt])
 }
 

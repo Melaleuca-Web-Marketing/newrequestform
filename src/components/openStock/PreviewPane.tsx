@@ -13,6 +13,8 @@ const FIELD_HIGHLIGHT_MAP: Record<string, string> = {
   shortDescriptionenUS:      ".o-productDetails__desc",
   shortDescriptionenCA:      ".o-productDetails__desc",
   longDescription:           "#textLongDescription",
+  longDescriptionenCA:       "#textLongDescription",
+  longDescriptionesMX:       "#textLongDescription",
   stamp:                     ".a-stamp",
   offSaleMessage:            ".o-productDetails__heading", // no direct preview element; fallback
   unitOfMeasureValueenUS:    ".o-productDetails__details",
@@ -48,6 +50,8 @@ export type ProductForm = {
   productName: string;
   shortDescription?: string;
   longDescription?: string;
+  longDescriptionenCA?: string;
+  longDescriptionesMX?: string;
   stamp?: string | null;
   offSaleMessage?: string | null;
   onSaleDate?: string | null;
@@ -87,10 +91,17 @@ function pickCulture(product: ProductForm, culture: string) {
   const row = product.cultures?.find(
     (c) => (c.cultureCode || "").toLowerCase() === culture.toLowerCase()
   );
+  const normalizedCulture = culture.replace("-", "").toLowerCase();
+  const marketLong =
+    normalizedCulture === "enca"
+      ? product.longDescriptionenCA
+      : normalizedCulture === "esmx"
+        ? product.longDescriptionesMX
+        : "";
   return {
     title: row?.translatedName || product.productName || "Untitled Product",
     short: row?.translatedShort || product.shortDescription || "",
-    long: row?.translatedLong || product.longDescription || "",
+    long: row?.translatedLong || marketLong || product.longDescription || "",
   };
 }
 

@@ -65,6 +65,7 @@ const ITEM_TYPES: { key: keyof DashboardRequest["itemCounts"]; label: string }[]
   { key: "promoUploads", label: "Promotions" },
   { key: "emailRequests", label: "Email" },
   { key: "smsNotifications", label: "SMS" },
+  { key: "whatsappRequests", label: "WhatsApp" },
   { key: "generalWebRequests", label: "General Web" },
 ];
 
@@ -109,6 +110,12 @@ const QUICK_ADD_TYPES: QuickAddType[] = [
     label: "SMS Notification",
     icon: MessageSquare,
     href: (id) => `/workItems/smsNotification/new?requestId=${id}`,
+  },
+  {
+    id: "whatsapp",
+    label: "MX WhatsApp Request Form",
+    icon: MessageSquare,
+    href: (id) => `/workItems/whatsappRequest/new?requestId=${id}`,
   },
   {
     id: "general-web",

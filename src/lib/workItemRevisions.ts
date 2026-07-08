@@ -11,6 +11,7 @@ export type WorkItemRevisionEntityType =
   | "upload-promo"
   | "email-campaign"
   | "sms-notification"
+  | "whatsapp-request"
   | "general-web-request"
   | "grow-update";
 

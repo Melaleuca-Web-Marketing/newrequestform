@@ -28,6 +28,7 @@ function serializeWorkRequest(
     createdAt: request.createdAt.toISOString(),
     updatedAt: request.updatedAt.toISOString(),
     dueDate: request.dueDate?.toISOString() ?? null,
+    draftSubmittedAt: request.draftSubmittedAt?.toISOString() ?? null,
     submittedAt: request.submittedAt?.toISOString() ?? null,
     adoStateUpdatedAt: request.adoStateUpdatedAt?.toISOString() ?? null,
   };
@@ -205,6 +206,28 @@ export default async function WorkRequestPage({ params }: PageProps) {
         : null
     );
 
+  const whatsappRequestPromise = prisma.whatsappRequest
+    .findUnique({
+      where: { workRequestId },
+      include: {
+        markets: true,
+        cultures: true,
+        sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+      },
+    })
+    .then((whatsappRequest) =>
+      whatsappRequest
+        ? {
+            ...whatsappRequest,
+            sendDate: whatsappRequest.sendDate?.toISOString(),
+            sendListAttachments: whatsappRequest.sendListAttachments.map((attachment) => ({
+              ...attachment,
+              uploadedAt: attachment.uploadedAt.toISOString(),
+            })),
+          }
+        : null
+    );
+
   const [
     request,
     submissionRequest,
@@ -215,6 +238,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
     growUpdates,
     emailRequest,
     smsNotification,
+    whatsappRequest,
     activities,
     revisionSyncSummary,
   ] =
@@ -228,6 +252,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
       growUpdatesPromise,
       emailRequestPromise,
       smsNotificationPromise,
+      whatsappRequestPromise,
       activitiesPromise,
       revisionSyncSummaryPromise,
     ]);
@@ -253,6 +278,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
         growUpdates,
         emailRequest,
         smsNotification,
+        whatsappRequest,
         submissionReadiness,
         displaySubmissionStatus: getDisplaySubmissionStatus(
           request.submissionStatus,

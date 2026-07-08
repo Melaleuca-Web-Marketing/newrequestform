@@ -45,6 +45,8 @@ function renderWorkItemDataHtml(type: string, data: unknown): string {
       return renderEmailCampaignHtml(record);
     case "sms-notification":
       return renderSmsNotificationHtml(record);
+    case "whatsapp-request":
+      return renderWhatsappRequestHtml(record);
     case "general-web-request":
       return renderGeneralWebHtml(record);
     case "grow-update":
@@ -121,6 +123,42 @@ function renderSmsNotificationHtml(data: Record<string, unknown>) {
     ]),
     data.bodyCopy
       ? `<p><strong>Body Copy:</strong></p><p>${escapeHtml(readString(data.bodyCopy))}</p>`
+      : "",
+    renderAttachments(data.sendListAttachments),
+  ].join("");
+}
+
+function renderWhatsappRequestHtml(data: Record<string, unknown>) {
+  return [
+    renderRows([
+      ["Name of Message", data.messageName],
+      ["Message Title", data.messageTitle],
+      ["Requestor", data.requestorName],
+      ["Send Date", dateText(data.sendDate)],
+      ["Country", data.country],
+      ["Language", data.language],
+      ["Department Billed", data.departmentBilled],
+      ["Send List", data.sendList],
+      ["Attributes", data.attributes],
+      ["Markets", listText(data.markets)],
+      ["Cultures", listText(data.cultures)],
+      ["Image Headline", data.imageHeadline],
+      ["Image Path", data.imagePath],
+      ["CTA", data.cta],
+      ["Link To", data.linkTo],
+      ["Accepted Keywords", data.acceptedKeywords],
+    ]),
+    data.bodyCopy
+      ? `<p><strong>Body Copy:</strong></p><p>${escapeHtml(readString(data.bodyCopy))}</p>`
+      : "",
+    data.autoReplyMessage
+      ? `<p><strong>Auto-Reply Message:</strong></p><p>${escapeHtml(readString(data.autoReplyMessage))}</p>`
+      : "",
+    data.imageInstructions
+      ? `<p><strong>Image Instructions:</strong></p><p>${escapeHtml(readString(data.imageInstructions))}</p>`
+      : "",
+    data.internalNotes
+      ? `<p><strong>Internal Notes:</strong></p><p>${escapeHtml(readString(data.internalNotes))}</p>`
       : "",
     renderAttachments(data.sendListAttachments),
   ].join("");

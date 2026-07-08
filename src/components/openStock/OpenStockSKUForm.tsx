@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { forwardRef, useState, useEffect, useRef, useCallback, useImperativeHandle } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Card } from "../ui/card";
@@ -48,6 +48,7 @@ import LiveImportPanel from "./LiveImportPanel";
 import { buildQaContext } from "@/lib/qa/context";
 import { runQaChecks } from "@/lib/qa/engine";
 import type { QaResult, QaCatalogRow, QaSpellField } from "@/lib/qa/types";
+import type { ImportPayload } from "@/lib/openStock/excelTemplate";
 import {
   addMonths,
   addWeeks,
@@ -108,6 +109,19 @@ const END_DATE_PRESETS: { label: string; compute: (start: Date) => Date }[] = [
 ];
 
 /* ── Wizard steps ────────────────────────────────────────────────────────── */
+const MARKET_LONG_DESCRIPTION_FIELDS = {
+  enCA: "longDescriptionenCA",
+  esMX: "longDescriptionesMX",
+} as const;
+
+type MarketLongDescriptionCulture = keyof typeof MARKET_LONG_DESCRIPTION_FIELDS;
+
+function isMarketLongDescriptionCulture(
+  culture: string
+): culture is MarketLongDescriptionCulture {
+  return culture in MARKET_LONG_DESCRIPTION_FIELDS;
+}
+
 const STEPS: {
   label: string;
   subtitle: string;
@@ -557,6 +571,10 @@ function MarketDetailBlock({
 /* ── Main form ───────────────────────────────────────────────────────────── */
 type OpenStockFormParams = {
   workRequestId: number;
+  initialImport?: ImportPayload | null;
+  initialImportIsDirty?: boolean;
+  editingOpenStockId?: number | null;
+  editingStatus?: string | null;
   onPreviewChange?: (
     data: OpenStockSKUFormData,
     extras: { recommendedProducts: string[]; accessories: string[] }
@@ -565,12 +583,20 @@ type OpenStockFormParams = {
   onDirtyChange?: (dirty: boolean) => void;
 };
 
-export default function OpenStockSKUForm({
+export type OpenStockSKUFormHandle = {
+  saveDraft: () => Promise<boolean>;
+};
+
+const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>(function OpenStockSKUForm({
   workRequestId,
+  initialImport,
+  initialImportIsDirty = true,
+  editingOpenStockId,
+  editingStatus,
   onPreviewChange,
   onFieldFocus,
   onDirtyChange,
-}: OpenStockFormParams) {
+}: OpenStockFormParams, ref) {
   const countryCultureMap = { US: "enUS", CA: "enCA", MX: "esMX" } as const;
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
@@ -597,6 +623,8 @@ export default function OpenStockSKUForm({
       offSaleMessage: undefined,
       shortDescriptionenUS: "",
       longDescription: "",
+      longDescriptionenCA: "",
+      longDescriptionesMX: "",
       isPdpRequested: false,
     },
   });
@@ -609,6 +637,7 @@ export default function OpenStockSKUForm({
   const [accessories, setAccessories] = useState<string[]>([]);
   const [accessoryPresetValue, setAccessoryPresetValue] = useState("");
   const [separateCAShortDescription, setSeparateCAShortDescription] = useState(false);
+  const [separateMarketLongDescriptions, setSeparateMarketLongDescriptions] = useState(false);
   const [separateCAImages, setSeparateCAImages] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -624,7 +653,9 @@ export default function OpenStockSKUForm({
   const [qaResult, setQaResult] = useState<QaResult | null>(null);
   const [qaRunning, setQaRunning] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [prefilledUnsaved, setPrefilledUnsaved] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const initialImportAppliedRef = useRef(false);
 
   const watchedValues = useWatch({ control });
   useEffect(() => {
@@ -650,10 +681,12 @@ export default function OpenStockSKUForm({
   }, [workRequestId]);
 
   const skuNumber = watch("skuNumber") ?? "";
-  const isDuplicateSku = existingSkus.has(skuNumber.trim().toUpperCase());
+  const isEditingExisting = Boolean(editingOpenStockId);
+  const isDuplicateSku =
+    !isEditingExisting && existingSkus.has(skuNumber.trim().toUpperCase());
 
   const hasUnsavedChanges =
-    isDirty || recommendedProducts.length > 0 || accessories.length > 0;
+    prefilledUnsaved || isDirty || recommendedProducts.length > 0 || accessories.length > 0;
 
   useEffect(() => {
     onDirtyChange?.(hasUnsavedChanges);
@@ -714,7 +747,7 @@ export default function OpenStockSKUForm({
   }
 
   const onSubmit: SubmitHandler<OpenStockSKUFormData> = async (data) => {
-    if (existingSkus.has(data.skuNumber.trim().toUpperCase())) {
+    if (!isEditingExisting && existingSkus.has(data.skuNumber.trim().toUpperCase())) {
       // Duplicate gate is independent of the QA gate; "Save anyway" on the
       // duplicate dialog proceeds directly to avoid stacking two dialogs.
       setConfirmDialog({ kind: "duplicate", data });
@@ -729,24 +762,85 @@ export default function OpenStockSKUForm({
     await saveSku(data);
   };
 
+  const buildUpdatePayload = useCallback((
+    data: OpenStockSKUFormData,
+    options: { status?: string; changeReason: string }
+  ) => {
+    const content = (data.cultures ?? []).map((culture) => ({
+      culture,
+      productName: data.productName ?? "",
+      shortDescription:
+        (data[`shortDescription${culture}` as keyof OpenStockSKUFormData] as string | undefined) ||
+        data.shortDescriptionenUS ||
+        null,
+      longDescription:
+        (data[`longDescription${culture}` as keyof OpenStockSKUFormData] as string | undefined) ||
+        data.longDescription ||
+        null,
+      savingsAmount: (data[`savingsAmount${culture}` as keyof OpenStockSKUFormData] as string | undefined) || "0",
+      onSaleDate: (data[`onSaleDate${culture}` as keyof OpenStockSKUFormData] as string | undefined) || null,
+      offSaleDate: (data[`offSaleDate${culture}` as keyof OpenStockSKUFormData] as string | undefined) || null,
+      unitOfMeasureTitle: (data[`unitOfMeasureTitle${culture}` as keyof OpenStockSKUFormData] as string | undefined) || null,
+      unitOfMeasureValue: (data[`unitOfMeasureValue${culture}` as keyof OpenStockSKUFormData] as string | undefined) || null,
+    }));
+
+    return {
+      sku: data.skuNumber ?? "",
+      notes: data.notes ?? "",
+      stamp: data.stamp || null,
+      offSaleMessage: data.offSaleMessage || null,
+      isPdpRequested: Boolean(data.isPdpRequested),
+      pdpWorkRequest: data.pdpWorkRequest ?? "",
+      recommendedProducts,
+      accessories,
+      imageSkusUS: data.imageSkusUS ?? "",
+      imageHeroPathUS: data.imageHeroPathUS ?? "",
+      imageGlamourPathsUS: data.imageGlamourPathsUS ?? "",
+      imageSkusCA: data.imageSkusCA ?? "",
+      imageHeroPathCA: data.imageHeroPathCA ?? "",
+      imageGlamourPathsCA: data.imageGlamourPathsCA ?? "",
+      labelInfoUS: data.labelInfoUS ?? "",
+      labelPackagingPathUS: data.labelPackagingPathUS ?? "",
+      labelPackagingPathCA: data.labelPackagingPathCA ?? "",
+      content,
+      status: options.status,
+      changeReason: options.changeReason,
+    };
+  }, [accessories, recommendedProducts]);
+
   async function saveSku(data: OpenStockSKUFormData) {
     const addAnother = addAnotherRef.current;
     setSubmitting(true);
     setSaveState("saving");
     setSaveMessage("Saving this SKU…");
     try {
-      const res = await fetch(`/api/workRequest/${workRequestId}/openStock`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data, recommendedProducts, accessories }),
-      });
+      const res = await fetch(
+        editingOpenStockId
+          ? `/api/workRequest/${workRequestId}/openStock/${editingOpenStockId}`
+          : `/api/workRequest/${workRequestId}/openStock`,
+        {
+          method: editingOpenStockId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            editingOpenStockId
+              ? buildUpdatePayload(data, {
+                  status: editingStatus === "DRAFT" ? "NEW" : undefined,
+                  changeReason:
+                    editingStatus === "DRAFT"
+                      ? "Open Stock SKU draft completed from SKU form"
+                      : "Open Stock SKU updated from SKU form",
+                })
+              : { data, recommendedProducts, accessories }
+          ),
+        }
+      );
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
-        throw new Error(json.message || `HTTP ${res.status}`);
+        throw new Error(json.message || json.error || `HTTP ${res.status}`);
       }
       setSaveState("saved");
       toast.success("SKU saved.");
-      if (addAnother) {
+      if (addAnother && !editingOpenStockId) {
         setSaveMessage("SKU saved. Starting the next one…");
         // Remember the saved SKU so the duplicate guard knows about it.
         setExistingSkus((prev) =>
@@ -768,6 +862,56 @@ export default function OpenStockSKUForm({
     }
   }
 
+  const saveDraft = useCallback(async () => {
+    setSubmitting(true);
+    setSaveState("saving");
+    setSaveMessage("Saving draft...");
+    try {
+      const data = getValues();
+      const res = await fetch(
+        editingOpenStockId
+          ? `/api/workRequest/${workRequestId}/openStock/${editingOpenStockId}`
+          : `/api/workRequest/${workRequestId}/openStock`,
+        {
+          method: editingOpenStockId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            editingOpenStockId
+              ? buildUpdatePayload(data, {
+                  status: "DRAFT",
+                  changeReason: "Open Stock SKU draft saved from SKU form",
+                })
+              : {
+                  mode: "draft",
+                  data,
+                  recommendedProducts,
+                  accessories,
+                }
+          ),
+        }
+      );
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.message || json.error || `HTTP ${res.status}`);
+      }
+      setSaveState("saved");
+      setSaveMessage("Draft saved. Returning to the work request...");
+      toast.success("SKU draft saved.");
+      router.push(`/workRequest/${workRequestId}`);
+      return true;
+    } catch (e: unknown) {
+      const message = (e as Error)?.message || "Failed to save draft.";
+      setSaveState("error");
+      setSaveMessage(message);
+      toast.error(message);
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  }, [accessories, buildUpdatePayload, editingOpenStockId, getValues, recommendedProducts, router, workRequestId]);
+
+  useImperativeHandle(ref, () => ({ saveDraft }), [saveDraft]);
+
   // Clear the form for the next SKU on the same work request.
   function resetForNextSku() {
     reset({
@@ -778,12 +922,16 @@ export default function OpenStockSKUForm({
       offSaleMessage: undefined,
       shortDescriptionenUS: "",
       longDescription: "",
+      longDescriptionenCA: "",
+      longDescriptionesMX: "",
       isPdpRequested: false,
     });
     setRecommendedProducts([]);
     setAccessories([]);
     setSeparateCAShortDescription(false);
+    setSeparateMarketLongDescriptions(false);
     setSeparateCAImages(false);
+    setPrefilledUnsaved(false);
     setOngoingByCulture({});
     setQaResult(null);
     qaAutoRunRef.current = false;
@@ -817,7 +965,18 @@ export default function OpenStockSKUForm({
     // Derive the UI-only toggles from the imported values.
     const usShort = (f.shortDescriptionenUS ?? "").trim();
     const caShort = (f.shortDescriptionenCA ?? "").trim();
+    const defaultLong = (f.longDescription ?? "").trim();
     setSeparateCAShortDescription(Boolean(caShort) && caShort !== usShort);
+    setSeparateMarketLongDescriptions(
+      (Object.entries(MARKET_LONG_DESCRIPTION_FIELDS) as [
+        MarketLongDescriptionCulture,
+        (typeof MARKET_LONG_DESCRIPTION_FIELDS)[MarketLongDescriptionCulture],
+      ][]).some(([culture, field]) => {
+        if (!(f.cultures ?? []).includes(culture)) return false;
+        const marketLong = ((f[field] as string | undefined) ?? "").trim();
+        return Boolean(marketLong) && marketLong !== defaultLong;
+      })
+    );
     setSeparateCAImages(
       Boolean(
         (f.imageSkusCA ?? "").trim() ||
@@ -834,9 +993,19 @@ export default function OpenStockSKUForm({
     setOngoingByCulture(ongoing);
 
     setQaResult(null);
+    setPrefilledUnsaved(initialImportIsDirty);
     qaAutoRunRef.current = false;
     scrollToSection(0);
   }
+
+  useEffect(() => {
+    if (!initialImport || initialImportAppliedRef.current) return;
+    initialImportAppliedRef.current = true;
+    applyImport(initialImport);
+    // The initial import should hydrate the duplicate/template payload once.
+    // Re-running after every render would overwrite user edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialImport]);
 
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -962,6 +1131,21 @@ export default function OpenStockSKUForm({
   }
 
   const bothUSandCA = cultures.includes("enUS") && cultures.includes("enCA");
+  const marketLongDescriptionCultures = cultures.filter(isMarketLongDescriptionCulture);
+
+  function clearMarketLongDescriptions() {
+    for (const field of Object.values(MARKET_LONG_DESCRIPTION_FIELDS)) {
+      setValue(field, "", { shouldDirty: true, shouldValidate: true });
+    }
+  }
+
+  function copyDefaultLongDescriptionTo(culture: MarketLongDescriptionCulture) {
+    const field = MARKET_LONG_DESCRIPTION_FIELDS[culture];
+    setValue(field, getValues("longDescription") ?? "", {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  }
 
   // Run all QA checks over the current form state. Returns the result so the
   // submit path can read a fresh value without waiting for a state update.
@@ -1293,7 +1477,15 @@ export default function OpenStockSKUForm({
                   <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
                     <Switch
                       checked={separateCAShortDescription}
-                      onCheckedChange={setSeparateCAShortDescription}
+                      onCheckedChange={(checked) => {
+                        setSeparateCAShortDescription(checked);
+                        if (!checked) {
+                          setValue("shortDescriptionenCA", "", {
+                            shouldDirty: true,
+                            shouldValidate: true,
+                          });
+                        }
+                      }}
                     />
                     Different short description for Canada
                   </label>
@@ -1325,7 +1517,26 @@ export default function OpenStockSKUForm({
             </div>
 
             <div>
-              <FieldLabel>Text Long Description</FieldLabel>
+              <div className="mb-1.5 flex items-center justify-between gap-3">
+                <FieldLabel>Text Long Description</FieldLabel>
+                {marketLongDescriptionCultures.length > 0 && (
+                  <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                    <Switch
+                      checked={separateMarketLongDescriptions}
+                      onCheckedChange={(checked) => {
+                        setSeparateMarketLongDescriptions(checked);
+                        if (!checked) clearMarketLongDescriptions();
+                      }}
+                    />
+                    Market-specific text long descriptions
+                  </label>
+                )}
+              </div>
+              {separateMarketLongDescriptions && marketLongDescriptionCultures.length > 0 && (
+                <p className="text-xs font-medium text-muted-foreground mb-1">
+                  United States / default
+                </p>
+              )}
               <Controller
                 control={control}
                 name="longDescription"
@@ -1340,6 +1551,49 @@ export default function OpenStockSKUForm({
                 )}
               />
               <FieldError message={errors.longDescription?.message} />
+
+              {separateMarketLongDescriptions && marketLongDescriptionCultures.length > 0 && (
+                <div className="mt-4 space-y-4">
+                  {marketLongDescriptionCultures.map((culture) => {
+                    const fieldName = MARKET_LONG_DESCRIPTION_FIELDS[culture];
+                    const label =
+                      countries.find((country) => country.cultureCode === culture)?.name ??
+                      culture;
+                    return (
+                      <div key={culture}>
+                        <div className="mb-1 flex items-center justify-between gap-3">
+                          <p className="text-xs font-medium text-muted-foreground">
+                            {label}
+                          </p>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 gap-1.5 px-2 text-xs"
+                            onClick={() => copyDefaultLongDescriptionTo(culture)}
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy default
+                          </Button>
+                        </div>
+                        <Controller
+                          control={control}
+                          name={fieldName}
+                          render={({ field }) => (
+                            <RichTextEditor
+                              value={field.value ?? ""}
+                              onChange={field.onChange}
+                              placeholder={`${label} text long description (leave blank to reuse default)`}
+                              onFocus={() => reportFieldFocus(fieldName)}
+                              onBlur={() => reportFieldFocus(null)}
+                            />
+                          )}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <Controller
@@ -1614,6 +1868,16 @@ export default function OpenStockSKUForm({
             type="button"
             variant="ghost"
             disabled={submitting}
+            className="gap-1.5 border border-white/30 text-white hover:bg-white/10 hover:text-white"
+            onClick={() => void saveDraft()}
+          >
+            Save draft
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={submitting}
             className="hidden gap-1.5 border border-white/30 text-white hover:bg-white/10 hover:text-white sm:inline-flex"
             onClick={() => {
               addAnotherRef.current = true;
@@ -1696,4 +1960,8 @@ export default function OpenStockSKUForm({
       </AlertDialog>
     </form>
   );
-}
+});
+
+OpenStockSKUForm.displayName = "OpenStockSKUForm";
+
+export default OpenStockSKUForm;

@@ -20,7 +20,14 @@ import {
 import { DropdownMenuItem } from "@radix-ui/react-dropdown-menu";
 import { toTitleCase } from "@/lib/textUtils";
 
-const SUBMISSION_STATUS_VALUES = ["NEW", "IN_PROGRESS", "READY", "BLOCKED", "COMPLETE"] as const;
+const SUBMISSION_STATUS_VALUES = [
+  "DRAFT",
+  "NEW",
+  "IN_PROGRESS",
+  "READY",
+  "BLOCKED",
+  "COMPLETE",
+] as const;
 type SubmissionStatus = (typeof SUBMISSION_STATUS_VALUES)[number];
 
 export const openStockColumns: ColumnDef<OpenStockDTO>[] = [

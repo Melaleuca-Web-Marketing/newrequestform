@@ -15,7 +15,8 @@ export async function POST(request: Request) {
         culture,
         productName: body.data.productName,
         shortDescription: body.data.shortDescription,
-        longDescription: body.data.longDescription,
+        longDescription:
+          body.data[`longDescription${culture}`] || body.data.longDescription,
         savingsAmount: body.data[`savingsAmount${culture}`],
         onSaleDate: body.data[`onSaleDate${culture}`]
           ? new Date(body.data[`onSaleDate${culture}`])

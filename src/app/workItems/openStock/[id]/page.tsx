@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock3,
+  Copy,
   History,
   Package,
   Sparkles,
@@ -103,12 +104,22 @@ export default async function OpenStockInfo({ params }: PageProps) {
             </div>
           </div>
 
-          <Button asChild variant="outline" className="w-fit">
-            <Link href={requestHref}>
-              <ArrowLeft className="h-4 w-4" />
-              Return to Work Request
-            </Link>
-          </Button>
+          <div className="flex flex-wrap gap-2 lg:justify-end">
+            {request && (
+              <Button asChild variant="outline" className="w-fit">
+                <Link href={`/workItems/openStock/new?requestId=${request.id}&duplicateFrom=${skuData.id}`}>
+                  <Copy className="h-4 w-4" />
+                  Duplicate SKU
+                </Link>
+              </Button>
+            )}
+            <Button asChild variant="outline" className="w-fit">
+              <Link href={requestHref}>
+                <ArrowLeft className="h-4 w-4" />
+                Return to Work Request
+              </Link>
+            </Button>
+          </div>
         </div>
 
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">

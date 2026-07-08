@@ -247,6 +247,82 @@ async function buildSmsDocument(workRequestId: number, entityId: number): Promis
   };
 }
 
+async function buildWhatsappDocument(workRequestId: number, entityId: number): Promise<WorkItemExportDocument | null> {
+  const item = await prisma.whatsappRequest.findFirst({
+    where: { id: entityId, workRequestId },
+    include: {
+      workRequest: true,
+      markets: true,
+      cultures: true,
+      sendListAttachments: { orderBy: { uploadedAt: "asc" } },
+    },
+  });
+  if (!item) return null;
+
+  return {
+    title: `MX WhatsApp Request Form: ${item.messageName}`,
+    subtitle: item.messageTitle ?? undefined,
+    sections: [
+      {
+        title: "Request Context",
+        rows: commonRequestRows(item.workRequest),
+      },
+      {
+        title: "Request Details",
+        rows: [
+          ["Name of Message", item.messageName],
+          ["Message Title (Internal)", item.messageTitle],
+          ["Send Date", date(item.sendDate)],
+          ["Requestor", item.requestorName],
+          ["Country", item.country],
+          ["Language", item.language],
+          ["Department Billed", item.departmentBilled],
+          ["Send List", item.sendList],
+          ["Attributes", item.attributes],
+          ["Countries", item.markets.map((market) => marketLabel(market.market)).join(", ")],
+          ["Languages", item.cultures.map((culture) => cultureLabel(culture.cultureCode)).join(", ")],
+        ],
+      },
+      {
+        title: "Message Copy",
+        rows: [
+          ["Body Copy", item.bodyCopy],
+          ["Auto-Reply Message", item.autoReplyMessage],
+        ],
+      },
+      {
+        title: "Image Instructions",
+        rows: [
+          ["Image Headline", item.imageHeadline],
+          ["Image Instructions", item.imageInstructions],
+          ["Image Path", item.imagePath],
+        ],
+      },
+      {
+        title: "CTA and Destination",
+        rows: [
+          ["CTA", item.cta],
+          ["Link To", item.linkTo],
+          ["Accepted Keywords", item.acceptedKeywords],
+          ["Internal Notes", item.internalNotes],
+        ],
+        tables: [
+          {
+            title: "Send List Attachments",
+            columns: ["File Name", "Mime Type", "Size", "Uploaded"],
+            rows: item.sendListAttachments.map((attachment) => [
+              attachment.fileName,
+              attachment.mimeType,
+              bytes(attachment.sizeBytes),
+              dateTime(attachment.uploadedAt),
+            ]),
+          },
+        ],
+      },
+    ],
+  };
+}
+
 async function buildGeneralWebDocument(workRequestId: number, entityId: number): Promise<WorkItemExportDocument | null> {
   const item = await prisma.generalWebRequest.findFirst({
     where: { id: entityId, workRequestId },
@@ -359,6 +435,8 @@ async function buildDocument(
       return buildEmailDocument(workRequestId, entityId);
     case "sms-notification":
       return buildSmsDocument(workRequestId, entityId);
+    case "whatsapp-request":
+      return buildWhatsappDocument(workRequestId, entityId);
     case "general-web-request":
       return buildGeneralWebDocument(workRequestId, entityId);
     case "grow-update":

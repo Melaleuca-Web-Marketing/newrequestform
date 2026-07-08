@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { Culture, OffSaleMessage, Prisma, Stamp } from "@prisma/client";
+import type { Culture, OffSaleMessage, Prisma, Stamp, SubmissionStatus } from "@prisma/client";
 import prisma from "../../../../../../../lib/prisma";
 import { logWorkRequestActivity } from "@/lib/workRequestActivity";
 import {
@@ -23,8 +23,20 @@ const OFF_SALE_MESSAGES = new Set([
   "SOLD_OUT",
   "TEMPORARILY_UNAVAILABLE",
 ]);
+const OPEN_STOCK_STATUSES = new Set([
+  "DRAFT",
+  "NEW",
+  "IN_PROGRESS",
+  "READY",
+  "BLOCKED",
+  "COMPLETE",
+]);
 
 function cleanText(value: unknown) {
+  return typeof value === "string" ? value.trim() : undefined;
+}
+
+function cleanStringValue(value: unknown) {
   return typeof value === "string" ? value.trim() : undefined;
 }
 
@@ -89,7 +101,7 @@ export async function PUT(
 
       if (!existing) return null;
 
-      const sku = cleanText(body?.sku);
+      const sku = cleanStringValue(body?.sku);
       const notes = cleanNullableText(body?.notes);
       const isPdpRequested =
         typeof body?.isPdpRequested === "boolean" ? body.isPdpRequested : undefined;
@@ -108,11 +120,18 @@ export async function PUT(
         body?.offSaleMessage === null || OFF_SALE_MESSAGES.has(body?.offSaleMessage)
           ? body.offSaleMessage
           : undefined;
+      const status =
+        typeof body?.status === "string" && OPEN_STOCK_STATUSES.has(body.status)
+          ? body.status
+          : undefined;
 
       const next = await tx.openStock.update({
         where: { id: itemId },
         data: {
-          ...(sku ? { sku } : {}),
+          ...(sku !== undefined ? { sku } : {}),
+          ...(status !== undefined
+            ? { status: status as SubmissionStatus, statusChangedAt: new Date() }
+            : {}),
           ...(notes !== undefined ? { notes } : {}),
           ...(isPdpRequested !== undefined ? { isPdpRequested } : {}),
           ...(pdpWorkRequest !== undefined ? { pdpWorkRequest } : {}),

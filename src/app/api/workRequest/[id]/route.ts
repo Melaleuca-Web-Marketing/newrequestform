@@ -34,6 +34,7 @@ function serializeWorkRequest(workRequest: {
   createdAt: Date;
   updatedAt: Date;
   dueDate: Date | null;
+  draftSubmittedAt: Date | null;
   submittedAt: Date | null;
   [key: string]: unknown;
 }) {
@@ -42,6 +43,7 @@ function serializeWorkRequest(workRequest: {
     createdAt: workRequest.createdAt.toISOString(),
     updatedAt: workRequest.updatedAt.toISOString(),
     dueDate: workRequest.dueDate?.toISOString() ?? null,
+    draftSubmittedAt: workRequest.draftSubmittedAt?.toISOString() ?? null,
     submittedAt: workRequest.submittedAt?.toISOString() ?? null,
   };
 }

@@ -1,0 +1,2 @@
+-- SQLite stores Prisma enums as TEXT, so the DRAFT
+-- OpenStock SubmissionStatus value does not require a table rebuild.

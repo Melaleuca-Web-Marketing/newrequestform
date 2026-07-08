@@ -6,6 +6,7 @@ import { createWorkItemRevision } from "@/lib/workItemRevisions";
 import { buildPromoWorkbookSnapshot } from "@/lib/promoWorkbookFiles";
 import { buildGeneralWebRequestSnapshot } from "@/lib/generalWebRequestFiles";
 import { buildSmsNotificationSnapshot } from "@/lib/smsNotificationFiles";
+import { buildWhatsappRequestSnapshot } from "@/lib/whatsappRequestFiles";
 
 type SnapshotRecord = Record<string, unknown>;
 
@@ -498,6 +499,96 @@ export async function POST(
               entityId,
               title: "SMS notification reverted",
               description: `${next.campaignName} restored from version ${revision.version}`,
+              metadata: {
+                version: nextRevision.version,
+                revertedFromVersion: revision.version,
+              },
+            },
+            tx
+          );
+
+          return { revision: nextRevision };
+        }
+        case "whatsapp-request": {
+          const existing = await tx.whatsappRequest.findFirst({
+            where: { id: entityId, workRequestId },
+          });
+          if (!existing) return null;
+
+          const next = await tx.whatsappRequest.update({
+            where: { id: entityId },
+            data: {
+              sendDate: dateOrNull(snapshot.sendDate),
+              requestorName: nullableText(snapshot.requestorName),
+              messageTitle: nullableText(snapshot.messageTitle),
+              messageName: text(snapshot.messageName) || existing.messageName,
+              country: nullableText(snapshot.country),
+              language: nullableText(snapshot.language),
+              departmentBilled: nullableText(snapshot.departmentBilled),
+              sendList: nullableText(snapshot.sendList),
+              attributes: nullableText(snapshot.attributes),
+              bodyCopy: text(snapshot.bodyCopy) || existing.bodyCopy,
+              autoReplyMessage: nullableText(snapshot.autoReplyMessage),
+              imageHeadline: nullableText(snapshot.imageHeadline),
+              imageInstructions: nullableText(snapshot.imageInstructions),
+              imagePath: nullableText(snapshot.imagePath),
+              cta: nullableText(snapshot.cta),
+              linkTo: nullableText(snapshot.linkTo),
+              acceptedKeywords: nullableText(snapshot.acceptedKeywords),
+              internalNotes: nullableText(snapshot.internalNotes),
+              markets: {
+                deleteMany: {},
+                create: listEntries(snapshot.markets)
+                  .map((entry) => text((entry as SnapshotRecord).market) || text(entry))
+                  .filter((market) => MARKETS.has(market))
+                  .map((market) => ({ market: market as Market })),
+              },
+              cultures: {
+                deleteMany: {},
+                create: listEntries(snapshot.cultures)
+                  .map((entry) => text((entry as SnapshotRecord).cultureCode) || text(entry))
+                  .filter(Boolean)
+                  .map((cultureCode) => ({ cultureCode })),
+              },
+              sendListAttachments: {
+                deleteMany: {},
+                create: list(snapshot.sendListAttachments)
+                  .filter((entry) => text(entry.fileName) && text(entry.storagePath))
+                  .map((entry) => ({
+                    fileName: text(entry.fileName),
+                    mimeType: text(entry.mimeType) || "application/octet-stream",
+                    sizeBytes: Number(entry.sizeBytes ?? 0),
+                    storagePath: text(entry.storagePath),
+                    uploadedAt: dateOrNull(entry.uploadedAt) ?? new Date(),
+                  })),
+              },
+            },
+            include: {
+              markets: true,
+              cultures: true,
+              sendListAttachments: { orderBy: { uploadedAt: "desc" } },
+            },
+          });
+
+          const nextRevision = await createWorkItemRevision(
+            {
+              workRequestId,
+              entityType: revision.entityType,
+              entityId,
+              snapshot: buildWhatsappRequestSnapshot(next),
+              changeReason: `Reverted to Version ${revision.version}`,
+            },
+            tx
+          );
+
+          await logWorkRequestActivity(
+            {
+              workRequestId,
+              action: "work-item.reverted",
+              entityType: revision.entityType,
+              entityId,
+              title: "MX WhatsApp request reverted",
+              description: `${next.messageName} restored from version ${revision.version}`,
               metadata: {
                 version: nextRevision.version,
                 revertedFromVersion: revision.version,

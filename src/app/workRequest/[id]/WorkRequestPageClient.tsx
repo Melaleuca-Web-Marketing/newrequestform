@@ -52,6 +52,7 @@ import {
   Paperclip,
   Maximize2,
   RefreshCw,
+  Copy,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -147,6 +148,17 @@ const REQUEST_TYPES: RequestType[] = [
     available: true,
   },
   {
+    id: "whatsapp",
+    label: "MX WhatsApp Request Form",
+    shortLabel: "WhatsApp",
+    description: "WhatsApp message copy, send date, audience, image instructions, and CTA details for Mexico.",
+    plainDescription:
+      "Use this when Mexico needs a WhatsApp communications request - including message name, body copy, send date, send list, image instructions, CTA, and accepted keywords.",
+    icon: MessageSquare,
+    href: (id) => `/workItems/whatsappRequest/new?requestId=${id}`,
+    available: true,
+  },
+  {
     id: "general-web",
     label: "General Web Request",
     shortLabel: "General Web",
@@ -233,6 +245,37 @@ type SmsNotificationData = {
   }[];
 };
 
+type WhatsappRequestData = {
+  id: number;
+  sendDate?: string | null;
+  requestorName?: string | null;
+  messageTitle?: string | null;
+  messageName: string;
+  country?: string | null;
+  language?: string | null;
+  departmentBilled?: string | null;
+  sendList?: string | null;
+  attributes?: string | null;
+  bodyCopy: string;
+  autoReplyMessage?: string | null;
+  imageHeadline?: string | null;
+  imageInstructions?: string | null;
+  imagePath?: string | null;
+  cta?: string | null;
+  linkTo?: string | null;
+  acceptedKeywords?: string | null;
+  internalNotes?: string | null;
+  markets: { market: string }[];
+  cultures: { cultureCode: string }[];
+  sendListAttachments: {
+    id: number;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    uploadedAt: string;
+  }[];
+};
+
 type GeneralWebRequestAttachmentData = {
   id: number;
   generalWebRequestId: number;
@@ -255,11 +298,12 @@ type GeneralWebRequestData = {
 
 export type WorkRequestDetailData = Omit<
   WorkRequest,
-  "createdAt" | "updatedAt" | "dueDate" | "submittedAt" | "adoStateUpdatedAt"
+  "createdAt" | "updatedAt" | "dueDate" | "draftSubmittedAt" | "submittedAt" | "adoStateUpdatedAt"
 > & {
   createdAt: string;
   updatedAt: string;
   dueDate: string | null;
+  draftSubmittedAt: string | null;
   submittedAt: string | null;
   adoStateUpdatedAt: string | null;
 };
@@ -273,6 +317,7 @@ type SubmissionReadiness = {
     promoUploads: number;
     emailRequests: number;
     smsNotifications: number;
+    whatsappRequests: number;
     generalWebRequests: number;
     growUpdates: number;
     total: number;
@@ -308,6 +353,7 @@ type RevisionEntityType =
   | "upload-promo"
   | "email-campaign"
   | "sms-notification"
+  | "whatsapp-request"
   | "general-web-request";
 
 type WorkItemRevisionData = {
@@ -405,6 +451,7 @@ export type WorkRequestPageInitialData = {
   growUpdates: GrowUpdateSummary[];
   emailRequest: EmailRequestData | null;
   smsNotification: SmsNotificationData | null;
+  whatsappRequest: WhatsappRequestData | null;
   submissionReadiness: SubmissionReadiness;
   displaySubmissionStatus: WorkRequestSubmissionStatus;
   activities: ActivityData[];
@@ -414,6 +461,7 @@ export type WorkRequestPageInitialData = {
 const SUBMISSION_STATUS_LABELS: Record<WorkRequestSubmissionStatus, string> = {
   DRAFT: "Draft",
   READY_TO_SUBMIT: "Ready",
+  DRAFT_SUBMITTED: "Draft submitted",
   SUBMITTING: "Submitting",
   PENDING_AUTOMATION: "Pending automation",
   SUBMITTED: "Submitted",
@@ -424,6 +472,7 @@ const SUBMISSION_STATUS_LABELS: Record<WorkRequestSubmissionStatus, string> = {
 const SUBMISSION_STATUS_STYLES: Record<WorkRequestSubmissionStatus, string> = {
   DRAFT: "border-muted-foreground/20 bg-muted/40 text-muted-foreground",
   READY_TO_SUBMIT: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
+  DRAFT_SUBMITTED: "border-blue-300 bg-blue-50 text-blue-700",
   SUBMITTING: "border-amber-500/25 bg-amber-50 text-amber-700",
   PENDING_AUTOMATION: "border-amber-500/25 bg-amber-50 text-amber-700",
   SUBMITTED: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
@@ -469,6 +518,9 @@ export default function WorkRequestPageClient({
   const [smsNotification, setSmsNotification] = useState<SmsNotificationData | null>(
     initialData.smsNotification
   );
+  const [whatsappRequest, setWhatsappRequest] = useState<WhatsappRequestData | null>(
+    initialData.whatsappRequest
+  );
   const [submissionReadiness, setSubmissionReadiness] = useState(
     initialData.submissionReadiness
   );
@@ -479,6 +531,7 @@ export default function WorkRequestPageClient({
   const [revisionSyncSummary, setRevisionSyncSummary] = useState(
     initialData.revisionSyncSummary
   );
+  const [draftSubmitting, setDraftSubmitting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [syncingRevisions, setSyncingRevisions] = useState(false);
   const [refreshingAdoStatus, setRefreshingAdoStatus] = useState(false);
@@ -518,7 +571,8 @@ export default function WorkRequestPageClient({
       fetch(`/api/workRequest/${id}/growUpdate`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/emailRequest`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/smsNotification`).then((r) => r.json()),
-    ]).then(([skus, coups, promos, generalWeb, growItems, email, sms]) => {
+      fetch(`/api/workRequest/${id}/whatsappRequest`).then((r) => r.json()),
+    ]).then(([skus, coups, promos, generalWeb, growItems, email, sms, whatsapp]) => {
       setSkuData(skus ?? []);
       setCoupons(Array.isArray(coups) ? coups : []);
       setPromoUploads(Array.isArray(promos) ? promos : []);
@@ -542,6 +596,7 @@ export default function WorkRequestPageClient({
       }
       setEmailRequest(email ?? null);
       setSmsNotification(sms ?? null);
+      setWhatsappRequest(whatsapp ?? null);
     });
   }, [id]);
 
@@ -572,7 +627,8 @@ export default function WorkRequestPageClient({
     generalWebRequests.length > 0 ||
     growUpdates.length > 0 ||
     emailRequest !== null ||
-    smsNotification !== null;
+    smsNotification !== null ||
+    whatsappRequest !== null;
   const visibleWorkItemTypeIds = getVisibleWorkItemTypeIds(profile.department);
   const departmentLabel = getDepartmentLabel(profile.department);
   const isHandoffState =
@@ -653,6 +709,75 @@ export default function WorkRequestPageClient({
       toast.error(error instanceof Error ? error.message : "Unable to remove GROW Update draft.");
     }
   }, [id, refetchActivities, refetchRevisionSyncSummary, submissionReadiness.itemCounts.total]);
+
+  const submitDraftWorkRequest = useCallback(async () => {
+    setDraftSubmitting(true);
+
+    try {
+      const response = await fetch(`/api/workRequest/${id}/submit-draft`, {
+        method: "POST",
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        const status =
+          typeof result.status === "string"
+            ? (result.status as WorkRequestSubmissionStatus)
+            : "DRAFT";
+        const error =
+          typeof result.error === "string"
+            ? result.error
+            : "Unable to submit this draft for review.";
+
+        if (result.readiness) {
+          setSubmissionReadiness(result.readiness as SubmissionReadiness);
+        }
+
+        setData((current) => ({
+          ...current,
+          submissionStatus: status,
+          submissionError: error,
+          draftSubmittedAt: status === "DRAFT" ? null : current.draftSubmittedAt,
+        }));
+        setDisplaySubmissionStatus(status);
+        refetchActivities();
+        toast.error("Draft was not submitted.");
+        return;
+      }
+
+      const draftRequest = result.workRequest as
+        | Partial<WorkRequestDetailData>
+        | undefined;
+      const nextStatus =
+        typeof result.status === "string"
+          ? (result.status as WorkRequestSubmissionStatus)
+          : "DRAFT_SUBMITTED";
+
+      setData((current) => ({
+        ...current,
+        submissionStatus: nextStatus,
+        draftSubmittedAt:
+          typeof draftRequest?.draftSubmittedAt === "string"
+            ? draftRequest.draftSubmittedAt
+            : new Date().toISOString(),
+        submissionError: null,
+      }));
+      setDisplaySubmissionStatus(nextStatus);
+      refetchActivities();
+      toast.success("Draft submitted for review.");
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to submit this draft for review.";
+      setData((current) => ({
+        ...current,
+        submissionError: message,
+      }));
+      refetchActivities();
+      toast.error("Draft was not submitted.");
+    } finally {
+      setDraftSubmitting(false);
+    }
+  }, [id, refetchActivities]);
 
   const submitWorkRequest = useCallback(async () => {
     setSubmitting(true);
@@ -1219,6 +1344,16 @@ export default function WorkRequestPageClient({
                   />
                 </WorkItemSection>
               )}
+              {whatsappRequest && (
+                <WorkItemSection label="MX WhatsApp Request Form" icon={MessageSquare}>
+                  <WhatsappRequestCard
+                    whatsapp={whatsappRequest}
+                    requestId={id}
+                    onUpdated={handleWorkItemUpdated}
+                    adoUpdatesEnabled={adoUpdatesEnabled}
+                  />
+                </WorkItemSection>
+              )}
               {growUpdates.length > 0 && (
                 <WorkItemSection label="GROW Updates" icon={TrendingUp} count={growUpdates.length}>
                   <div className="flex flex-col gap-2">
@@ -1276,11 +1411,14 @@ export default function WorkRequestPageClient({
             <ReviewSubmitPanel
               readiness={submissionReadiness}
               status={displaySubmissionStatus}
+              draftSubmitting={draftSubmitting}
               submitting={submitting}
+              onSubmitDraft={submitDraftWorkRequest}
               onSubmit={submitWorkRequest}
               onSyncRevisions={syncRevisionsToAdo}
               syncingRevisions={syncingRevisions}
               revisionSyncSummary={revisionSyncSummary}
+              draftSubmittedAt={data.draftSubmittedAt}
               submittedAt={data.submittedAt}
               error={data.submissionError}
               adoWorkRequestId={data.adoWorkRequestId ?? data.adoRequest}
@@ -1642,11 +1780,14 @@ function isSameCalendarDay(a: Date, b: Date) {
 function ReviewSubmitPanel({
   readiness,
   status,
+  draftSubmitting,
   submitting,
+  onSubmitDraft,
   onSubmit,
   onSyncRevisions,
   syncingRevisions,
   revisionSyncSummary,
+  draftSubmittedAt,
   submittedAt,
   error,
   adoWorkRequestId,
@@ -1659,11 +1800,14 @@ function ReviewSubmitPanel({
 }: {
   readiness: SubmissionReadiness;
   status: WorkRequestSubmissionStatus;
+  draftSubmitting: boolean;
   submitting: boolean;
+  onSubmitDraft: () => void;
   onSubmit: () => void;
   onSyncRevisions: () => void;
   syncingRevisions: boolean;
   revisionSyncSummary: RevisionSyncSummary;
+  draftSubmittedAt?: string | null;
   submittedAt?: string | null;
   error?: string | null;
   adoWorkRequestId?: string | null;
@@ -1675,10 +1819,18 @@ function ReviewSubmitPanel({
   onRefreshAdoStatus: () => void;
 }) {
   const isSubmitted = status === "SUBMITTED";
+  const isDraftSubmitted = status === "DRAFT_SUBMITTED";
   const isPendingAutomation = status === "PENDING_AUTOMATION";
-  const canSubmit = readiness.isReady && !isSubmitted && !submitting;
+  const canSubmitDraft =
+    readiness.isReady &&
+    !isDraftSubmitted &&
+    !isSubmitted &&
+    !isPendingAutomation &&
+    !draftSubmitting &&
+    !submitting;
+  const canSubmit = readiness.isReady && !isSubmitted && !submitting && !draftSubmitting;
 
-  if (isSubmitted || isPendingAutomation) {
+  if (isSubmitted || isPendingAutomation || isDraftSubmitted) {
     return (
       <div>
         <div className="mb-4 flex items-start justify-between gap-3">
@@ -1687,17 +1839,25 @@ function ReviewSubmitPanel({
             <div className="mt-2 flex items-center gap-2">
               {isSubmitted ? (
                 <CheckCircle2 className="h-4 w-4 text-primaryCol shrink-0" />
+              ) : isDraftSubmitted ? (
+                <CircleDot className="h-4 w-4 text-blue-700 shrink-0" />
               ) : (
                 <Clock3 className="h-4 w-4 text-amber-700 shrink-0" />
               )}
               <p className="text-sm font-semibold">
-                {isSubmitted ? "Submitted to Azure DevOps" : "Pending automation setup"}
+                {isSubmitted
+                  ? "Submitted to Azure DevOps"
+                  : isDraftSubmitted
+                    ? "Draft submitted for review"
+                    : "Pending automation setup"}
               </p>
             </div>
             <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
               {isSubmitted
                 ? "This request is submitted. Any later edits are tracked as new versions."
-                : "This request is saved locally and ready to send after the Power Automate Flow URL is configured."}
+                : isDraftSubmitted
+                  ? "This request has been handed off internally but has not been submitted to Azure DevOps yet. Edits are still allowed."
+                  : "This request is saved locally and ready to send after the Power Automate Flow URL is configured."}
             </p>
           </div>
           <StatusBadge status={status} />
@@ -1708,17 +1868,33 @@ function ReviewSubmitPanel({
             "rounded-lg border px-4 py-3 text-sm",
             isSubmitted
               ? "border-primaryCol/20 bg-primaryCol/5"
+              : isDraftSubmitted
+                ? "border-blue-200 bg-blue-50/60"
               : "border-border bg-muted/20"
           )}
         >
           <div className="space-y-3">
-            <StatusMetaRow
-              label="Submitted"
-              value={submittedAt ? formatDate(submittedAt) : "Not recorded"}
-            />
+            {isDraftSubmitted && (
+              <StatusMetaRow
+                label="Draft submitted"
+                value={draftSubmittedAt ? formatDate(draftSubmittedAt) : "Not recorded"}
+              />
+            )}
+            {!isDraftSubmitted && (
+              <StatusMetaRow
+                label="Submitted"
+                value={submittedAt ? formatDate(submittedAt) : "Not recorded"}
+              />
+            )}
             <StatusMetaRow
               label="ADO Request"
-              value={adoWorkRequestId ? `#${adoWorkRequestId}` : isSubmitted ? "Created" : "Waiting"}
+              value={
+                adoWorkRequestId
+                  ? `#${adoWorkRequestId}`
+                  : isSubmitted
+                    ? "Created"
+                    : "Not submitted"
+              }
             />
             {isSubmitted && (
               <StatusMetaRow
@@ -1812,6 +1988,18 @@ function ReviewSubmitPanel({
           </Button>
         )}
 
+        {isDraftSubmitted && (
+          <Button
+            type="button"
+            className="mt-4 w-full bg-primaryCol text-white"
+            disabled={!canSubmit}
+            onClick={onSubmit}
+          >
+            <Send className="h-4 w-4" />
+            {submitting ? "Submitting to ADO..." : "Submit to ADO"}
+          </Button>
+        )}
+
       </div>
     );
   }
@@ -1848,6 +2036,7 @@ function ReviewSubmitPanel({
         <SummaryCount label="Uploads" value={readiness.itemCounts.promoUploads} />
         <SummaryCount label="Email" value={readiness.itemCounts.emailRequests} />
         <SummaryCount label="SMS" value={readiness.itemCounts.smsNotifications} />
+        <SummaryCount label="WhatsApp" value={readiness.itemCounts.whatsappRequests} />
         <SummaryCount label="General Web" value={readiness.itemCounts.generalWebRequests} />
         <SummaryCount label="GROW" value={readiness.itemCounts.growUpdates} />
       </div>
@@ -1901,26 +2090,38 @@ function ReviewSubmitPanel({
         </div>
       )}
 
-      <Button
-        type="button"
-        className={cn(
-          "w-full text-white",
-          status === "SUBMISSION_FAILED"
-            ? "bg-destructive hover:bg-destructive/90"
-            : "bg-primaryCol"
-        )}
-        disabled={!canSubmit}
-        onClick={onSubmit}
-      >
-        {status === "SUBMISSION_FAILED" ? (
-          <AlertCircle className="h-4 w-4" />
-        ) : (
-          <Send className="h-4 w-4" />
-        )}
-        {status === "SUBMISSION_FAILED" || isPendingAutomation
-          ? "Retry submit"
-          : "Submit to ADO"}
-      </Button>
+      <div className="space-y-2">
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full"
+          disabled={!canSubmitDraft}
+          onClick={onSubmitDraft}
+        >
+          <CircleDot className="h-4 w-4" />
+          {draftSubmitting ? "Submitting draft..." : "Submit draft for review"}
+        </Button>
+        <Button
+          type="button"
+          className={cn(
+            "w-full text-white",
+            status === "SUBMISSION_FAILED"
+              ? "bg-destructive hover:bg-destructive/90"
+              : "bg-primaryCol"
+          )}
+          disabled={!canSubmit}
+          onClick={onSubmit}
+        >
+          {status === "SUBMISSION_FAILED" ? (
+            <AlertCircle className="h-4 w-4" />
+          ) : (
+            <Send className="h-4 w-4" />
+          )}
+          {status === "SUBMISSION_FAILED" || isPendingAutomation
+            ? "Retry submit"
+            : "Submit to ADO"}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -2801,6 +3002,12 @@ function OpenStockEditList({
                     </Link>
                   </Button>
                   <Button type="button" variant="outline" size="sm" asChild>
+                    <Link href={`/workItems/openStock/new?requestId=${requestId}&duplicateFrom=${item.id}`}>
+                      <Copy className="h-3.5 w-3.5" />
+                      Duplicate
+                    </Link>
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" asChild>
                     <a href={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=pdf`}>
                       <Download className="h-3.5 w-3.5" />
                       PDF
@@ -2820,7 +3027,11 @@ function OpenStockEditList({
                     editing={editing}
                     saving={saving}
                     emphasis
-                    onEdit={() => startEdit(item)}
+                    label={item.status === "DRAFT" ? "Finish draft" : "New version"}
+                    onEdit={() => {
+                      startEdit(item);
+                      window.location.href = `/workItems/openStock/new?requestId=${requestId}&editId=${item.id}`;
+                    }}
                     onCancel={() => setEditingId(null)}
                   />
                 </div>
@@ -4280,6 +4491,389 @@ function SmsNotificationCard({
               <a
                 key={attachment.id}
                 href={`/api/workRequest/${requestId}/smsNotification/sendListAttachments/${attachment.id}/download`}
+                className="flex items-center justify-between gap-3 rounded-md border bg-background px-3 py-2 text-sm transition-colors hover:bg-muted"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{attachment.fileName}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {formatBytes(attachment.sizeBytes)} - uploaded {formatDate(attachment.uploadedAt)}
+                  </span>
+                </span>
+                <Download className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const WHATSAPP_SEND_LIST_OPTIONS = ["All"];
+const WHATSAPP_SEND_LIST_DATALIST_ID = "whatsapp-request-send-list-options";
+
+function WhatsappRequestCard({
+  whatsapp,
+  requestId,
+  onUpdated,
+  adoUpdatesEnabled,
+}: {
+  whatsapp: WhatsappRequestData;
+  requestId: string;
+  onUpdated: () => void;
+  adoUpdatesEnabled: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const sendListFileRef = useRef<HTMLInputElement>(null);
+  const [form, setForm] = useState({
+    sendDate: whatsapp.sendDate ? whatsapp.sendDate.slice(0, 10) : "",
+    requestorName: whatsapp.requestorName ?? "",
+    messageTitle: whatsapp.messageTitle ?? "",
+    messageName: whatsapp.messageName,
+    country: whatsapp.country ?? "",
+    language: whatsapp.language ?? "",
+    departmentBilled: whatsapp.departmentBilled ?? "",
+    sendList: whatsapp.sendList ?? "",
+    attributes: whatsapp.attributes ?? "",
+    bodyCopy: whatsapp.bodyCopy,
+    autoReplyMessage: whatsapp.autoReplyMessage ?? "",
+    imageHeadline: whatsapp.imageHeadline ?? "",
+    imageInstructions: whatsapp.imageInstructions ?? "",
+    imagePath: whatsapp.imagePath ?? "",
+    cta: whatsapp.cta ?? "",
+    linkTo: whatsapp.linkTo ?? "",
+    acceptedKeywords: whatsapp.acceptedKeywords ?? "",
+    internalNotes: whatsapp.internalNotes ?? "",
+    markets: whatsapp.markets.map((market) => market.market).join(", "),
+    cultures: whatsapp.cultures.map((culture) => culture.cultureCode).join(", "),
+    changeReason: "",
+  });
+
+  function resetForm() {
+    setForm({
+      sendDate: whatsapp.sendDate ? whatsapp.sendDate.slice(0, 10) : "",
+      requestorName: whatsapp.requestorName ?? "",
+      messageTitle: whatsapp.messageTitle ?? "",
+      messageName: whatsapp.messageName,
+      country: whatsapp.country ?? "",
+      language: whatsapp.language ?? "",
+      departmentBilled: whatsapp.departmentBilled ?? "",
+      sendList: whatsapp.sendList ?? "",
+      attributes: whatsapp.attributes ?? "",
+      bodyCopy: whatsapp.bodyCopy,
+      autoReplyMessage: whatsapp.autoReplyMessage ?? "",
+      imageHeadline: whatsapp.imageHeadline ?? "",
+      imageInstructions: whatsapp.imageInstructions ?? "",
+      imagePath: whatsapp.imagePath ?? "",
+      cta: whatsapp.cta ?? "",
+      linkTo: whatsapp.linkTo ?? "",
+      acceptedKeywords: whatsapp.acceptedKeywords ?? "",
+      internalNotes: whatsapp.internalNotes ?? "",
+      markets: whatsapp.markets.map((market) => market.market).join(", "),
+      cultures: whatsapp.cultures.map((culture) => culture.cultureCode).join(", "),
+      changeReason: "",
+    });
+  }
+
+  async function save() {
+    if (!form.messageName.trim()) {
+      toast.error("Name of message is required.");
+      return;
+    }
+    if (!form.bodyCopy.trim()) {
+      toast.error("Body copy is required.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const body = new FormData();
+      body.append("sendDate", form.sendDate);
+      body.append("requestorName", form.requestorName);
+      body.append("messageTitle", form.messageTitle);
+      body.append("messageName", form.messageName);
+      body.append("country", form.country);
+      body.append("language", form.language);
+      body.append("departmentBilled", form.departmentBilled);
+      body.append("sendList", form.sendList);
+      body.append("attributes", form.attributes);
+      body.append("bodyCopy", form.bodyCopy);
+      body.append("autoReplyMessage", form.autoReplyMessage);
+      body.append("imageHeadline", form.imageHeadline);
+      body.append("imageInstructions", form.imageInstructions);
+      body.append("imagePath", form.imagePath);
+      body.append("cta", form.cta);
+      body.append("linkTo", form.linkTo);
+      body.append("acceptedKeywords", form.acceptedKeywords);
+      body.append("internalNotes", form.internalNotes);
+      body.append("markets", JSON.stringify(form.markets.split(",").map((value) => value.trim()).filter(Boolean)));
+      body.append("cultures", JSON.stringify(form.cultures.split(",").map((value) => value.trim()).filter(Boolean)));
+      body.append("changeReason", form.changeReason);
+      Array.from(sendListFileRef.current?.files ?? []).forEach((file) =>
+        body.append("sendListFiles", file)
+      );
+
+      const response = await fetch(`/api/workRequest/${requestId}/whatsappRequest`, {
+        method: "PUT",
+        body,
+      });
+
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(
+          typeof result?.error === "string"
+            ? result.error
+            : "Unable to update MX WhatsApp request"
+        );
+      }
+
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+      setEditing(false);
+      if (sendListFileRef.current) sendListFileRef.current.value = "";
+      onUpdated();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update MX WhatsApp request.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold">{whatsapp.messageName}</div>
+          <div className="text-xs text-muted-foreground">
+            {whatsapp.messageTitle || "MX WhatsApp Request Form"}
+          </div>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2">
+          <WorkItemExportButtons requestId={requestId} entityType="whatsapp-request" entityId={whatsapp.id} />
+          <VersionButton open={versionsOpen} onToggle={() => setVersionsOpen((current) => !current)} />
+          <EditActions
+            editing={editing}
+            saving={saving}
+            onEdit={() => {
+              resetForm();
+              setEditing(true);
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        </div>
+      </div>
+
+      {versionsOpen && (
+        <WorkItemVersionPanel
+          requestId={requestId}
+          entityType="whatsapp-request"
+          entityId={whatsapp.id}
+          onReverted={onUpdated}
+          adoUpdatesEnabled={adoUpdatesEnabled}
+        />
+      )}
+
+      {editing && (
+        <div className="rounded-md border bg-background p-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Name of Message</span>
+              <Input value={form.messageName} onChange={(event) => setForm((current) => ({ ...current, messageName: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Send Date</span>
+              <Input type="date" value={form.sendDate} onChange={(event) => setForm((current) => ({ ...current, sendDate: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Requestor&apos;s Name</span>
+              <Input value={form.requestorName} onChange={(event) => setForm((current) => ({ ...current, requestorName: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Message Title (Internal)</span>
+              <Input value={form.messageTitle} onChange={(event) => setForm((current) => ({ ...current, messageTitle: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Country</span>
+              <Input value={form.country} onChange={(event) => setForm((current) => ({ ...current, country: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Language</span>
+              <Input value={form.language} onChange={(event) => setForm((current) => ({ ...current, language: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Department Billed</span>
+              <Input value={form.departmentBilled} onChange={(event) => setForm((current) => ({ ...current, departmentBilled: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Send List</span>
+              <Input list={WHATSAPP_SEND_LIST_DATALIST_ID} value={form.sendList} onChange={(event) => setForm((current) => ({ ...current, sendList: event.target.value }))} />
+              <datalist id={WHATSAPP_SEND_LIST_DATALIST_ID}>
+                {WHATSAPP_SEND_LIST_OPTIONS.map((option) => (
+                  <option key={option} value={option} />
+                ))}
+              </datalist>
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Markets</span>
+              <Input value={form.markets} onChange={(event) => setForm((current) => ({ ...current, markets: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Cultures</span>
+              <Input value={form.cultures} onChange={(event) => setForm((current) => ({ ...current, cultures: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Attributes</span>
+              <Input value={form.attributes} onChange={(event) => setForm((current) => ({ ...current, attributes: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Targeted Send List Upload</span>
+              <input
+                ref={sendListFileRef}
+                type="file"
+                multiple
+                accept=".csv,.xlsx,.xls,.doc,.docx,.pdf,.txt"
+                className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-muted/80 transition-colors"
+              />
+              <span className="mt-1.5 block text-xs text-muted-foreground">
+                Optional. Existing uploaded send-list documents stay attached; new files are added to this version.
+              </span>
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Body Copy</span>
+              <Textarea value={form.bodyCopy} onChange={(event) => setForm((current) => ({ ...current, bodyCopy: event.target.value }))} className="min-h-24" />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Auto-Reply Message</span>
+              <Textarea value={form.autoReplyMessage} onChange={(event) => setForm((current) => ({ ...current, autoReplyMessage: event.target.value }))} className="min-h-20" />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Image Headline</span>
+              <Input value={form.imageHeadline} onChange={(event) => setForm((current) => ({ ...current, imageHeadline: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Image Path</span>
+              <Input value={form.imagePath} onChange={(event) => setForm((current) => ({ ...current, imagePath: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Image Instructions</span>
+              <Textarea value={form.imageInstructions} onChange={(event) => setForm((current) => ({ ...current, imageInstructions: event.target.value }))} className="min-h-20" />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">CTA</span>
+              <Input value={form.cta} onChange={(event) => setForm((current) => ({ ...current, cta: event.target.value }))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Link To</span>
+              <Input value={form.linkTo} onChange={(event) => setForm((current) => ({ ...current, linkTo: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Accepted Keywords</span>
+              <Input value={form.acceptedKeywords} onChange={(event) => setForm((current) => ({ ...current, acceptedKeywords: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Internal Notes</span>
+              <Textarea value={form.internalNotes} onChange={(event) => setForm((current) => ({ ...current, internalNotes: event.target.value }))} className="min-h-20" />
+            </label>
+            <div className="sm:col-span-2">
+              <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
+            </div>
+            <div className="sm:col-span-2">
+              <Button type="button" className="bg-primaryCol text-white" disabled={saving} onClick={save}>
+                Save version
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3">
+        <DetailField label="Name of Message" value={whatsapp.messageName} />
+        {whatsapp.sendDate && <DetailField label="Send Date" value={formatDate(whatsapp.sendDate)} />}
+        {whatsapp.requestorName && <DetailField label="Requestor" value={whatsapp.requestorName} />}
+        {whatsapp.messageTitle && <DetailField label="Message Title" value={whatsapp.messageTitle} />}
+        {whatsapp.country && <DetailField label="Country" value={whatsapp.country} />}
+        {whatsapp.language && <DetailField label="Language" value={whatsapp.language} />}
+        {whatsapp.departmentBilled && <DetailField label="Department Billed" value={whatsapp.departmentBilled} />}
+        {whatsapp.sendList && <DetailField label="Send List" value={whatsapp.sendList} />}
+        {whatsapp.attributes && <DetailField label="Attributes" value={whatsapp.attributes} />}
+      </dl>
+
+      {(whatsapp.markets.length > 0 || whatsapp.cultures.length > 0) && (
+        <div className="grid grid-cols-2 gap-4 border-t pt-3">
+          {whatsapp.markets.length > 0 && (
+            <div>
+              <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Countries</dt>
+              <div className="flex flex-wrap gap-1">
+                {whatsapp.markets.map((m) => (
+                  <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                    <FlagLabel flag={getMarketFlag(m.market)}>{MARKET_LABELS[m.market] ?? m.market}</FlagLabel>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {whatsapp.cultures.length > 0 && (
+            <div>
+              <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Languages</dt>
+              <div className="flex flex-wrap gap-1">
+                {whatsapp.cultures.map((c) => (
+                  <span key={c.cultureCode} className="rounded-full bg-muted px-2 py-0.5 text-xs">
+                    {CULTURE_LABELS[c.cultureCode as CultureCode] ?? c.cultureCode}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="space-y-3 border-t pt-3">
+        <div>
+          <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Body Copy</dt>
+          <dd className="whitespace-pre-wrap text-sm leading-relaxed">{whatsapp.bodyCopy}</dd>
+        </div>
+        {whatsapp.autoReplyMessage && (
+          <div>
+            <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Auto-Reply Message</dt>
+            <dd className="whitespace-pre-wrap text-sm leading-relaxed">{whatsapp.autoReplyMessage}</dd>
+          </div>
+        )}
+        {(whatsapp.imageHeadline || whatsapp.imageInstructions || whatsapp.imagePath) && (
+          <div className="grid gap-3 rounded-md border bg-background p-3 sm:grid-cols-2">
+            {whatsapp.imageHeadline && <DetailField label="Image Headline" value={whatsapp.imageHeadline} />}
+            {whatsapp.imagePath && <DetailField label="Image Path" value={whatsapp.imagePath} />}
+            {whatsapp.imageInstructions && (
+              <div className="sm:col-span-2">
+                <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Image Instructions</dt>
+                <dd className="whitespace-pre-wrap text-sm leading-relaxed">{whatsapp.imageInstructions}</dd>
+              </div>
+            )}
+          </div>
+        )}
+        {(whatsapp.cta || whatsapp.linkTo || whatsapp.acceptedKeywords) && (
+          <div className="grid gap-3 rounded-md border bg-background p-3 sm:grid-cols-3">
+            {whatsapp.cta && <DetailField label="CTA" value={whatsapp.cta} />}
+            {whatsapp.linkTo && <DetailField label="Link To" value={whatsapp.linkTo} />}
+            {whatsapp.acceptedKeywords && <DetailField label="Accepted Keywords" value={whatsapp.acceptedKeywords} />}
+          </div>
+        )}
+        {whatsapp.internalNotes && (
+          <div>
+            <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Internal Notes</dt>
+            <dd className="whitespace-pre-wrap text-sm leading-relaxed">{whatsapp.internalNotes}</dd>
+          </div>
+        )}
+      </div>
+
+      {whatsapp.sendListAttachments.length > 0 && (
+        <div className="border-t pt-3">
+          <dt className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Targeted Send List Documents</dt>
+          <div className="flex flex-col gap-2">
+            {whatsapp.sendListAttachments.map((attachment) => (
+              <a
+                key={attachment.id}
+                href={`/api/workRequest/${requestId}/whatsappRequest/sendListAttachments/${attachment.id}/download`}
                 className="flex items-center justify-between gap-3 rounded-md border bg-background px-3 py-2 text-sm transition-colors hover:bg-muted"
               >
                 <span className="min-w-0">

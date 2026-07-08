@@ -68,7 +68,9 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { header: "Off Sale Messaging", key: "offSaleMessage", kind: "offSale", width: 18, help: "Choose from the dropdown." },
   { header: "Short Description (US)", key: "shortDescriptionenUS", kind: "field", width: 40, help: "Required. Short copy near the top of the page." },
   { header: "Short Description (Canada)", key: "shortDescriptionenCA", kind: "field", width: 40, help: "Only if different from the US copy." },
-  { header: "Long Description", key: "longDescription", kind: "field", width: 50, help: "Required. Full product description." },
+  { header: "Long Description", key: "longDescription", kind: "field", width: 50, help: "Required. Default full product description." },
+  { header: "Long Description (Canada)", key: "longDescriptionenCA", kind: "field", width: 50, help: "Only if different from the default long description." },
+  { header: "Long Description (Mexico)", key: "longDescriptionesMX", kind: "field", width: 50, help: "Only if different from the default long description." },
   { header: "PDP Requested for this SKU?", key: "isPdpRequested", kind: "boolean", width: 18, help: "Choose Yes if an enhanced PDP will be requested separately. Text Long Description is still required." },
 
   { header: "Savings (US)", key: "savingsAmountenUS", kind: "number", width: 12, help: "Discount amount, e.g. 5.00" },
@@ -245,6 +247,8 @@ function emptyFields(): OpenStockSKUFormData {
     productName: "",
     shortDescriptionenUS: "",
     longDescription: "",
+    longDescriptionenCA: "",
+    longDescriptionesMX: "",
     isPdpRequested: false,
   } as OpenStockSKUFormData;
 }

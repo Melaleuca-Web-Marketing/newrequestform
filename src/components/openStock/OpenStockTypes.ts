@@ -46,6 +46,8 @@ export const OpenStockSKUFormSchema = z.object({
   shortDescriptionenUS: z.string().min(1, "Short description is required"),
   shortDescriptionenCA: z.string().optional(),
   longDescription: z.string().min(1, "Text Long Description is required"),
+  longDescriptionenCA: z.string().optional(),
+  longDescriptionesMX: z.string().optional(),
   isPdpRequested: z.boolean().optional(),
   pdpWorkRequest: z.string().optional(),
   savingsAmountenUS: z.string().optional(),

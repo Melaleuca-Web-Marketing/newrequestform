@@ -8,6 +8,7 @@ export type DashboardDisplayStatus = WorkRequestSubmissionStatus | "PENDING_SYNC
 export const REQUEST_STATUS_LABELS: Record<DashboardDisplayStatus, string> = {
   DRAFT: "Draft",
   READY_TO_SUBMIT: "Ready",
+  DRAFT_SUBMITTED: "Draft submitted",
   SUBMITTING: "Submitting",
   PENDING_AUTOMATION: "Pending automation",
   PENDING_SYNC: "Pending sync",
@@ -19,6 +20,7 @@ export const REQUEST_STATUS_LABELS: Record<DashboardDisplayStatus, string> = {
 const REQUEST_STATUS_STYLES: Record<DashboardDisplayStatus, string> = {
   DRAFT: "border-muted-foreground/20 bg-muted/40 text-muted-foreground",
   READY_TO_SUBMIT: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
+  DRAFT_SUBMITTED: "border-blue-300 bg-blue-50 text-blue-700",
   SUBMITTING: "border-amber-500/25 bg-amber-50 text-amber-700",
   PENDING_AUTOMATION: "border-amber-500/25 bg-amber-50 text-amber-700",
   PENDING_SYNC: "border-amber-500/25 bg-amber-50 text-amber-800",

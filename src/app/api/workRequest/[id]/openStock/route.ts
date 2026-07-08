@@ -74,51 +74,63 @@ export async function POST(
     }
 
     const body = await request.json();
-    const { data, recommendedProducts = [], accessories = [] } = body ?? {};
+    const { data, recommendedProducts = [], accessories = [], mode } = body ?? {};
+    const formData = data ?? {};
+    const isDraft = mode === "draft";
 
-    if (!data?.skuNumber || !data?.productName || !Array.isArray(data?.cultures) || data.cultures.length === 0) {
+    if (
+      !isDraft &&
+      (!formData?.skuNumber ||
+        !formData?.productName ||
+        !Array.isArray(formData?.cultures) ||
+        formData.cultures.length === 0)
+    ) {
       return NextResponse.json(
         { message: "skuNumber, productName, and at least one culture are required" },
         { status: 400 }
       );
     }
 
-    const cultures: string[] = data.cultures;
+    const cultures: string[] = Array.isArray(formData?.cultures) ? formData.cultures : [];
 
     const cultureContexts = cultures.map((culture: string) => ({
       culture: culture as Culture,
-      productName: data.productName as string,
+      productName: (formData.productName as string | undefined) || "",
       shortDescription:
-        (data[`shortDescription${culture}`] as string | undefined) ||
-        (data.shortDescriptionenUS as string | undefined) ||
+        (formData[`shortDescription${culture}`] as string | undefined) ||
+        (formData.shortDescriptionenUS as string | undefined) ||
         null,
-      longDescription: (data.longDescription as string | undefined) || null,
-      savingsAmount: parseFloat(data[`savingsAmount${culture}`] as string) || 0,
-      onSaleDate: data[`onSaleDate${culture}`] ? new Date(data[`onSaleDate${culture}`] as string) : null,
-      offSaleDate: data[`offSaleDate${culture}`] ? new Date(data[`offSaleDate${culture}`] as string) : null,
-      unitOfMeasureValue: (data[`unitOfMeasureValue${culture}`] as string | undefined) || null,
-      unitOfMeasureTitle: (data[`unitOfMeasureTitle${culture}`] as string | undefined) || null,
+      longDescription:
+        (formData[`longDescription${culture}`] as string | undefined) ||
+        (formData.longDescription as string | undefined) ||
+        null,
+      savingsAmount: parseFloat(formData[`savingsAmount${culture}`] as string) || 0,
+      onSaleDate: formData[`onSaleDate${culture}`] ? new Date(formData[`onSaleDate${culture}`] as string) : null,
+      offSaleDate: formData[`offSaleDate${culture}`] ? new Date(formData[`offSaleDate${culture}`] as string) : null,
+      unitOfMeasureValue: (formData[`unitOfMeasureValue${culture}`] as string | undefined) || null,
+      unitOfMeasureTitle: (formData[`unitOfMeasureTitle${culture}`] as string | undefined) || null,
     }));
 
     const openStock = await prisma.$transaction(async (tx) => {
       const item = await tx.workRequestItem.create({ data: { workRequestId } });
       const created = await tx.openStock.create({
         data: {
-          sku: data.skuNumber as string,
-          stamp: (data.stamp as Stamp | undefined) || null,
-          offSaleMessage: (data.offSaleMessage as OffSaleMessage | undefined) || null,
-          isPdpRequested: Boolean(data.isPdpRequested),
-          pdpWorkRequest: (data.pdpWorkRequest as string | undefined) || null,
-          notes: (data.notes as string | undefined)?.trim() || null,
-          imageSkusUS: (data.imageSkusUS as string | undefined)?.trim() || null,
-          imageHeroPathUS: (data.imageHeroPathUS as string | undefined)?.trim() || null,
-          imageGlamourPathsUS: (data.imageGlamourPathsUS as string | undefined)?.trim() || null,
-          imageSkusCA: (data.imageSkusCA as string | undefined)?.trim() || null,
-          imageHeroPathCA: (data.imageHeroPathCA as string | undefined)?.trim() || null,
-          imageGlamourPathsCA: (data.imageGlamourPathsCA as string | undefined)?.trim() || null,
-          labelInfoUS: (data.labelInfoUS as string | undefined)?.trim() || null,
-          labelPackagingPathUS: (data.labelPackagingPathUS as string | undefined)?.trim() || null,
-          labelPackagingPathCA: (data.labelPackagingPathCA as string | undefined)?.trim() || null,
+          sku: (formData.skuNumber as string | undefined)?.trim() || "",
+          ...(isDraft ? { status: "DRAFT" } : {}),
+          stamp: (formData.stamp as Stamp | undefined) || null,
+          offSaleMessage: (formData.offSaleMessage as OffSaleMessage | undefined) || null,
+          isPdpRequested: Boolean(formData.isPdpRequested),
+          pdpWorkRequest: (formData.pdpWorkRequest as string | undefined) || null,
+          notes: (formData.notes as string | undefined)?.trim() || null,
+          imageSkusUS: (formData.imageSkusUS as string | undefined)?.trim() || null,
+          imageHeroPathUS: (formData.imageHeroPathUS as string | undefined)?.trim() || null,
+          imageGlamourPathsUS: (formData.imageGlamourPathsUS as string | undefined)?.trim() || null,
+          imageSkusCA: (formData.imageSkusCA as string | undefined)?.trim() || null,
+          imageHeroPathCA: (formData.imageHeroPathCA as string | undefined)?.trim() || null,
+          imageGlamourPathsCA: (formData.imageGlamourPathsCA as string | undefined)?.trim() || null,
+          labelInfoUS: (formData.labelInfoUS as string | undefined)?.trim() || null,
+          labelPackagingPathUS: (formData.labelPackagingPathUS as string | undefined)?.trim() || null,
+          labelPackagingPathCA: (formData.labelPackagingPathCA as string | undefined)?.trim() || null,
           workRequestItemId: item.id,
           content: { create: cultureContexts },
           recommendedProducts: {
@@ -147,7 +159,7 @@ export async function POST(
           entityType: "open-stock-sku",
           entityId: created.id,
           snapshot: created,
-          changeReason: "Initial Open Stock SKU",
+          changeReason: isDraft ? "Initial Open Stock SKU draft" : "Initial Open Stock SKU",
         },
         tx
       );
@@ -158,13 +170,16 @@ export async function POST(
           action: "work-item.created",
           entityType: "open-stock-sku",
           entityId: created.id,
-          title: "Open Stock SKU added",
-          description: String(data.skuNumber),
+          title: isDraft ? "Open Stock SKU draft saved" : "Open Stock SKU added",
+          description: isDraft
+            ? "Draft saved"
+            : String(formData.skuNumber),
           metadata: {
-            sku: data.skuNumber,
-            productName: data.productName,
+            sku: formData.skuNumber,
+            productName: formData.productName,
             cultures,
             version: revision.version,
+            draft: isDraft,
           },
         },
         tx

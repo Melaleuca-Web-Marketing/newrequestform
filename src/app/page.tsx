@@ -26,6 +26,9 @@ export default async function Home() {
       smsNotification: {
         select: { id: true },
       },
+      whatsappRequest: {
+        select: { id: true },
+      },
       activities: {
         orderBy: { createdAt: "desc" },
         take: 1,
@@ -46,6 +49,7 @@ export default async function Home() {
         promoUploads,
         emailRequest,
         smsNotification,
+        whatsappRequest,
         activities,
         ...workRequest
       } = request;
@@ -57,6 +61,7 @@ export default async function Home() {
         promoUploads: incrementalPromoUploadCount,
         emailRequests: emailRequest ? 1 : 0,
         smsNotifications: smsNotification ? 1 : 0,
+        whatsappRequests: whatsappRequest ? 1 : 0,
         generalWebRequests: _count.generalWebRequests,
         growUpdates: _count.growUpdates,
         total:
@@ -66,6 +71,7 @@ export default async function Home() {
           incrementalPromoUploadCount +
           (emailRequest ? 1 : 0) +
           (smsNotification ? 1 : 0) +
+          (whatsappRequest ? 1 : 0) +
           _count.generalWebRequests +
           _count.growUpdates,
       };
@@ -97,6 +103,7 @@ function formatItemSummary(counts: DashboardRequest["itemCounts"]) {
     counts.promoUploads > 0 && `${counts.promoUploads} Upload${counts.promoUploads === 1 ? "" : "s"}`,
     counts.emailRequests > 0 && `${counts.emailRequests} Email`,
     counts.smsNotifications > 0 && `${counts.smsNotifications} SMS`,
+    counts.whatsappRequests > 0 && `${counts.whatsappRequests} WhatsApp`,
     counts.generalWebRequests > 0 && `${counts.generalWebRequests} General Web`,
     counts.growUpdates > 0 && `${counts.growUpdates} GROW Update${counts.growUpdates === 1 ? "" : "s"}`,
   ].filter(Boolean);

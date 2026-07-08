@@ -28,6 +28,7 @@ const QUICK_DRAFT_WORK_ITEM_TYPES = new Set([
   "upload-promo",
   "email",
   "sms",
+  "whatsapp",
   "general-web",
   "grow",
 ]);

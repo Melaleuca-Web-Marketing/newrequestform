@@ -17,6 +17,7 @@ import PreviewPane, { type ProductForm } from "@/components/openStock/PreviewPan
 import OpenStockSKUForm, { type OpenStockSKUFormHandle } from "@/components/openStock/OpenStockSKUForm";
 import type { OpenStockSKUFormData } from "@/components/openStock/OpenStockTypes";
 import type { ImportPayload } from "@/lib/openStock/excelTemplate";
+import { decodeOpenStockList } from "@/lib/openStock/categoryFacets";
 import { AlertCircle, Loader2 } from "lucide-react";
 
 export default function NewOpenStock() {
@@ -263,6 +264,8 @@ type OpenStockDuplicateSource = {
   labelInfoUS?: string | null;
   labelPackagingPathUS?: string | null;
   labelPackagingPathCA?: string | null;
+  categorySuggestions?: string | null;
+  dietaryNeedFacets?: string | null;
   content?: DuplicateCulture[];
   recommendedProducts?: { recommendedSku?: string | null }[];
   accessories?: { accessorySku?: string | null }[];
@@ -337,5 +340,7 @@ function openStockToFormImport(
     accessories: (source.accessories ?? [])
       .map((item) => item.accessorySku?.trim())
       .filter(Boolean) as string[],
+    categorySuggestions: decodeOpenStockList(source.categorySuggestions),
+    dietaryNeedFacets: decodeOpenStockList(source.dietaryNeedFacets),
   };
 }

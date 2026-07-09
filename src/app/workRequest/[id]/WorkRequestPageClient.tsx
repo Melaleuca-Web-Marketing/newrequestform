@@ -415,6 +415,8 @@ type OpenStockVersionForm = {
   pdpWorkRequest: string;
   recommendedProducts: string;
   accessories: string;
+  categorySuggestions: string;
+  dietaryNeedFacets: string;
   imageSkusUS: string;
   imageHeroPathUS: string;
   imageGlamourPathsUS: string;
@@ -1148,7 +1150,7 @@ export default function WorkRequestPageClient({
                   </SelectContent>
                 </Select>
               </label>
-              <label className="block text-sm">
+              <div className="block text-sm">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Description
                 </span>
@@ -1158,7 +1160,7 @@ export default function WorkRequestPageClient({
                   placeholder="Add a description, formatting, links, or images for the ADO handoff..."
                   className="overflow-hidden"
                 />
-              </label>
+              </div>
               <ChangeReasonField
                 value={requestDetailsForm.changeReason}
                 onChange={(value) => setRequestDetailsForm((current) => ({ ...current, changeReason: value }))}
@@ -2816,6 +2818,8 @@ function OpenStockEditList({
     pdpWorkRequest: "",
     recommendedProducts: "",
     accessories: "",
+    categorySuggestions: "",
+    dietaryNeedFacets: "",
     imageSkusUS: "",
     imageHeroPathUS: "",
     imageGlamourPathsUS: "",
@@ -2840,6 +2844,8 @@ function OpenStockEditList({
       pdpWorkRequest: item.pdpWorkRequest ?? "",
       recommendedProducts: item.recommendedProducts.map((entry) => entry.recommendedSku).join(", "),
       accessories: item.accessories.map((entry) => entry.accessorySku).join(", "),
+      categorySuggestions: item.categorySuggestions ?? "",
+      dietaryNeedFacets: item.dietaryNeedFacets ?? "",
       imageSkusUS: item.imageSkusUS ?? "",
       imageHeroPathUS: item.imageHeroPathUS ?? "",
       imageGlamourPathsUS: item.imageGlamourPathsUS ?? "",
@@ -2917,6 +2923,8 @@ function OpenStockEditList({
           pdpWorkRequest: form.pdpWorkRequest,
           recommendedProducts: form.recommendedProducts.split(",").map((value) => value.trim()).filter(Boolean),
           accessories: form.accessories.split(",").map((value) => value.trim()).filter(Boolean),
+          categorySuggestions: form.categorySuggestions,
+          dietaryNeedFacets: form.dietaryNeedFacets,
           imageSkusUS: form.imageSkusUS,
           imageHeroPathUS: form.imageHeroPathUS,
           imageGlamourPathsUS: form.imageGlamourPathsUS,

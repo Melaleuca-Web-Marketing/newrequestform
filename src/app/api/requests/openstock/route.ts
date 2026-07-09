@@ -57,6 +57,12 @@ export async function POST(request: Request) {
           pdpWorkRequest: body.data.pdpWorkRequest || null,
           status: "NEW",
           notes: body.data.notes || "",
+          categorySuggestions: Array.isArray(body.categorySuggestions)
+            ? body.categorySuggestions.map((value: unknown) => String(value).trim()).filter(Boolean).join("\n") || null
+            : null,
+          dietaryNeedFacets: Array.isArray(body.dietaryNeedFacets)
+            ? body.dietaryNeedFacets.map((value: unknown) => String(value).trim()).filter(Boolean).join("\n") || null
+            : null,
           content: {
             create: cultureContext,
           },

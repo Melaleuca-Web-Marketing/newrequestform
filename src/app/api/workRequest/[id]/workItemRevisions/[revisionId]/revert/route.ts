@@ -105,6 +105,8 @@ export async function POST(
               isPdpRequested: snapshot.isPdpRequested === true,
               pdpWorkRequest: nullableText(snapshot.pdpWorkRequest),
               notes: nullableText(snapshot.notes),
+              categorySuggestions: nullableText(snapshot.categorySuggestions),
+              dietaryNeedFacets: nullableText(snapshot.dietaryNeedFacets),
               recommendedProducts: {
                 deleteMany: {},
                 create: list(snapshot.recommendedProducts)

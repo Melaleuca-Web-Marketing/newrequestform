@@ -187,6 +187,22 @@ export default async function OpenStockInfo({ params }: PageProps) {
                 />
               </div>
             </Card>
+
+            <Card className="px-5 py-5">
+              <SectionTitle icon={Tag} title="Categories & Facets" />
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <SkuList
+                  title="Suggested Categories"
+                  items={splitOpenStockList(skuData.categorySuggestions)}
+                  mono={false}
+                />
+                <SkuList
+                  title="Dietary Need"
+                  items={splitOpenStockList(skuData.dietaryNeedFacets)}
+                  mono={false}
+                />
+              </div>
+            </Card>
           </div>
 
           <aside className="space-y-5 xl:sticky xl:top-20 xl:self-start">
@@ -238,6 +254,11 @@ export default async function OpenStockInfo({ params }: PageProps) {
       </div>
     </main>
   );
+}
+
+function splitOpenStockList(value?: string | null) {
+  if (!value) return [];
+  return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
 }
 
 function SectionTitle({
@@ -363,15 +384,21 @@ function MarketContentCard({
   );
 }
 
-function SkuList({ title, items }: { title: string; items: string[] }) {
+function SkuList({ title, items, mono = true }: { title: string; items: string[]; mono?: boolean }) {
   return (
     <div className="rounded-lg border bg-muted/10 px-4 py-4">
       <div className="text-sm font-semibold">{title}</div>
       {items.length > 0 ? (
         <div className="mt-3 flex flex-wrap gap-2">
-          {items.map((sku) => (
-            <span key={sku} className="rounded-full border bg-background px-3 py-1 font-mono text-xs font-semibold">
-              {sku}
+          {items.map((item) => (
+            <span
+              key={item}
+              className={cn(
+                "rounded-full border bg-background px-3 py-1 text-xs font-semibold",
+                mono && "font-mono"
+              )}
+            >
+              {item}
             </span>
           ))}
         </div>

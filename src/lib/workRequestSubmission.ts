@@ -288,6 +288,12 @@ export function buildSubmissionPayload(
         })),
         accessories: sku.accessories.map((item) => item.accessorySku),
         recommendedProducts: sku.recommendedProducts.map((item) => item.recommendedSku),
+        categorySuggestions: sku.categorySuggestions
+          ? sku.categorySuggestions.split(/\r?\n/).filter(Boolean)
+          : [],
+        dietaryNeedFacets: sku.dietaryNeedFacets
+          ? sku.dietaryNeedFacets.split(/\r?\n/).filter(Boolean)
+          : [],
       },
     })),
     ...request.coupons.map((coupon) => ({

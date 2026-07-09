@@ -40,8 +40,12 @@ import {
 import { toTitleCase } from "@/lib/textUtils";
 import { DatePicker } from "@/components/ui/datepicker";
 import { COMMON_ACCESSORY_PRESETS } from "@/lib/openStock/accessoryPresets";
+import {
+  DIETARY_NEED_OPTIONS,
+  PRODUCT_CATEGORY_GROUPS,
+} from "@/lib/openStock/categoryFacets";
 import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
-import { AlertCircle, AlertTriangle, Check, Copy, Download, Loader2, Plus, Upload, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, ChevronDown, Copy, Download, Loader2, Plus, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import QaPanel from "./QaPanel";
 import LiveImportPanel from "./LiveImportPanel";
@@ -86,6 +90,7 @@ const SECTION_PREVIEW_FIELD: (string | null)[] = [
   "shortDescriptionenUS", // Descriptions
   "__pricingSection", // Savings & Availability → price block (pseudo-field, see PreviewPane)
   "recommendedProducts", // Related → carousel
+  null, // Categories & Facets — no preview element
   null, // Images — network paths have no preview element
   null, // Finalize — future QA checks
 ];
@@ -163,6 +168,12 @@ const STEPS: {
     label: "Related",
     subtitle: "Products shown alongside this SKU.",
     hint: "Recommended products appear in a carousel below the main product. Accessories appear in a separate panel. Type or paste SKU numbers and press Add or Enter to confirm.",
+    validateFields: [],
+  },
+  {
+    label: "Categories & Facets",
+    subtitle: "Optional category and filtering suggestions.",
+    hint: "Use this when you know where the product should appear in navigation or which product filters should apply. Leave it blank if you are unsure.",
     validateFields: [],
   },
   {
@@ -301,6 +312,193 @@ function SkuChipInput({
 }
 
 /* ── Per-market detail block ─────────────────────────────────────────────── */
+function MultiSelectCheckboxGroup({
+  values,
+  onChange,
+  options,
+  columns = 2,
+}: {
+  values: string[];
+  onChange: (next: string[]) => void;
+  options: readonly string[];
+  columns?: 1 | 2;
+}) {
+  function toggle(option: string, checked: boolean) {
+    onChange(
+      checked
+        ? [...values, option]
+        : values.filter((value) => value !== option)
+    );
+  }
+
+  return (
+    <div className={cn("grid gap-2", columns === 2 ? "sm:grid-cols-2" : "grid-cols-1")}>
+      {options.map((option) => {
+        const checked = values.includes(option);
+        return (
+          <label
+            key={option}
+            className={cn(
+              "flex items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors",
+              checked
+                ? "border-primaryCol bg-primaryCol/10 text-foreground"
+                : "border-border bg-background hover:bg-muted"
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={(event) => toggle(option, event.target.checked)}
+              className="h-4 w-4 rounded border-border accent-primaryCol"
+            />
+            <span>{option}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+function CategorySuggestionGroup({
+  values,
+  onChange,
+}: {
+  values: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(
+    () => new Set()
+  );
+
+  function toggle(option: string, checked: boolean) {
+    onChange(
+      checked
+        ? Array.from(new Set([...values, option]))
+        : values.filter((value) => value !== option)
+    );
+  }
+
+  function toggleExpanded(category: string) {
+    setExpandedCategories((current) => {
+      const next = new Set(current);
+      if (next.has(category)) next.delete(category);
+      else next.add(category);
+      return next;
+    });
+  }
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-2">
+      {PRODUCT_CATEGORY_GROUPS.map((group) => {
+        const parentChecked = values.includes(group.label);
+        const hasSubcategories = group.subcategories.length > 0;
+        const expanded = expandedCategories.has(group.label);
+        const selectedSubcategories = group.subcategories.filter((subcategory) =>
+          values.includes(`${group.label} > ${subcategory}`)
+        );
+        const selectedCount =
+          (parentChecked ? 1 : 0) + selectedSubcategories.length;
+
+        return (
+          <div
+            key={group.label}
+            className={cn(
+              "rounded-lg border bg-background p-3 transition-colors",
+              selectedCount > 0 && "border-primaryCol/60 bg-primaryCol/[0.03]"
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <label
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition-colors",
+                  parentChecked
+                    ? "bg-primaryCol/10 text-foreground"
+                    : "hover:bg-muted"
+                )}
+              >
+                <input
+                  type="checkbox"
+                  checked={parentChecked}
+                  onChange={(event) => toggle(group.label, event.target.checked)}
+                  className="h-4 w-4 rounded border-border accent-primaryCol"
+                />
+                <span className="truncate">{group.label}</span>
+                {selectedCount > 0 && (
+                  <span className="ml-auto shrink-0 rounded-full bg-primaryCol/10 px-2 py-0.5 text-[11px] font-medium text-primaryCol">
+                    {selectedCount} selected
+                  </span>
+                )}
+              </label>
+
+              {hasSubcategories && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-expanded={expanded}
+                  aria-label={`${expanded ? "Collapse" : "Expand"} ${group.label} subcategories`}
+                  className="h-8 w-8 shrink-0"
+                  onClick={() => toggleExpanded(group.label)}
+                >
+                  <ChevronDown
+                    className={cn(
+                      "h-4 w-4 transition-transform",
+                      expanded && "rotate-180"
+                    )}
+                  />
+                </Button>
+              )}
+            </div>
+
+            {hasSubcategories && !expanded && selectedSubcategories.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1 pl-8">
+                {selectedSubcategories.map((subcategory) => (
+                  <span
+                    key={subcategory}
+                    className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                  >
+                    {subcategory}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {hasSubcategories && expanded && (
+              <div className="mt-2 border-l pl-3">
+                <div className="grid gap-1.5">
+                  {group.subcategories.map((subcategory) => {
+                    const option = `${group.label} > ${subcategory}`;
+                    const checked = values.includes(option);
+                    return (
+                      <label
+                        key={option}
+                        className={cn(
+                          "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors",
+                          checked
+                            ? "bg-primaryCol/10 text-foreground"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(event) => toggle(option, event.target.checked)}
+                          className="h-4 w-4 rounded border-border accent-primaryCol"
+                        />
+                        <span>{subcategory}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function MarketDetailBlock({
   culture,
   control,
@@ -635,6 +833,9 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   const cultures = watch("cultures") || [];
   const [recommendedProducts, setRecommendedProducts] = useState<string[]>([]);
   const [accessories, setAccessories] = useState<string[]>([]);
+  const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
+  const [dietaryNeedFacets, setDietaryNeedFacets] = useState<string[]>([]);
+  const [categoriesFacetsExpanded, setCategoriesFacetsExpanded] = useState(false);
   const [accessoryPresetValue, setAccessoryPresetValue] = useState("");
   const [separateCAShortDescription, setSeparateCAShortDescription] = useState(false);
   const [separateMarketLongDescriptions, setSeparateMarketLongDescriptions] = useState(false);
@@ -686,7 +887,18 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     !isEditingExisting && existingSkus.has(skuNumber.trim().toUpperCase());
 
   const hasUnsavedChanges =
-    prefilledUnsaved || isDirty || recommendedProducts.length > 0 || accessories.length > 0;
+    prefilledUnsaved ||
+    isDirty ||
+    recommendedProducts.length > 0 ||
+    accessories.length > 0 ||
+    categorySuggestions.length > 0 ||
+    dietaryNeedFacets.length > 0;
+  const categoriesFacetsSelectionCount =
+    categorySuggestions.length + dietaryNeedFacets.length;
+  const categoriesFacetsSummary = [...categorySuggestions, ...dietaryNeedFacets];
+  const visibleCategoriesFacetsSummary = categoriesFacetsSummary.slice(0, 4);
+  const hiddenCategoriesFacetsSummaryCount =
+    categoriesFacetsSummary.length - visibleCategoriesFacetsSummary.length;
 
   useEffect(() => {
     onDirtyChange?.(hasUnsavedChanges);
@@ -793,6 +1005,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       pdpWorkRequest: data.pdpWorkRequest ?? "",
       recommendedProducts,
       accessories,
+      categorySuggestions: categorySuggestions.join("\n"),
+      dietaryNeedFacets: dietaryNeedFacets.join("\n"),
       imageSkusUS: data.imageSkusUS ?? "",
       imageHeroPathUS: data.imageHeroPathUS ?? "",
       imageGlamourPathsUS: data.imageGlamourPathsUS ?? "",
@@ -806,7 +1020,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       status: options.status,
       changeReason: options.changeReason,
     };
-  }, [accessories, recommendedProducts]);
+  }, [accessories, categorySuggestions, dietaryNeedFacets, recommendedProducts]);
 
   async function saveSku(data: OpenStockSKUFormData) {
     const addAnother = addAnotherRef.current;
@@ -830,7 +1044,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
                       ? "Open Stock SKU draft completed from SKU form"
                       : "Open Stock SKU updated from SKU form",
                 })
-              : { data, recommendedProducts, accessories }
+              : { data, recommendedProducts, accessories, categorySuggestions, dietaryNeedFacets }
           ),
         }
       );
@@ -886,6 +1100,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
                   data,
                   recommendedProducts,
                   accessories,
+                  categorySuggestions,
+                  dietaryNeedFacets,
                 }
           ),
         }
@@ -908,7 +1124,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     } finally {
       setSubmitting(false);
     }
-  }, [accessories, buildUpdatePayload, editingOpenStockId, getValues, recommendedProducts, router, workRequestId]);
+  }, [accessories, buildUpdatePayload, categorySuggestions, dietaryNeedFacets, editingOpenStockId, getValues, recommendedProducts, router, workRequestId]);
 
   useImperativeHandle(ref, () => ({ saveDraft }), [saveDraft]);
 
@@ -928,6 +1144,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     });
     setRecommendedProducts([]);
     setAccessories([]);
+    setCategorySuggestions([]);
+    setDietaryNeedFacets([]);
     setSeparateCAShortDescription(false);
     setSeparateMarketLongDescriptions(false);
     setSeparateCAImages(false);
@@ -956,11 +1174,15 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     fields: OpenStockSKUFormData;
     recommendedProducts?: string[];
     accessories?: string[];
+    categorySuggestions?: string[];
+    dietaryNeedFacets?: string[];
   }) {
     const f = payload.fields;
     reset(f);
     setRecommendedProducts(payload.recommendedProducts ?? []);
     setAccessories(payload.accessories ?? []);
+    setCategorySuggestions(payload.categorySuggestions ?? []);
+    setDietaryNeedFacets(payload.dietaryNeedFacets ?? []);
 
     // Derive the UI-only toggles from the imported values.
     const usShort = (f.shortDescriptionenUS ?? "").trim();
@@ -1198,7 +1420,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   // Auto-run QA once, the first time the Finalize section scrolls into view.
   const qaAutoRunRef = useRef(false);
   useEffect(() => {
-    const el = formRef.current?.querySelector<HTMLElement>('[data-fp-section="6"]');
+    const el = formRef.current?.querySelector<HTMLElement>('[data-fp-section="7"]');
     if (!el) return;
     const obs = new IntersectionObserver(
       (entries) => {
@@ -1709,9 +1931,81 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             </div>
           </div>
 
-        {/* Section 5 — Product Images */}
-        <div data-fp-section={5} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
-          <FormSectionHeader step={5} />
+        {/* Section 5 — Categories & Facets */}
+        <div data-fp-section={5} className="scroll-mt-4 rounded-xl border bg-background p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <FormSectionHeader step={5} />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Optional category placement and product facet suggestions.
+              </p>
+              {categoriesFacetsSelectionCount > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {visibleCategoriesFacetsSummary.map((value) => (
+                    <span
+                      key={value}
+                      className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                    >
+                      {value}
+                    </span>
+                  ))}
+                  {hiddenCategoriesFacetsSummaryCount > 0 && (
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      +{hiddenCategoriesFacetsSummaryCount} more
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0 gap-1.5"
+              aria-expanded={categoriesFacetsExpanded}
+              onClick={() => setCategoriesFacetsExpanded((expanded) => !expanded)}
+            >
+              {categoriesFacetsExpanded ? "Collapse" : "Expand"}
+              <ChevronDown
+                className={cn(
+                  "h-4 w-4 transition-transform",
+                  categoriesFacetsExpanded && "rotate-180"
+                )}
+              />
+            </Button>
+          </div>
+
+          {categoriesFacetsExpanded && (
+            <div className="mt-5 space-y-5">
+              <div data-field="categorySuggestions">
+                <FieldLabel optional>Suggested Categories</FieldLabel>
+                <p className="text-xs text-muted-foreground mb-3">
+                  Select one or more category placements if you know where this SKU should appear.
+                </p>
+                <CategorySuggestionGroup
+                  values={categorySuggestions}
+                  onChange={setCategorySuggestions}
+                />
+              </div>
+
+              <div data-field="dietaryNeedFacets" className="pt-4 border-t">
+                <FieldLabel optional>Product Facets: Dietary Need</FieldLabel>
+                <p className="text-xs text-muted-foreground mb-3">
+                  Select any Dietary Need filters that apply to this SKU.
+                </p>
+                <MultiSelectCheckboxGroup
+                  values={dietaryNeedFacets}
+                  onChange={setDietaryNeedFacets}
+                  options={DIETARY_NEED_OPTIONS}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Section 6 — Product Images */}
+        <div data-fp-section={6} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
+          <FormSectionHeader step={6} />
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-3">
                 <FieldLabel optional htmlFor="imageSkusUS">Product Images</FieldLabel>
@@ -1818,9 +2112,9 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             </div>
           </div>
 
-        {/* Section 6 — Finalize (QA checks) */}
-        <div data-fp-section={6} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
-          <FormSectionHeader step={6} />
+        {/* Section 7 — Finalize (QA checks) */}
+        <div data-fp-section={7} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
+          <FormSectionHeader step={7} />
           <div>
             <FieldLabel optional htmlFor="notes">Additional details</FieldLabel>
             <p className="text-xs text-muted-foreground mb-2">

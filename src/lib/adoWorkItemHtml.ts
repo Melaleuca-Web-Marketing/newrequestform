@@ -72,6 +72,8 @@ function renderOpenStockHtml(data: Record<string, unknown>) {
     ["PDP Build Request", data.pdpWorkRequest],
     ["Recommended SKUs", listText(data.recommendedProducts)],
     ["Accessory SKUs", listText(data.accessories)],
+    ["Suggested Categories", listText(data.categorySuggestions)],
+    ["Dietary Need Facets", listText(data.dietaryNeedFacets)],
     ["Notes", data.notes],
   ]);
 

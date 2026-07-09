@@ -79,5 +79,7 @@ export function parseLiveSku(raw: RawLiveSku): ImportPayload {
     fields,
     recommendedProducts: [],
     accessories: [],
+    categorySuggestions: [],
+    dietaryNeedFacets: [],
   };
 }

@@ -512,6 +512,8 @@ model OpenStock {
   OpenStockSKUHistory OpenStockHistory[]
   accessories         ProductAccessory[]
   recommendedProducts ProductRecommendation[]
+  categorySuggestions String?
+  dietaryNeedFacets   String?
 
   // Product Images — sourcing map & notes for designers (network file paths).
   // CA fields are filled out only when they differ from the US.

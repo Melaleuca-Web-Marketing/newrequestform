@@ -93,6 +93,8 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
 
   { header: "Recommended Products", key: "recommendedProducts", kind: "list", width: 24, help: "Enter a minimum of 12 product SKU numbers, comma-separated." },
   { header: "Accessories", key: "accessories", kind: "list", width: 24, help: "Comma-separated SKU numbers." },
+  { header: "Suggested Categories", key: "categorySuggestions", kind: "list", width: 34, help: "Optional. Comma-separated category or subcategory suggestions." },
+  { header: "Dietary Need Facets", key: "dietaryNeedFacets", kind: "list", width: 28, help: "Optional. Comma-separated Dietary Need values." },
 
   { header: "Image SKUs (US)", key: "imageSkusUS", kind: "field", width: 18, help: "SKUs featured in the image." },
   { header: "Hero Image Path (US)", key: "imageHeroPathUS", kind: "field", width: 50, help: "\\\\melaleuca.net\\… path." },
@@ -237,6 +239,8 @@ export interface ImportPayload {
   fields: OpenStockSKUFormData;
   recommendedProducts: string[];
   accessories: string[];
+  categorySuggestions: string[];
+  dietaryNeedFacets: string[];
 }
 
 /** A complete form-data object with every field defaulted to empty. */
@@ -264,6 +268,8 @@ export function rowToImportPayload(
   const fields = emptyFields();
   const recommendedProducts: string[] = [];
   const accessories: string[] = [];
+  const categorySuggestions: string[] = [];
+  const dietaryNeedFacets: string[] = [];
 
   const setField = (key: string, value: string) => {
     (fields as Record<string, unknown>)[key] = value;
@@ -331,10 +337,12 @@ export function rowToImportPayload(
           .filter(Boolean);
         if (col.key === "recommendedProducts") recommendedProducts.push(...items);
         else if (col.key === "accessories") accessories.push(...items);
+        else if (col.key === "categorySuggestions") categorySuggestions.push(...items);
+        else if (col.key === "dietaryNeedFacets") dietaryNeedFacets.push(...items);
         break;
       }
     }
   }
 
-  return { fields, recommendedProducts, accessories };
+  return { fields, recommendedProducts, accessories, categorySuggestions, dietaryNeedFacets };
 }

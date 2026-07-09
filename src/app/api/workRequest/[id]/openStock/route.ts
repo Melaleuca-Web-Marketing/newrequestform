@@ -74,7 +74,14 @@ export async function POST(
     }
 
     const body = await request.json();
-    const { data, recommendedProducts = [], accessories = [], mode } = body ?? {};
+    const {
+      data,
+      recommendedProducts = [],
+      accessories = [],
+      categorySuggestions = [],
+      dietaryNeedFacets = [],
+      mode,
+    } = body ?? {};
     const formData = data ?? {};
     const isDraft = mode === "draft";
 
@@ -122,6 +129,12 @@ export async function POST(
           isPdpRequested: Boolean(formData.isPdpRequested),
           pdpWorkRequest: (formData.pdpWorkRequest as string | undefined) || null,
           notes: (formData.notes as string | undefined)?.trim() || null,
+          categorySuggestions: Array.isArray(categorySuggestions)
+            ? categorySuggestions.map((value: unknown) => String(value).trim()).filter(Boolean).join("\n") || null
+            : null,
+          dietaryNeedFacets: Array.isArray(dietaryNeedFacets)
+            ? dietaryNeedFacets.map((value: unknown) => String(value).trim()).filter(Boolean).join("\n") || null
+            : null,
           imageSkusUS: (formData.imageSkusUS as string | undefined)?.trim() || null,
           imageHeroPathUS: (formData.imageHeroPathUS as string | undefined)?.trim() || null,
           imageGlamourPathsUS: (formData.imageGlamourPathsUS as string | undefined)?.trim() || null,

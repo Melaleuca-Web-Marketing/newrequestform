@@ -107,6 +107,8 @@ export async function PUT(
         typeof body?.isPdpRequested === "boolean" ? body.isPdpRequested : undefined;
       const pdpWorkRequest = cleanNullableText(body?.pdpWorkRequest);
       const imageSkusUS = cleanNullableText(body?.imageSkusUS);
+      const categorySuggestions = cleanNullableText(body?.categorySuggestions);
+      const dietaryNeedFacets = cleanNullableText(body?.dietaryNeedFacets);
       const imageHeroPathUS = cleanNullableText(body?.imageHeroPathUS);
       const imageGlamourPathsUS = cleanNullableText(body?.imageGlamourPathsUS);
       const imageSkusCA = cleanNullableText(body?.imageSkusCA);
@@ -133,6 +135,8 @@ export async function PUT(
             ? { status: status as SubmissionStatus, statusChangedAt: new Date() }
             : {}),
           ...(notes !== undefined ? { notes } : {}),
+          ...(categorySuggestions !== undefined ? { categorySuggestions } : {}),
+          ...(dietaryNeedFacets !== undefined ? { dietaryNeedFacets } : {}),
           ...(isPdpRequested !== undefined ? { isPdpRequested } : {}),
           ...(pdpWorkRequest !== undefined ? { pdpWorkRequest } : {}),
           ...(imageSkusUS !== undefined ? { imageSkusUS } : {}),

@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import prisma from "../../../../../../../../lib/prisma";
 import {
   buildOpenStockExcelExport,
-  buildOpenStockPdfExport,
   openStockExportFileName,
 } from "@/lib/openStock/export";
+import { buildOpenStockPdfExport } from "@/lib/openStock/pdfExport";
 
 export const runtime = "nodejs";
 

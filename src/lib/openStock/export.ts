@@ -83,6 +83,8 @@ function summaryRows({ item, currentVersion }: ExportContext) {
     ["PDP Requested", item.isPdpRequested ? "Yes" : "No"],
     ["PDP Work Request", item.pdpWorkRequest || ""],
     ["Notes", item.notes || ""],
+    ["Suggested Categories", item.categorySuggestions || ""],
+    ["Dietary Need Facets", item.dietaryNeedFacets || ""],
     ["US Image SKUs", item.imageSkusUS || ""],
     ["US Hero Image Path", item.imageHeroPathUS || ""],
     ["US Glamour Image Paths", item.imageGlamourPathsUS || ""],
@@ -296,6 +298,8 @@ function importTemplateValues(item: OpenStockExportRecord): Record<string, strin
     unitOfMeasureTitleesMX: mx?.unitOfMeasureTitle || "",
     recommendedProducts: item.recommendedProducts.map((entry) => entry.recommendedSku).join(", "),
     accessories: item.accessories.map((entry) => entry.accessorySku).join(", "),
+    categorySuggestions: item.categorySuggestions || "",
+    dietaryNeedFacets: item.dietaryNeedFacets || "",
     imageSkusUS: item.imageSkusUS || "",
     imageHeroPathUS: item.imageHeroPathUS || "",
     imageGlamourPathsUS: item.imageGlamourPathsUS || "",
@@ -378,6 +382,9 @@ function buildPdfLines(context: ExportContext) {
     text: `Recommended Products: ${item.recommendedProducts.map((entry) => entry.recommendedSku).join(", ") || "None"}`,
   });
   lines.push({ text: `Accessories: ${item.accessories.map((entry) => entry.accessorySku).join(", ") || "None"}` });
+  lines.push({ text: "Categories & Facets", bold: true, gap: true });
+  lines.push({ text: `Suggested Categories: ${item.categorySuggestions?.replace(/\r?\n/g, ", ") || "None"}` });
+  lines.push({ text: `Dietary Need Facets: ${item.dietaryNeedFacets?.replace(/\r?\n/g, ", ") || "None"}` });
   return lines;
 }
 

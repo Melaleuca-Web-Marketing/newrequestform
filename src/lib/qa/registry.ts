@@ -17,7 +17,13 @@ import {
   veryHighSavings,
   zeroSavings,
 } from "./checks/pricing";
-import { notInCatalog, recommendedMinimum, selfReference } from "./checks/relatedSkus";
+import {
+  accessoryMaximum,
+  notInCatalog,
+  recommendedMaximum,
+  recommendedMinimum,
+  selfReference,
+} from "./checks/relatedSkus";
 import {
   badExtension,
   mainSkuNotInImageList,
@@ -31,6 +37,7 @@ import {
   shortDescTooLong,
 } from "./checks/contentStyle";
 import { misspellings } from "./checks/spelling";
+import { globalProductSetup } from "./checks/skuSetup";
 
 /**
  * All QA checks. Array order is the tie-breaker for display order within a
@@ -42,6 +49,8 @@ export const ALL_CHECKS: QaCheck[] = [
   imagesMissing,
   savingsPerMarket,
   uomPairMismatch,
+  // External SKU setup
+  globalProductSetup,
   // Dates
   offSalePassed,
   endBeforeStart,
@@ -54,6 +63,8 @@ export const ALL_CHECKS: QaCheck[] = [
   zeroSavings,
   // Related SKUs
   recommendedMinimum,
+  recommendedMaximum,
+  accessoryMaximum,
   notInCatalog,
   selfReference,
   // Image / packaging paths

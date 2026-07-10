@@ -5,6 +5,7 @@ import {
   openStockExportFileName,
 } from "@/lib/openStock/export";
 import { buildOpenStockPdfExport } from "@/lib/openStock/pdfExport";
+import { canAccessWorkRequestId } from "@/lib/workRequestAccess.server";
 
 export const runtime = "nodejs";
 
@@ -20,6 +21,10 @@ export async function GET(
 
     if (!Number.isFinite(workRequestId) || !Number.isFinite(itemId)) {
       return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+    }
+
+    if (!(await canAccessWorkRequestId(workRequestId))) {
+      return NextResponse.json({ error: "Open Stock item not found" }, { status: 404 });
     }
 
     const item = await prisma.openStock.findFirst({

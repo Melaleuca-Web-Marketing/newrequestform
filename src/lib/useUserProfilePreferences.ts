@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   DEFAULT_USER_PROFILE,
   sanitizeUserProfile,
+  USER_PROFILE_EMAIL_COOKIE,
   USER_PROFILE_STORAGE_KEY,
   USER_PROFILE_UPDATED_EVENT,
   type UserProfilePreferences,
@@ -25,8 +26,20 @@ function parseProfileSnapshot(snapshot: string) {
   }
 }
 
+function writeProfileCookie(profile: UserProfilePreferences) {
+  const email = profile.email.trim().toLowerCase();
+
+  if (!email) {
+    document.cookie = `${USER_PROFILE_EMAIL_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+    return;
+  }
+
+  document.cookie = `${USER_PROFILE_EMAIL_COOKIE}=${encodeURIComponent(email)}; Path=/; Max-Age=31536000; SameSite=Lax`;
+}
+
 function writeStoredProfile(profile: UserProfilePreferences) {
   window.localStorage.setItem(USER_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  writeProfileCookie(profile);
   window.dispatchEvent(new CustomEvent(USER_PROFILE_UPDATED_EVENT, { detail: profile }));
 }
 
@@ -69,6 +82,10 @@ export function useUserProfilePreferences() {
     },
     [profile]
   );
+
+  useEffect(() => {
+    writeProfileCookie(profile);
+  }, [profile]);
 
   return { loaded: true, profile, setProfile, updateProfile };
 }

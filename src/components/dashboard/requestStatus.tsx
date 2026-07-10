@@ -2,6 +2,11 @@
 
 import type { WorkRequestSubmissionStatus } from "@prisma/client";
 import { cn } from "@/lib/utils";
+import {
+  REQUEST_LIFECYCLE_LABELS,
+  REQUEST_LIFECYCLE_STYLES,
+} from "@/lib/statusLifecycle";
+import type { RequestLifecycleStatus } from "@prisma/client";
 
 export type DashboardDisplayStatus = WorkRequestSubmissionStatus | "PENDING_SYNC";
 
@@ -45,6 +50,26 @@ export function RequestStatusBadge({
       )}
     >
       {REQUEST_STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+export function RequestLifecycleStatusBadge({
+  status,
+  className,
+}: {
+  status: RequestLifecycleStatus;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold",
+        REQUEST_LIFECYCLE_STYLES[status],
+        className
+      )}
+    >
+      {REQUEST_LIFECYCLE_LABELS[status]}
     </span>
   );
 }

@@ -37,6 +37,16 @@ const SEVERITY_META: Record<
   },
 };
 
+const SKU_SETUP_CHECK_PREFIX = "skuSetup.";
+
+function isSkuSetupFinding(finding: QaFinding) {
+  return finding.checkId.startsWith(SKU_SETUP_CHECK_PREFIX);
+}
+
+function isPassFinding(finding: QaFinding) {
+  return finding.outcome === "pass";
+}
+
 function summaryLine(result: QaResult): string {
   if (result.passed && result.warningCount === 0 && result.infoCount === 0) {
     return "All checks passed.";
@@ -82,6 +92,225 @@ function FindingRow({
   );
 }
 
+function PassRow({ finding }: { finding: QaFinding }) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-md border border-primaryCol/20 bg-primaryCol/5 px-3 py-2.5">
+      <Check className="mt-0.5 h-4 w-4 shrink-0 text-primaryCol" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm">{finding.message}</p>
+        {finding.detail && (
+          <p className="mt-0.5 text-xs text-muted-foreground break-words">{finding.detail}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type SkuSetupPassSummaryItem = {
+  kind: "Web" | "Pricing" | "Points" | "Setup";
+  detail: string;
+};
+
+type SkuSetupPassSummaryGroup = {
+  market: string;
+  items: SkuSetupPassSummaryItem[];
+};
+
+function passKindFromMessage(message: string): SkuSetupPassSummaryItem["kind"] {
+  if (message.includes("Web availability")) return "Web";
+  if (message.includes("pricing")) return "Pricing";
+  if (message.includes("points")) return "Points";
+  return "Setup";
+}
+
+function passMarketFromMessage(message: string, kind: SkuSetupPassSummaryItem["kind"]) {
+  const marker =
+    kind === "Web"
+      ? " Web availability"
+      : kind === "Pricing"
+        ? " pricing"
+        : kind === "Points"
+          ? " points"
+          : " setup";
+  const markerIndex = message.indexOf(marker);
+  return markerIndex > 0 ? message.slice(0, markerIndex) : "Selected market";
+}
+
+function compactPassDetail(detail: string | undefined, kind: SkuSetupPassSummaryItem["kind"]) {
+  if (!detail) return "";
+
+  const marker =
+    kind === "Web"
+      ? "Unexpired Web rows: "
+      : kind === "Pricing"
+        ? "Unexpired pricing rows: "
+        : kind === "Points"
+          ? "Unexpired points rows: "
+          : "";
+
+  if (!marker) return detail.replace(/\.$/, "");
+
+  const [, compactDetail] = detail.split(marker);
+  return (compactDetail || detail).replace(/\.$/, "");
+}
+
+function summarizeSkuSetupPasses(findings: QaFinding[]): SkuSetupPassSummaryGroup[] {
+  const groups = new Map<string, SkuSetupPassSummaryItem[]>();
+
+  findings.forEach((finding) => {
+    const kind = passKindFromMessage(finding.message);
+    const market = passMarketFromMessage(finding.message, kind);
+    const items = groups.get(market) ?? [];
+    items.push({
+      kind,
+      detail: compactPassDetail(finding.detail, kind),
+    });
+    groups.set(market, items);
+  });
+
+  const sortOrder: Record<SkuSetupPassSummaryItem["kind"], number> = {
+    Web: 0,
+    Pricing: 1,
+    Points: 2,
+    Setup: 3,
+  };
+
+  return Array.from(groups.entries()).map(([market, items]) => ({
+    market,
+    items: items.sort((a, b) => sortOrder[a.kind] - sortOrder[b.kind]),
+  }));
+}
+
+function SkuSetupPassSummary({ findings }: { findings: QaFinding[] }) {
+  const groups = summarizeSkuSetupPasses(findings);
+
+  return (
+    <div className="rounded-md border border-primaryCol/20 bg-primaryCol/5 px-3 py-2.5">
+      <div className="flex items-start gap-2.5">
+        <Check className="mt-0.5 h-4 w-4 shrink-0 text-primaryCol" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium">SKU setup validation passed.</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Web availability, pricing, and points are active for the selected markets.
+          </p>
+        </div>
+      </div>
+      <div className="mt-2 grid gap-2 md:grid-cols-2">
+        {groups.map((group) => (
+          <div
+            key={group.market}
+            className="rounded-md border border-primaryCol/10 bg-background/80 px-3 py-2"
+          >
+            <p className="text-xs font-semibold text-foreground">{group.market}</p>
+            <div className="mt-1 space-y-0.5">
+              {group.items.map((item) => (
+                <div
+                  key={`${group.market}-${item.kind}`}
+                  className="flex gap-2 text-xs text-muted-foreground"
+                >
+                  <span className="w-12 shrink-0 font-medium text-foreground">{item.kind}</span>
+                  <span className="min-w-0 break-words">{item.detail}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FindingGroup({
+  severity,
+  findings,
+  onGoToStep,
+}: {
+  severity: QaSeverity;
+  findings: QaFinding[];
+  onGoToStep: (step: number) => void;
+}) {
+  const meta = SEVERITY_META[severity];
+  const Icon = meta.icon;
+
+  return (
+    <div className="space-y-2">
+      <div className={cn("flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide", meta.text)}>
+        <Icon className="h-3.5 w-3.5" />
+        {meta.label} ({findings.length})
+      </div>
+      <div className="space-y-1.5">
+        {findings.map((finding, i) => (
+          <FindingRow
+            key={`${finding.checkId}-${i}`}
+            finding={finding}
+            onGoToStep={onGoToStep}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SkuSetupValidationSection({
+  findings,
+  onGoToStep,
+}: {
+  findings: QaFinding[];
+  onGoToStep: (step: number) => void;
+}) {
+  const issueFindings = findings.filter((finding) => !isPassFinding(finding));
+  const passFindings = findings.filter(isPassFinding);
+  const hasIssues = issueFindings.length > 0;
+  const hasPasses = passFindings.length > 0;
+  const Icon = hasIssues ? AlertTriangle : hasPasses ? Check : Info;
+
+  return (
+    <div className="space-y-2">
+      <div
+        className={cn(
+          "flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide",
+          hasIssues
+            ? "text-amber-600 dark:text-amber-500"
+            : hasPasses
+              ? "text-primaryCol"
+              : "text-muted-foreground"
+        )}
+      >
+        <Icon className="h-3.5 w-3.5" />
+        SKU setup validation
+      </div>
+      <div className="space-y-1.5">
+        {hasIssues ? (
+          <>
+            {issueFindings.map((finding, i) => (
+              <FindingRow
+                key={`${finding.checkId}-${i}`}
+                finding={{ ...finding, severity: "warning" }}
+                onGoToStep={onGoToStep}
+              />
+            ))}
+            {passFindings.map((finding, i) => (
+              <PassRow key={`${finding.checkId}-pass-${i}`} finding={finding} />
+            ))}
+          </>
+        ) : hasPasses ? (
+          <SkuSetupPassSummary findings={passFindings} />
+        ) : (
+          <div className="flex items-start gap-2.5 rounded-md border bg-muted/20 px-3 py-2.5">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm">SKU setup validation did not run.</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Enter a SKU number and re-run quality checks to validate ProductService setup.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function QaPanel({
   result,
   running,
@@ -93,11 +322,12 @@ export default function QaPanel({
   onRerun: () => void;
   onGoToStep: (step: number) => void;
 }) {
-  const groups: QaSeverity[] = ["error", "warning", "info"];
+  const skuSetupFindings = result?.findings.filter(isSkuSetupFinding) ?? [];
+  const nonSkuSetupFindings =
+    result?.findings.filter((finding) => !isSkuSetupFinding(finding) && !isPassFinding(finding)) ?? [];
 
   return (
     <div className="space-y-4">
-      {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           {result?.passed && !running ? (
@@ -109,10 +339,10 @@ export default function QaPanel({
             <p className="text-sm font-semibold">Quality checks</p>
             <p className="text-xs text-muted-foreground">
               {running
-                ? "Running quality checks…"
+                ? "Running quality checks..."
                 : result
-                ? summaryLine(result)
-                : "Not run yet."}
+                  ? summaryLine(result)
+                  : "Not run yet."}
             </p>
           </div>
         </div>
@@ -129,49 +359,43 @@ export default function QaPanel({
         </Button>
       </div>
 
-      {/* Running with no prior result */}
       {running && !result && (
         <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-10 text-center">
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">Running quality checks…</p>
+          <p className="text-sm text-muted-foreground">Running quality checks...</p>
         </div>
       )}
 
-      {/* All clear */}
-      {result && !running && result.findings.length === 0 && (
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-10 text-center">
-          <Check className="h-6 w-6 text-primaryCol" />
-          <p className="text-sm font-medium">All checks passed</p>
-          <p className="max-w-md text-sm text-muted-foreground">
-            No issues found. Click Save SKU to add it to the work request.
-          </p>
-        </div>
-      )}
-
-      {/* Grouped findings */}
-      {result && result.findings.length > 0 && (
+      {result && !running && (
         <div className="space-y-4">
-          {groups.map((severity) => {
-            const items = result.findings.filter((f) => f.severity === severity);
+          {(["error"] as QaSeverity[]).map((severity) => {
+            const items = nonSkuSetupFindings.filter((f) => f.severity === severity);
             if (!items.length) return null;
-            const meta = SEVERITY_META[severity];
-            const Icon = meta.icon;
             return (
-              <div key={severity} className="space-y-2">
-                <div className={cn("flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide", meta.text)}>
-                  <Icon className="h-3.5 w-3.5" />
-                  {meta.label} ({items.length})
-                </div>
-                <div className="space-y-1.5">
-                  {items.map((finding, i) => (
-                    <FindingRow
-                      key={`${finding.checkId}-${i}`}
-                      finding={finding}
-                      onGoToStep={onGoToStep}
-                    />
-                  ))}
-                </div>
-              </div>
+              <FindingGroup
+                key={severity}
+                severity={severity}
+                findings={items}
+                onGoToStep={onGoToStep}
+              />
+            );
+          })}
+
+          <SkuSetupValidationSection
+            findings={skuSetupFindings}
+            onGoToStep={onGoToStep}
+          />
+
+          {(["warning", "info"] as QaSeverity[]).map((severity) => {
+            const items = nonSkuSetupFindings.filter((f) => f.severity === severity);
+            if (!items.length) return null;
+            return (
+              <FindingGroup
+                key={severity}
+                severity={severity}
+                findings={items}
+                onGoToStep={onGoToStep}
+              />
             );
           })}
         </div>

@@ -10,7 +10,7 @@ const PLACEHOLDER_PATTERNS: RegExp[] = [
   /\[insert[^\]]*\]/i,
 ];
 
-const SHORT_DESC_MAX = 300;
+const SHORT_DESC_MAX = 180;
 
 interface TextField {
   key: string;

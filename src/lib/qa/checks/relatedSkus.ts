@@ -3,6 +3,8 @@ import type { QaCheck } from "../types";
 import { normalizeSku } from "./helpers";
 
 const MIN_RECOMMENDED_SKUS = 12;
+const MAX_RECOMMENDED_SKUS = 20;
+const MAX_ACCESSORY_SKUS = 3;
 
 /** Recommended products should include enough SKUs to fill the PDP carousel. */
 export const recommendedMinimum: QaCheck = {
@@ -25,7 +27,49 @@ export const recommendedMinimum: QaCheck = {
   },
 };
 
-/** Recommended/accessory SKU not found in the catalog index → warning. */
+/** Recommended products should stay within a practical carousel length. */
+export const recommendedMaximum: QaCheck = {
+  id: "relatedSkus.recommendedMaximum",
+  run: (ctx) => {
+    const recommended = Array.from(
+      new Set(ctx.recommendedProducts.map(normalizeSku).filter(Boolean))
+    );
+    if (recommended.length <= MAX_RECOMMENDED_SKUS) return [];
+
+    return [
+      {
+        checkId: "relatedSkus.recommendedMaximum",
+        severity: "warning",
+        message: `Recommended Products has more than ${MAX_RECOMMENDED_SKUS} SKUs.`,
+        detail: `Recommended soft max is ${MAX_RECOMMENDED_SKUS}. Current count: ${recommended.length}.`,
+        stepIndex: QA_STEP.Related,
+      },
+    ];
+  },
+};
+
+/** Accessories should stay short enough to be useful in the PDP panel. */
+export const accessoryMaximum: QaCheck = {
+  id: "relatedSkus.accessoryMaximum",
+  run: (ctx) => {
+    const accessories = Array.from(
+      new Set(ctx.accessories.map(normalizeSku).filter(Boolean))
+    );
+    if (accessories.length <= MAX_ACCESSORY_SKUS) return [];
+
+    return [
+      {
+        checkId: "relatedSkus.accessoryMaximum",
+        severity: "warning",
+        message: `Accessories has more than ${MAX_ACCESSORY_SKUS} SKUs.`,
+        detail: `Recommended soft max is ${MAX_ACCESSORY_SKUS}. Current count: ${accessories.length}.`,
+        stepIndex: QA_STEP.Related,
+      },
+    ];
+  },
+};
+
+/** Recommended/accessory SKU not found in the catalog index. */
 export const notInCatalog: QaCheck = {
   id: "relatedSkus.notInCatalog",
   run: async (ctx) => {

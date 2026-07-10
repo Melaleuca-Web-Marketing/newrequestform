@@ -50,6 +50,24 @@ enum AdoSyncStatus {
   FAILED
 }
 
+enum RequestLifecycleStatus {
+  NEW
+  IN_PROGRESS
+  READY
+  BLOCKED
+  CLOSED
+  REMOVED
+}
+
+enum WorkItemLifecycleStatus {
+  DRAFT
+  NEW
+  ACTIVE
+  BLOCKED
+  CLOSED
+  REMOVED
+}
+
 enum Country {
   ALL_COUNTRIES
   ALL_COUNTRIES_EXCLUDING_CHINA
@@ -120,6 +138,7 @@ model WorkRequest {
   title              String?
   requesterName      String?
   requesterEmail     String?
+  requesterEmailNormalized String?
   businessContact    String?
   country            String?
   department         String?
@@ -141,6 +160,9 @@ model WorkRequest {
   adoState           String?
   adoStateReason     String?
   adoStateUpdatedAt  DateTime?
+  requestStatus      RequestLifecycleStatus     @default(NEW)
+  requestStatusReason String?
+  requestStatusChangedAt DateTime?
   workRequestItems   WorkRequestItem[]
   coupons            Coupon[]
   promoUploads       PromotionUpload[]
@@ -152,9 +174,43 @@ model WorkRequest {
   activities         WorkRequestActivity[]
   revisions          WorkItemRevision[]
   revisionSyncs      WorkRequestRevisionSync[]
+  contacts           WorkRequestContact[]
+  workItemStatuses   WorkItemStatus[]
 
   @@index([dueDate])
   @@index([submissionStatus])
+  @@index([requesterEmailNormalized])
+  @@index([requestStatus])
+}
+
+model WorkRequestContact {
+  id            Int         @id @default(autoincrement())
+  workRequestId Int
+  workRequest   WorkRequest @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  name          String?
+  email         String
+  createdAt     DateTime    @default(now())
+
+  @@unique([workRequestId, email])
+  @@index([email])
+  @@index([workRequestId])
+}
+
+model FeedbackSubmission {
+  id                    Int      @id @default(autoincrement())
+  createdAt             DateTime @default(now())
+  submitterName         String?
+  submitterEmail        String?
+  message               String
+  pageUrl               String?
+  userAgent             String?
+  screenshotFileName    String?
+  screenshotMimeType    String?
+  screenshotSizeBytes   Int?
+  screenshotStoragePath String?
+
+  @@index([createdAt])
+  @@index([submitterEmail])
 }
 
 model WorkRequestActivity {
@@ -196,6 +252,23 @@ model WorkItemRevision {
 }
 
 // ── Coupon / Promo ────────────────────────────────────────────────
+
+model WorkItemStatus {
+  id              Int                     @id @default(autoincrement())
+  workRequestId   Int
+  workRequest     WorkRequest             @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  entityType      String
+  entityId        String
+  status          WorkItemLifecycleStatus @default(NEW)
+  statusReason    String?
+  statusChangedAt DateTime?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  @@unique([entityType, entityId])
+  @@index([workRequestId, status])
+  @@index([entityType, entityId])
+}
 
 model WorkRequestRevisionSync {
   id                 Int              @id @default(autoincrement())

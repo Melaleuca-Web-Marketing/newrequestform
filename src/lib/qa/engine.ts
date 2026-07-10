@@ -7,6 +7,10 @@ const SEVERITY_ORDER: Record<QaSeverity, number> = {
   info: 2,
 };
 
+function isCountedFinding(finding: QaFinding) {
+  return finding.outcome !== "pass";
+}
+
 /**
  * Run every registered QA check over the context. Sync and async checks are
  * normalized via `await`; each check is isolated so a thrown error, a rejected
@@ -45,9 +49,10 @@ export async function runQaChecks(ctx: QaContext): Promise<QaResult> {
     })
     .map((entry) => entry.finding);
 
-  const errorCount = findings.filter((f) => f.severity === "error").length;
-  const warningCount = findings.filter((f) => f.severity === "warning").length;
-  const infoCount = findings.filter((f) => f.severity === "info").length;
+  const countedFindings = findings.filter(isCountedFinding);
+  const errorCount = countedFindings.filter((f) => f.severity === "error").length;
+  const warningCount = countedFindings.filter((f) => f.severity === "warning").length;
+  const infoCount = countedFindings.filter((f) => f.severity === "info").length;
 
   return {
     findings,

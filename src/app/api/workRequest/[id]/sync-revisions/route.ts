@@ -13,6 +13,7 @@ import {
   markRevisionsSynced,
   markRevisionsSyncing,
 } from "@/lib/workRequestRevisionSync";
+import { canAccessWorkRequestId } from "@/lib/workRequestAccess.server";
 
 export async function GET(
   _request: Request,
@@ -23,6 +24,10 @@ export async function GET(
 
   if (!Number.isInteger(workRequestId) || workRequestId <= 0) {
     return NextResponse.json({ error: "Invalid work request id" }, { status: 400 });
+  }
+
+  if (!(await canAccessWorkRequestId(workRequestId))) {
+    return NextResponse.json({ error: "Work request not found" }, { status: 404 });
   }
 
   const summary = await getRevisionSyncSummary(workRequestId);
@@ -38,6 +43,10 @@ export async function POST(
 
   if (!Number.isInteger(workRequestId) || workRequestId <= 0) {
     return NextResponse.json({ error: "Invalid work request id" }, { status: 400 });
+  }
+
+  if (!(await canAccessWorkRequestId(workRequestId))) {
+    return NextResponse.json({ error: "Work request not found" }, { status: 404 });
   }
 
   const workRequest = await prisma.workRequest.findUnique({

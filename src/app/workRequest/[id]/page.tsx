@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import type { Prisma } from "@prisma/client";
 import prisma from "../../../../lib/prisma";
 import WorkRequestPageClient, {
   type WorkRequestPageInitialData,
@@ -9,6 +10,8 @@ import {
   getSubmissionReadiness,
   loadWorkRequestForSubmission,
 } from "@/lib/workRequestSubmission";
+import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
+import { canAccessWorkRequest } from "@/lib/workRequestAccess";
 import { getWorkRequestActivities } from "@/lib/workRequestActivity";
 import { getRevisionSyncSummary } from "@/lib/workRequestRevisionSync";
 
@@ -18,10 +21,12 @@ type PageProps = {
 
 export const dynamic = "force-dynamic";
 
+type WorkRequestWithContacts = Prisma.WorkRequestGetPayload<{
+  include: { contacts: true };
+}>;
+
 function serializeWorkRequest(
-  request: NonNullable<
-    Awaited<ReturnType<typeof prisma.workRequest.findUnique>>
-  >
+  request: WorkRequestWithContacts
 ): WorkRequestPageInitialData["request"] {
   return {
     ...request,
@@ -31,6 +36,11 @@ function serializeWorkRequest(
     draftSubmittedAt: request.draftSubmittedAt?.toISOString() ?? null,
     submittedAt: request.submittedAt?.toISOString() ?? null,
     adoStateUpdatedAt: request.adoStateUpdatedAt?.toISOString() ?? null,
+    requestStatusChangedAt: request.requestStatusChangedAt?.toISOString() ?? null,
+    contacts: request.contacts.map((contact) => ({
+      ...contact,
+      createdAt: contact.createdAt.toISOString(),
+    })),
   };
 }
 
@@ -42,9 +52,23 @@ export default async function WorkRequestPage({ params }: PageProps) {
     notFound();
   }
 
-  const requestPromise = prisma.workRequest.findUnique({
+  const currentAccess = await getCurrentRequestAccess();
+  const request = await prisma.workRequest.findUnique({
     where: { id: workRequestId },
+    include: { contacts: true },
   });
+
+  if (
+    !request ||
+    !canAccessWorkRequest(
+      request,
+      currentAccess.email,
+      currentAccess.canViewAllRequests
+    )
+  ) {
+    notFound();
+  }
+
   const submissionRequestPromise = loadWorkRequestForSubmission(workRequestId);
   const activitiesPromise = getWorkRequestActivities(workRequestId).then((activities) =>
     activities.map((activity) => ({
@@ -53,6 +77,19 @@ export default async function WorkRequestPage({ params }: PageProps) {
     }))
   );
   const revisionSyncSummaryPromise = getRevisionSyncSummary(workRequestId);
+  const workItemStatusesPromise = prisma.workItemStatus
+    .findMany({
+      where: { workRequestId },
+      orderBy: { updatedAt: "desc" },
+    })
+    .then((statuses) =>
+      statuses.map((status) => ({
+        ...status,
+        createdAt: status.createdAt.toISOString(),
+        updatedAt: status.updatedAt.toISOString(),
+        statusChangedAt: status.statusChangedAt?.toISOString() ?? null,
+      }))
+    );
 
   const skusPromise = prisma.openStock
     .findMany({
@@ -229,7 +266,6 @@ export default async function WorkRequestPage({ params }: PageProps) {
     );
 
   const [
-    request,
     submissionRequest,
     skus,
     coupons,
@@ -241,9 +277,9 @@ export default async function WorkRequestPage({ params }: PageProps) {
     whatsappRequest,
     activities,
     revisionSyncSummary,
+    workItemStatuses,
   ] =
     await Promise.all([
-      requestPromise,
       submissionRequestPromise,
       skusPromise,
       couponsPromise,
@@ -255,11 +291,8 @@ export default async function WorkRequestPage({ params }: PageProps) {
       whatsappRequestPromise,
       activitiesPromise,
       revisionSyncSummaryPromise,
+      workItemStatusesPromise,
     ]);
-
-  if (!request) {
-    notFound();
-  }
 
   if (!submissionRequest) {
     notFound();
@@ -284,6 +317,8 @@ export default async function WorkRequestPage({ params }: PageProps) {
           request.submissionStatus,
           submissionReadiness
         ),
+        canManageStatuses: currentAccess.canViewAllRequests,
+        workItemStatuses,
         activities,
         revisionSyncSummary,
       }}

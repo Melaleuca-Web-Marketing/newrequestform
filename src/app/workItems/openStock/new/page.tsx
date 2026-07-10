@@ -49,6 +49,11 @@ function NewOpenStockContent() {
   const formRef = useRef<OpenStockSKUFormHandle>(null);
 
   useEffect(() => {
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, []);
+
+  useEffect(() => {
     if (!sourceId) return;
 
     let cancelled = false;
@@ -133,7 +138,7 @@ function NewOpenStockContent() {
   );
 
   return (
-    <main className="mx-auto grid min-h-[calc(100vh-57px)] gap-6 px-4 py-4 lg:grid-cols-[minmax(0,1fr)_minmax(360px,1fr)]">
+    <main className="mx-auto grid min-h-[calc(100vh-57px)] items-start gap-6 px-4 py-4 lg:grid-cols-[minmax(0,1fr)_minmax(360px,1fr)]">
       {/* Left column — wizard */}
       <div className="flex min-w-0 flex-col">
         <div className="mb-5 flex flex-col gap-3 shrink-0 sm:flex-row sm:items-center sm:justify-between">

@@ -20,6 +20,7 @@ export type DashboardLastActivity = {
 } | null;
 
 export type DashboardRequest = WorkRequest & {
+  contacts: Array<{ email: string }>;
   itemCounts: DashboardWorkItemCounts;
   itemSummary: string;
   lastActivity: DashboardLastActivity;

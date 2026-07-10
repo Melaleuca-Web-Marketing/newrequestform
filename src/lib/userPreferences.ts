@@ -1,5 +1,6 @@
 export const USER_PROFILE_STORAGE_KEY = "melaleuca-request-form:user-profile:v1";
 export const USER_PROFILE_UPDATED_EVENT = "melaleuca-request-form:user-profile-updated";
+export const USER_PROFILE_EMAIL_COOKIE = "melaleuca_request_profile_email";
 
 export const WORK_ITEM_TYPE_IDS = [
   "open-stock-sku",

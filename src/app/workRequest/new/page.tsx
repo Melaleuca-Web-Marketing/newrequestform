@@ -10,14 +10,18 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import RichTextEditor from "@/components/ui/rich-text-editor";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -39,11 +43,23 @@ import { FlagLabel } from "@/components/ui/flag-label";
 import { getWorkRequestCountryFlag } from "@/lib/flags";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import {
+  getVisibleWorkItemTypeIds,
+  type DepartmentId,
+  type WorkItemTypeId,
+} from "@/lib/userPreferences";
+import {
   DEFAULT_WORK_REQUEST_DEPARTMENT,
   WORK_REQUEST_COUNTRIES,
   WORK_REQUEST_DEPARTMENTS,
   WORK_REQUEST_CHANNELS,
+  type WorkRequestDepartment,
 } from "@/lib/workRequestMetadata";
+import {
+  getWorkItemRequestType,
+  WORK_ITEM_REQUEST_CATEGORIES,
+  WORK_ITEM_REQUEST_TYPE_BY_ID,
+  type WorkItemRequestTypeDefinition,
+} from "@/lib/workItemRequestTypes";
 
 // ── Steps sidebar ─────────────────────────────────────────────────
 
@@ -72,6 +88,26 @@ const TIPS = [
   { icon: CalendarDays, text: "A go-live date if the request is time-sensitive" },
   { icon: Package, text: "Product details ready for Step 2" },
 ];
+
+function profileDepartmentToWorkRequestDepartment(
+  department: DepartmentId | ""
+): WorkRequestDepartment {
+  switch (department) {
+    case "web-marketing":
+      return "Web Marketing";
+    case "operations":
+      return "Operations";
+    case "admin":
+      return "Administrative";
+    case "product-marketing":
+    case "promotions":
+    case "email-marketing":
+    case "creative":
+      return "Marketing";
+    default:
+      return DEFAULT_WORK_REQUEST_DEPARTMENT;
+  }
+}
 
 function ProcessSidebar() {
   return (
@@ -158,6 +194,31 @@ function ProcessSidebar() {
 export default function NewWorkRequest() {
   const router = useRouter();
   const { loaded: profileLoaded, profile } = useUserProfilePreferences();
+  const [queryWorkItemTypeId, setQueryWorkItemTypeId] = useState<string | null>(
+    null
+  );
+  const selectedQueryType = getWorkItemRequestType(queryWorkItemTypeId);
+  const visibleWorkItemTypeIds = useMemo(
+    () => getVisibleWorkItemTypeIds(profile.department),
+    [profile.department]
+  );
+  const selectedInitialWorkItemType =
+    selectedQueryType && visibleWorkItemTypeIds.includes(selectedQueryType.id)
+      ? selectedQueryType
+      : null;
+  const firstWorkItemCategories = useMemo(
+    () =>
+      WORK_ITEM_REQUEST_CATEGORIES.map((category) => ({
+        ...category,
+        types: category.itemIds
+          .map((id) => WORK_ITEM_REQUEST_TYPE_BY_ID.get(id))
+          .filter(
+            (type): type is WorkItemRequestTypeDefinition =>
+              type !== undefined && visibleWorkItemTypeIds.includes(type.id)
+          ),
+      })).filter((category) => category.types.length > 0),
+    [visibleWorkItemTypeIds]
+  );
 
   const {
     register,
@@ -169,15 +230,23 @@ export default function NewWorkRequest() {
     formState: { errors },
   } = useForm<WorkRequestFormData>({
     defaultValues: {
+      requestedWorkItemType: selectedInitialWorkItemType?.id ?? "",
       country: "",
-      department: DEFAULT_WORK_REQUEST_DEPARTMENT,
-      channel: "",
+      department: profileDepartmentToWorkRequestDepartment(profile.department),
+      channel: selectedInitialWorkItemType?.channel ?? "",
+      customerContacts: "",
       mandatoryDate: "",
       notes: "",
     },
   });
 
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setQueryWorkItemTypeId(
+      new URLSearchParams(window.location.search).get("workItemType")
+    );
+  }, []);
 
   useEffect(() => {
     if (!profileLoaded) return;
@@ -190,15 +259,78 @@ export default function NewWorkRequest() {
       setValue("requesterEmail", profile.email);
     }
 
-    if (!getValues("department")) {
-      setValue("department", DEFAULT_WORK_REQUEST_DEPARTMENT);
+    const profileDepartment = profileDepartmentToWorkRequestDepartment(
+      profile.department
+    );
+
+    if (
+      !getValues("department") ||
+      getValues("department") === DEFAULT_WORK_REQUEST_DEPARTMENT
+    ) {
+      setValue("department", profileDepartment, {
+        shouldDirty: false,
+        shouldValidate: true,
+      });
     }
-  }, [getValues, profile.email, profile.name, profileLoaded, setValue]);
+
+    const currentWorkItemType = getValues("requestedWorkItemType");
+    const currentWorkItemIsVisible =
+      !currentWorkItemType ||
+      visibleWorkItemTypeIds.includes(currentWorkItemType as WorkItemTypeId);
+
+    if (!currentWorkItemIsVisible) {
+      setValue("requestedWorkItemType", "", {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+      setValue("channel", "", { shouldDirty: true, shouldValidate: true });
+    } else if (selectedInitialWorkItemType && !currentWorkItemType) {
+      setValue("requestedWorkItemType", selectedInitialWorkItemType.id, {
+        shouldDirty: false,
+        shouldValidate: true,
+      });
+      setValue("channel", selectedInitialWorkItemType.channel, {
+        shouldDirty: false,
+        shouldValidate: true,
+      });
+    }
+  }, [
+    getValues,
+    profile.department,
+    profile.email,
+    profile.name,
+    profileLoaded,
+    selectedInitialWorkItemType,
+    setValue,
+    visibleWorkItemTypeIds,
+  ]);
+
+  function handleFirstWorkItemChange(value: string) {
+    const workItemType = getWorkItemRequestType(value);
+
+    setValue("requestedWorkItemType", value, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+
+    if (workItemType) {
+      setValue("channel", workItemType.channel, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+  }
 
   const onSubmit: SubmitHandler<WorkRequestFormData> = async (data) => {
     setSaving(true);
 
     try {
+      const firstWorkItemType = getWorkItemRequestType(data.requestedWorkItemType);
+
+      if (!firstWorkItemType) {
+        throw new Error("A first work item type is required");
+      }
+
       const response = await fetch("/api/workRequest", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -214,7 +346,7 @@ export default function NewWorkRequest() {
         throw new Error("Request created without an id");
       }
 
-      router.push(`/workRequest/${createdRequest.id}`);
+      router.push(firstWorkItemType.href(String(createdRequest.id)));
     } catch (error) {
       console.error("Create work request failed", error);
       toast.error("Unable to create work request. Please try again.");
@@ -242,6 +374,54 @@ export default function NewWorkRequest() {
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <Field className="md:col-span-2">
+                    <FieldLabel htmlFor="requestedWorkItemType">
+                      First Work Item *
+                    </FieldLabel>
+                    <Select
+                      name="requestedWorkItemType"
+                      value={watch("requestedWorkItemType") || ""}
+                      onValueChange={handleFirstWorkItemChange}
+                    >
+                      <SelectTrigger id="requestedWorkItemType" className="w-full">
+                        <SelectValue placeholder="Choose the first work item..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {firstWorkItemCategories.map((category, categoryIndex) => (
+                          <Fragment key={category.label}>
+                            {categoryIndex > 0 && <SelectSeparator />}
+                            <SelectGroup>
+                              <SelectLabel className="font-semibold uppercase tracking-wide">
+                                {category.label}
+                              </SelectLabel>
+                              {category.types.map((type) => (
+                                <SelectItem key={type.id} value={type.id}>
+                                  {type.label}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </Fragment>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <input
+                      type="hidden"
+                      {...register("requestedWorkItemType", {
+                        required: "Choose the first work item for this request",
+                      })}
+                    />
+                    <FieldDescription>
+                      This starts the request with the selected work item and
+                      sets the default channel.
+                    </FieldDescription>
+                    <FieldError
+                      errors={
+                        errors.requestedWorkItemType
+                          ? [errors.requestedWorkItemType]
+                          : undefined
+                      }
+                    />
+                  </Field>
                   <Field>
                     <FieldLabel htmlFor="title">Request Title *</FieldLabel>
                     <Input
@@ -291,6 +471,20 @@ export default function NewWorkRequest() {
                           : undefined
                       }
                     />
+                  </Field>
+                  <Field className="md:col-span-2">
+                    <FieldLabel htmlFor="customerContacts">
+                      Shared Contacts
+                    </FieldLabel>
+                    <Textarea
+                      id="customerContacts"
+                      placeholder="one.person@melaleuca.com&#10;Jane Doe <jane.doe@melaleuca.com>"
+                      rows={3}
+                      {...register("customerContacts")}
+                    />
+                    <FieldDescription>
+                      Optional. Add one email per line for people who should also be able to view and update this request.
+                    </FieldDescription>
                   </Field>
                 </div>
 
@@ -447,7 +641,7 @@ export default function NewWorkRequest() {
                         <p>Saving...</p>
                       </>
                     ) : (
-                      <p>Continue to Step 2 →</p>
+                      <p>Create request and add work item</p>
                     )}
                   </Button>
                   <Button type="button" variant="outline" className="sm:w-auto" asChild>

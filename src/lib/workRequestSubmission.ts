@@ -134,6 +134,9 @@ export async function loadWorkRequestForSubmission(workRequestId: number) {
           sendListAttachments: { orderBy: { uploadedAt: "desc" } },
         },
       },
+      contacts: {
+        orderBy: { createdAt: "asc" },
+      },
     },
   });
 }
@@ -515,6 +518,7 @@ export function buildSubmissionPayload(
       requestId: request.id,
       requesterName: request.requesterName,
       requesterEmail: request.requesterEmail,
+      sharedContacts: request.contacts,
       dueDate: adoDueDate,
       sourceUrl,
       notesHtml,
@@ -633,6 +637,7 @@ function buildAdoDescriptionHtml({
   requestId,
   requesterName,
   requesterEmail,
+  sharedContacts,
   dueDate,
   sourceUrl,
   notesHtml,
@@ -641,6 +646,10 @@ function buildAdoDescriptionHtml({
   requestId: number;
   requesterName: string | null;
   requesterEmail: string | null;
+  sharedContacts: Array<{
+    name: string | null;
+    email: string;
+  }>;
   dueDate: string | null;
   sourceUrl: string;
   notesHtml: string;
@@ -649,9 +658,16 @@ function buildAdoDescriptionHtml({
   const requester = [requesterName, requesterEmail ? `&lt;${escapeHtml(requesterEmail)}&gt;` : null]
     .filter(Boolean)
     .join(" ");
+  const sharedContactText = sharedContacts
+    .map((contact) => formatContact(contact.name, contact.email))
+    .filter(Boolean)
+    .join("; ");
 
   return [
     `<p><strong>Requester:</strong> ${requester || "Not provided"}</p>`,
+    sharedContactText
+      ? `<p><strong>Shared Contacts:</strong> ${sharedContactText}</p>`
+      : "",
     dueDate ? `<p><strong>Due date:</strong> ${escapeHtml(dueDate)}</p>` : "",
     `<p><strong>Source request:</strong> <a href="${escapeHtml(sourceUrl)}">Open request in app</a></p>`,
     `<p><strong>Request ID:</strong> ${requestId}</p>`,
@@ -660,6 +676,15 @@ function buildAdoDescriptionHtml({
   ]
     .filter(Boolean)
     .join("");
+}
+
+function formatContact(name: string | null, email: string) {
+  const cleanName = name?.trim();
+  const cleanEmail = email.trim();
+
+  if (cleanName && cleanEmail) return `${escapeHtml(cleanName)} &lt;${escapeHtml(cleanEmail)}&gt;`;
+  if (cleanEmail) return escapeHtml(cleanEmail);
+  return "";
 }
 
 function escapeHtml(value: string) {

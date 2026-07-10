@@ -5,6 +5,7 @@ import { formatDate } from "@/lib/dateUtils";
 import { GROW_UPDATE_CENTER_SECTIONS, findSlot } from "@/lib/grow/slotTemplate";
 import { richTextToPlainText } from "@/lib/richText";
 import { formatPrice, toTitleCase } from "@/lib/textUtils";
+import { canAccessWorkRequestId } from "@/lib/workRequestAccess.server";
 import {
   buildWorkItemExcelExport,
   buildWorkItemPdfExport,
@@ -458,6 +459,10 @@ export async function GET(
 
     if (!Number.isFinite(workRequestId) || !Number.isFinite(itemId)) {
       return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+    }
+
+    if (!(await canAccessWorkRequestId(workRequestId))) {
+      return NextResponse.json({ error: "Work item not found" }, { status: 404 });
     }
 
     const document = await buildDocument(workRequestId, entityType, itemId);

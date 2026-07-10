@@ -51,7 +51,7 @@ import QaPanel from "./QaPanel";
 import LiveImportPanel from "./LiveImportPanel";
 import { buildQaContext } from "@/lib/qa/context";
 import { runQaChecks } from "@/lib/qa/engine";
-import type { QaResult, QaCatalogRow, QaSpellField } from "@/lib/qa/types";
+import type { QaResult, QaCatalogRow, QaSkuSetupResult, QaSpellField } from "@/lib/qa/types";
 import type { ImportPayload } from "@/lib/openStock/excelTemplate";
 import {
   addMonths,
@@ -191,6 +191,10 @@ const STEPS: {
 ];
 
 /* ── Small helpers ───────────────────────────────────────────────────────── */
+const SHORT_DESCRIPTION_SOFT_LIMIT = 180;
+const RECOMMENDED_PRODUCTS_SOFT_MAX = 20;
+const ACCESSORIES_SOFT_MAX = 3;
+
 function FieldLabel({
   children,
   optional,
@@ -207,6 +211,31 @@ function FieldLabel({
         <span className="ml-1.5 text-xs font-normal text-muted-foreground">(optional)</span>
       )}
     </label>
+  );
+}
+
+function SoftLimitCounter({
+  count,
+  limit,
+  unit,
+}: {
+  count: number;
+  limit: number;
+  unit: string;
+}) {
+  const overLimit = count > limit;
+
+  return (
+    <span
+      className={cn(
+        "rounded-full px-2 py-0.5 text-[11px] font-medium",
+        overLimit
+          ? "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+          : "bg-muted text-muted-foreground"
+      )}
+    >
+      {count}/{limit} {unit}
+    </span>
   );
 }
 
@@ -882,6 +911,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   }, [workRequestId]);
 
   const skuNumber = watch("skuNumber") ?? "";
+  const shortDescriptionenUS = watch("shortDescriptionenUS") ?? "";
+  const shortDescriptionenCA = watch("shortDescriptionenCA") ?? "";
   const isEditingExisting = Boolean(editingOpenStockId);
   const isDuplicateSku =
     !isEditingExisting && existingSkus.has(skuNumber.trim().toUpperCase());
@@ -1400,6 +1431,14 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             .then((r) => (r.ok ? r.json() : { results: {} }))
             .then((json) => json.results ?? {})
             .catch(() => ({})),
+        checkSkuSetup: (sku, cultures): Promise<QaSkuSetupResult | null> =>
+          fetch("/api/qa/sku-setup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sku, cultures, workRequestId }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
       });
       const result = await runQaChecks(ctx);
       setQaResult(result);
@@ -1415,6 +1454,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     ongoingByCulture,
     separateCAShortDescription,
     separateCAImages,
+    workRequestId,
   ]);
 
   // Auto-run QA once, the first time the Finalize section scrolls into view.
@@ -1694,7 +1734,14 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
           <FormSectionHeader step={2} />
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <FieldLabel htmlFor="shortDescriptionenUS">Short Description</FieldLabel>
+                <div className="flex flex-wrap items-center gap-2">
+                  <FieldLabel htmlFor="shortDescriptionenUS">Short Description</FieldLabel>
+                  <SoftLimitCounter
+                    count={shortDescriptionenUS.length}
+                    limit={SHORT_DESCRIPTION_SOFT_LIMIT}
+                    unit="chars"
+                  />
+                </div>
                 {bothUSandCA && (
                   <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
                     <Switch
@@ -1727,7 +1774,14 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
 
               {separateCAShortDescription && bothUSandCA && (
                 <div className="mt-3">
-                  <p className="text-xs font-medium text-muted-foreground mb-1">Canada</p>
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-medium text-muted-foreground">Canada</p>
+                    <SoftLimitCounter
+                      count={shortDescriptionenCA.length}
+                      limit={SHORT_DESCRIPTION_SOFT_LIMIT}
+                      unit="chars"
+                    />
+                  </div>
                   <Textarea
                     id="shortDescriptionenCA"
                     className="min-h-20 text-sm"
@@ -1889,9 +1943,16 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
         <div data-fp-section={4} className="scroll-mt-4 space-y-5 rounded-xl border bg-background p-5">
           <FormSectionHeader step={4} />
             <div data-field="recommendedProducts">
-              <FieldLabel htmlFor="recommendedProducts">Recommended Products</FieldLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <FieldLabel htmlFor="recommendedProducts">Recommended Products</FieldLabel>
+                <SoftLimitCounter
+                  count={recommendedProducts.length}
+                  limit={RECOMMENDED_PRODUCTS_SOFT_MAX}
+                  unit="SKUs"
+                />
+              </div>
               <p className="text-xs text-muted-foreground mb-2">
-                Enter a minimum of 12 product SKU numbers.
+                Enter a minimum of 12 product SKU numbers. Recommended soft max is 20.
               </p>
               <SkuChipInput
                 id="recommendedProducts"
@@ -1901,9 +1962,16 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
               />
             </div>
             <div data-field="accessories" className="pt-4 border-t">
-              <FieldLabel optional htmlFor="accessories">Accessories</FieldLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <FieldLabel optional htmlFor="accessories">Accessories</FieldLabel>
+                <SoftLimitCounter
+                  count={accessories.length}
+                  limit={ACCESSORIES_SOFT_MAX}
+                  unit="SKUs"
+                />
+              </div>
               <p className="text-xs text-muted-foreground mb-2">
-                Add-on products shown in the accessories panel on the PDP.
+                Add-on products shown in the accessories panel on the PDP. Recommended soft max is 3.
               </p>
               <div className="mb-3">
                 <Select

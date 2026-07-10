@@ -4,7 +4,10 @@ import { formatDate } from "@/lib/dateUtils";
 import { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
 import { ArrowRight, ArrowUpDown, Clock3 } from "lucide-react";
-import { RequestStatusBadge } from "./requestStatus";
+import {
+  REQUEST_STATUS_LABELS,
+  RequestLifecycleStatusBadge,
+} from "./requestStatus";
 import type { DashboardRequest } from "./types";
 
 function SortableHeader({
@@ -128,11 +131,14 @@ export const columns: ColumnDef<DashboardRequest>[] = [
     },
   },
   {
-    accessorKey: "displayStatus",
+    accessorKey: "requestStatus",
     header: "Status",
     cell: ({ row }) => (
       <div className="flex flex-col items-start gap-1.5">
-        <RequestStatusBadge status={row.original.displayStatus} />
+        <RequestLifecycleStatusBadge status={row.original.requestStatus} />
+        <span className="text-xs text-muted-foreground">
+          ADO: {REQUEST_STATUS_LABELS[row.original.displayStatus]}
+        </span>
         {row.original.pendingSyncCount > 0 && (
           <span className="text-xs text-amber-700">
             {row.original.pendingSyncCount} pending update{row.original.pendingSyncCount === 1 ? "" : "s"}

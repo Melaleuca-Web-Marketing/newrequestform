@@ -3,6 +3,13 @@ import { NextResponse } from "next/server";
 import { createWorkItemRevision, normalizeRevisionReason } from "@/lib/workItemRevisions";
 import { logWorkRequestActivity } from "@/lib/workRequestActivity";
 import { sanitizeRichTextHtml } from "@/lib/richText";
+import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
+import {
+  canAccessWorkRequest,
+  normalizeAccessEmail,
+  parseWorkRequestContacts,
+  type WorkRequestContactInput,
+} from "@/lib/workRequestAccess";
 import { DEFAULT_WORK_REQUEST_DEPARTMENT } from "@/lib/workRequestMetadata";
 
 type UpdateWorkRequestPayload = {
@@ -15,6 +22,7 @@ type UpdateWorkRequestPayload = {
   dueDate?: string | null;
   notes?: string | null;
   changeReason?: string | null;
+  customerContacts?: string | WorkRequestContactInput[] | null;
 };
 
 function cleanNullableString(value: unknown) {
@@ -36,6 +44,13 @@ function serializeWorkRequest(workRequest: {
   dueDate: Date | null;
   draftSubmittedAt: Date | null;
   submittedAt: Date | null;
+  contacts?: Array<{
+    id: number;
+    workRequestId: number;
+    name: string | null;
+    email: string;
+    createdAt: Date;
+  }>;
   [key: string]: unknown;
 }) {
   return {
@@ -45,6 +60,10 @@ function serializeWorkRequest(workRequest: {
     dueDate: workRequest.dueDate?.toISOString() ?? null,
     draftSubmittedAt: workRequest.draftSubmittedAt?.toISOString() ?? null,
     submittedAt: workRequest.submittedAt?.toISOString() ?? null,
+    contacts: workRequest.contacts?.map((contact) => ({
+      ...contact,
+      createdAt: contact.createdAt.toISOString(),
+    })) ?? [],
   };
 }
 
@@ -63,15 +82,24 @@ export async function GET(
       );
     }
 
+    const currentAccess = await getCurrentRequestAccess();
     const workRequest = await prisma.workRequest.findUnique({
       where: { id: parsedId },
+      include: { contacts: true },
     });
 
-    if (!workRequest) {
+    if (
+      !workRequest ||
+      !canAccessWorkRequest(
+        workRequest,
+        currentAccess.email,
+        currentAccess.canViewAllRequests
+      )
+    ) {
       return NextResponse.json({ message: "Not Found" }, { status: 404 });
     }
 
-    return NextResponse.json(workRequest, { status: 200 });
+    return NextResponse.json(serializeWorkRequest(workRequest), { status: 200 });
   } catch (error) {
     console.error("Failed to fetch work request", error);
     return NextResponse.json(
@@ -99,6 +127,10 @@ export async function PUT(
     const body = (await request.json()) as UpdateWorkRequestPayload;
     const requesterName = cleanNullableString(body.requesterName);
     const requesterEmail = cleanNullableString(body.requesterEmail);
+    const requesterEmailNormalized = normalizeAccessEmail(requesterEmail);
+    const customerContacts = parseWorkRequestContacts(body.customerContacts).filter(
+      (contact) => contact.email !== requesterEmailNormalized
+    );
     const country = cleanNullableString(body.country);
     const department = cleanNullableString(body.department) ?? DEFAULT_WORK_REQUEST_DEPARTMENT;
     const channel = cleanNullableString(body.channel);
@@ -112,13 +144,22 @@ export async function PUT(
     }
 
     const changeReason = normalizeRevisionReason(body.changeReason);
+    const currentAccess = await getCurrentRequestAccess();
 
     const updated = await prisma.$transaction(async (tx) => {
       const existing = await tx.workRequest.findUnique({
         where: { id: parsedId },
+        include: { contacts: true },
       });
 
       if (!existing) return null;
+      if (
+        !canAccessWorkRequest(
+          existing,
+          currentAccess.email,
+          currentAccess.canViewAllRequests
+        )
+      ) return null;
 
       const next = await tx.workRequest.update({
         where: { id: parsedId },
@@ -126,12 +167,32 @@ export async function PUT(
           title: cleanNullableString(body.title),
           requesterName,
           requesterEmail,
+          requesterEmailNormalized,
           country,
           department,
           channel,
           dueDate: parseNullableDate(body.dueDate),
           notes: notesHtml || null,
         },
+        include: { contacts: true },
+      });
+
+      await tx.workRequestContact.deleteMany({ where: { workRequestId: parsedId } });
+      await Promise.all(
+        customerContacts.map((contact) =>
+          tx.workRequestContact.create({
+            data: {
+              workRequestId: parsedId,
+              name: contact.name || null,
+              email: contact.email,
+            },
+          })
+        )
+      );
+
+      const nextWithContacts = await tx.workRequest.findUnique({
+        where: { id: parsedId },
+        include: { contacts: true },
       });
 
       const revision = await createWorkItemRevision(
@@ -139,7 +200,7 @@ export async function PUT(
           workRequestId: parsedId,
           entityType: "request-details",
           entityId: parsedId,
-          snapshot: next,
+          snapshot: nextWithContacts ?? next,
           changeReason,
           createdByName: requesterName,
           createdByEmail: requesterEmail,
@@ -165,7 +226,7 @@ export async function PUT(
         tx
       );
 
-      return next;
+      return nextWithContacts ?? next;
     });
 
     if (!updated) {

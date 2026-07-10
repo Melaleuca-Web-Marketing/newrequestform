@@ -12,10 +12,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { WorkRequest, WorkRequestSubmissionStatus } from "@prisma/client";
+import type {
+  RequestLifecycleStatus,
+  WorkItemLifecycleStatus,
+  WorkRequest,
+  WorkRequestContact,
+  WorkRequestSubmissionStatus,
+} from "@prisma/client";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuContent,
   DropdownMenuSeparator,
@@ -27,6 +34,7 @@ import {
   Plus,
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
   ChevronRight,
   CheckCircle2,
   CircleDot,
@@ -71,12 +79,23 @@ import {
 } from "@/lib/userPreferences";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import { sanitizeRichTextHtml } from "@/lib/richText";
+import { formatWorkRequestContacts } from "@/lib/workRequestAccess";
+import {
+  getOpenStockAutoLifecycleStatus,
+  REQUEST_LIFECYCLE_LABELS,
+  REQUEST_LIFECYCLE_STATUSES,
+  REQUEST_LIFECYCLE_STYLES,
+  WORK_ITEM_LIFECYCLE_LABELS,
+  WORK_ITEM_LIFECYCLE_STATUSES,
+  WORK_ITEM_LIFECYCLE_STYLES,
+} from "@/lib/statusLifecycle";
 import {
   DEFAULT_WORK_REQUEST_DEPARTMENT,
   getWorkRequestCountryOptions,
   getWorkRequestDepartmentOptions,
   WORK_REQUEST_CHANNELS,
 } from "@/lib/workRequestMetadata";
+import { WORK_ITEM_REQUEST_CATEGORIES } from "@/lib/workItemRequestTypes";
 
 // ── Request type registry ─────────────────────────────────────────
 
@@ -298,7 +317,13 @@ type GeneralWebRequestData = {
 
 export type WorkRequestDetailData = Omit<
   WorkRequest,
-  "createdAt" | "updatedAt" | "dueDate" | "draftSubmittedAt" | "submittedAt" | "adoStateUpdatedAt"
+  | "createdAt"
+  | "updatedAt"
+  | "dueDate"
+  | "draftSubmittedAt"
+  | "submittedAt"
+  | "adoStateUpdatedAt"
+  | "requestStatusChangedAt"
 > & {
   createdAt: string;
   updatedAt: string;
@@ -306,6 +331,8 @@ export type WorkRequestDetailData = Omit<
   draftSubmittedAt: string | null;
   submittedAt: string | null;
   adoStateUpdatedAt: string | null;
+  requestStatusChangedAt: string | null;
+  contacts: Array<Omit<WorkRequestContact, "createdAt"> & { createdAt: string }>;
 };
 
 type SubmissionReadiness = {
@@ -338,12 +365,47 @@ type ActivityData = {
   metadataJson: string | null;
 };
 
+type WorkItemStatusData = {
+  id: number;
+  workRequestId: number;
+  entityType: string;
+  entityId: string;
+  status: WorkItemLifecycleStatus;
+  statusReason: string | null;
+  statusChangedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 type ActivityFilterId = "all" | "request" | "work-items" | "ado" | "versions";
 
 type RevisionSyncSummary = {
   pendingCount: number;
   failedCount: number;
   latestSyncedAt: string | null;
+};
+
+type AdoRelatedItem = {
+  id: string;
+  url: string | null;
+  workItemType: string | null;
+  title: string | null;
+  state: string | null;
+  assignedTo: string | null;
+  parentId: string | null;
+  relationType: string | null;
+  depth: number;
+  children: AdoRelatedItem[];
+};
+
+type AdoRelatedItemsResult = {
+  parentId: string;
+  parentUrl: string | null;
+  items: AdoRelatedItem[];
+  flatItems: AdoRelatedItem[];
+  fetchedAt: string;
+  powerAutomateRunId: string | null;
+  rawWarning: string | null;
 };
 
 type RevisionEntityType =
@@ -456,13 +518,15 @@ export type WorkRequestPageInitialData = {
   whatsappRequest: WhatsappRequestData | null;
   submissionReadiness: SubmissionReadiness;
   displaySubmissionStatus: WorkRequestSubmissionStatus;
+  canManageStatuses: boolean;
+  workItemStatuses: WorkItemStatusData[];
   activities: ActivityData[];
   revisionSyncSummary: RevisionSyncSummary;
 };
 
 const SUBMISSION_STATUS_LABELS: Record<WorkRequestSubmissionStatus, string> = {
   DRAFT: "Draft",
-  READY_TO_SUBMIT: "Ready",
+  READY_TO_SUBMIT: "Ready to submit",
   DRAFT_SUBMITTED: "Draft submitted",
   SUBMITTING: "Submitting",
   PENDING_AUTOMATION: "Pending automation",
@@ -471,26 +535,29 @@ const SUBMISSION_STATUS_LABELS: Record<WorkRequestSubmissionStatus, string> = {
   CANCELLED: "Cancelled",
 };
 
-const SUBMISSION_STATUS_STYLES: Record<WorkRequestSubmissionStatus, string> = {
-  DRAFT: "border-muted-foreground/20 bg-muted/40 text-muted-foreground",
-  READY_TO_SUBMIT: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
-  DRAFT_SUBMITTED: "border-blue-300 bg-blue-50 text-blue-700",
-  SUBMITTING: "border-amber-500/25 bg-amber-50 text-amber-700",
-  PENDING_AUTOMATION: "border-amber-500/25 bg-amber-50 text-amber-700",
-  SUBMITTED: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
-  SUBMISSION_FAILED: "border-destructive/25 bg-destructive/10 text-destructive",
-  CANCELLED: "border-muted-foreground/20 bg-muted/40 text-muted-foreground",
+const SUBMISSION_STATUS_INDICATOR_STYLES: Record<
+  WorkRequestSubmissionStatus,
+  { dot: string; text: string }
+> = {
+  DRAFT: { dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
+  READY_TO_SUBMIT: { dot: "bg-primaryCol", text: "text-primaryCol" },
+  DRAFT_SUBMITTED: { dot: "bg-blue-600", text: "text-blue-700" },
+  SUBMITTING: { dot: "bg-amber-500", text: "text-amber-700" },
+  PENDING_AUTOMATION: { dot: "bg-amber-500", text: "text-amber-700" },
+  SUBMITTED: { dot: "bg-primaryCol", text: "text-primaryCol" },
+  SUBMISSION_FAILED: { dot: "bg-destructive", text: "text-destructive" },
+  CANCELLED: { dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
 };
 
-const ADO_STATE_STYLES: Record<string, string> = {
-  new: "border-slate-300 bg-slate-100 text-slate-700",
-  "more information": "border-violet-300 bg-violet-50 text-violet-700",
-  active: "border-blue-300 bg-blue-50 text-blue-700",
-  "estimation pending": "border-amber-300 bg-amber-50 text-amber-800",
-  "ready to iterate": "border-cyan-300 bg-cyan-50 text-cyan-700",
-  "in progress": "border-orange-300 bg-orange-50 text-orange-700",
-  closed: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
-  removed: "border-red-300 bg-red-50 text-red-700",
+const ADO_STATE_STYLES: Record<string, { dot: string; text: string }> = {
+  new: { dot: "bg-slate-400", text: "text-slate-700" },
+  "more information": { dot: "bg-violet-500", text: "text-violet-700" },
+  active: { dot: "bg-blue-500", text: "text-blue-700" },
+  "estimation pending": { dot: "bg-amber-500", text: "text-amber-800" },
+  "ready to iterate": { dot: "bg-cyan-500", text: "text-cyan-700" },
+  "in progress": { dot: "bg-orange-500", text: "text-orange-700" },
+  closed: { dot: "bg-primaryCol", text: "text-primaryCol" },
+  removed: { dot: "bg-red-500", text: "text-red-700" },
 };
 
 // ── Page ──────────────────────────────────────────────────────────
@@ -529,6 +596,15 @@ export default function WorkRequestPageClient({
   const [displaySubmissionStatus, setDisplaySubmissionStatus] = useState(
     initialData.displaySubmissionStatus
   );
+  const [requestLifecycleStatus, setRequestLifecycleStatus] = useState(
+    initialData.request.requestStatus
+  );
+  const [requestLifecycleReason, setRequestLifecycleReason] = useState(
+    initialData.request.requestStatusReason
+  );
+  const [workItemStatuses, setWorkItemStatuses] = useState(
+    initialData.workItemStatuses
+  );
   const [activities, setActivities] = useState<ActivityData[]>(initialData.activities);
   const [revisionSyncSummary, setRevisionSyncSummary] = useState(
     initialData.revisionSyncSummary
@@ -537,6 +613,9 @@ export default function WorkRequestPageClient({
   const [submitting, setSubmitting] = useState(false);
   const [syncingRevisions, setSyncingRevisions] = useState(false);
   const [refreshingAdoStatus, setRefreshingAdoStatus] = useState(false);
+  const [refreshingAdoRelatedItems, setRefreshingAdoRelatedItems] = useState(false);
+  const [adoRelatedItems, setAdoRelatedItems] = useState<AdoRelatedItemsResult | null>(null);
+  const [adoRelatedItemsError, setAdoRelatedItemsError] = useState<string | null>(null);
   const [editingRequestDetails, setEditingRequestDetails] = useState(false);
   const [requestDetailsExpanded, setRequestDetailsExpanded] = useState(false);
   const [savingRequestDetails, setSavingRequestDetails] = useState(false);
@@ -549,6 +628,7 @@ export default function WorkRequestPageClient({
     channel: initialData.request.channel ?? "",
     dueDate: initialData.request.dueDate ? initialData.request.dueDate.slice(0, 10) : "",
     notes: initialData.request.notes ?? "",
+    customerContacts: formatWorkRequestContacts(initialData.request.contacts),
     changeReason: "",
   });
 
@@ -645,6 +725,95 @@ export default function WorkRequestPageClient({
   const requestDepartmentOptions = getWorkRequestDepartmentOptions(
     requestDetailsForm.department
   );
+  const canManageStatuses = initialData.canManageStatuses;
+
+  function getWorkItemStatusRecord(entityType: string, entityId: string | number) {
+    return workItemStatuses.find(
+      (item) => item.entityType === entityType && item.entityId === String(entityId)
+    );
+  }
+
+  async function updateRequestLifecycleStatus(nextStatus: RequestLifecycleStatus, reason = "") {
+    if (!canManageStatuses) return;
+    if (nextStatus === requestLifecycleStatus) return;
+
+    try {
+      const response = await fetch(`/api/workRequest/${id}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: nextStatus,
+          reason,
+          actorName: profile.name,
+          actorEmail: profile.email,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(typeof result?.error === "string" ? result.error : "Unable to update status.");
+      }
+
+      setRequestLifecycleStatus(result.requestStatus as RequestLifecycleStatus);
+      setRequestLifecycleReason(result.requestStatusReason ?? null);
+      setData((current) => ({
+        ...current,
+        requestStatus: result.requestStatus as RequestLifecycleStatus,
+        requestStatusReason: result.requestStatusReason ?? null,
+        requestStatusChangedAt: result.requestStatusChangedAt ?? null,
+      }));
+      refetchActivities();
+      toast.success("Request status updated.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update status.");
+    }
+  }
+
+  async function updateWorkItemLifecycleStatus({
+    entityType,
+    entityId,
+    status,
+    reason = "",
+  }: {
+    entityType: string;
+    entityId: string | number;
+    status: WorkItemLifecycleStatus;
+    reason?: string;
+  }) {
+    if (!canManageStatuses) return;
+
+    try {
+      const response = await fetch(`/api/workRequest/${id}/workItemStatus`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entityType,
+          entityId: String(entityId),
+          status,
+          reason,
+          actorName: profile.name,
+          actorEmail: profile.email,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(typeof result?.error === "string" ? result.error : "Unable to update work item status.");
+      }
+
+      setWorkItemStatuses((current) => {
+        const next = result as WorkItemStatusData;
+        const found = current.some((item) => item.id === next.id);
+        return found
+          ? current.map((item) => (item.id === next.id ? next : item))
+          : [next, ...current];
+      });
+      refetchActivities();
+      toast.success("Work item status updated.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update work item status.");
+    }
+  }
 
   useEffect(() => {
     if (!requestDetailsExpanded) return;
@@ -902,6 +1071,32 @@ export default function WorkRequestPageClient({
     }
   }, [id, refetchActivities]);
 
+  const refreshAdoRelatedItems = useCallback(async () => {
+    setRefreshingAdoRelatedItems(true);
+    setAdoRelatedItemsError(null);
+
+    try {
+      const response = await fetch(`/api/workRequest/${id}/ado-related-items`);
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          typeof result.error === "string" ? result.error : "Unable to refresh related ADO items."
+        );
+      }
+
+      setAdoRelatedItems(result as AdoRelatedItemsResult);
+      toast.success("Related ADO items refreshed.");
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to refresh related ADO items.";
+      setAdoRelatedItemsError(message);
+      toast.error(message);
+    } finally {
+      setRefreshingAdoRelatedItems(false);
+    }
+  }, [id]);
+
   const syncRevisionsToAdo = useCallback(async () => {
     setSyncingRevisions(true);
 
@@ -945,6 +1140,7 @@ export default function WorkRequestPageClient({
       channel: data.channel ?? "",
       dueDate: data.dueDate ? data.dueDate.slice(0, 10) : "",
       notes: data.notes ?? "",
+      customerContacts: formatWorkRequestContacts(data.contacts),
       changeReason: "",
     });
     setEditingRequestDetails(true);
@@ -980,6 +1176,18 @@ export default function WorkRequestPageClient({
     <>
       <DetailField label="Requester" value={data.requesterName} />
       <DetailField label="Email" value={data.requesterEmail} />
+      <DetailField
+        label="Shared With"
+        value={
+          data.contacts.length
+            ? data.contacts
+                .map((contact) =>
+                  contact.name ? `${contact.name} <${contact.email}>` : contact.email
+                )
+                .join(", ")
+            : null
+        }
+      />
       <DetailField label="Go-Live Date" value={formatDate(data.dueDate?.toString() || "") || null} />
       <DetailField
         label="Country"
@@ -1071,6 +1279,25 @@ export default function WorkRequestPageClient({
                   Email
                 </span>
                 <Input value={requestDetailsForm.requesterEmail} onChange={(event) => setRequestDetailsForm((current) => ({ ...current, requesterEmail: event.target.value }))} />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Shared Contacts
+                </span>
+                <Textarea
+                  value={requestDetailsForm.customerContacts}
+                  onChange={(event) =>
+                    setRequestDetailsForm((current) => ({
+                      ...current,
+                      customerContacts: event.target.value,
+                    }))
+                  }
+                  placeholder="one.person@melaleuca.com&#10;Jane Doe <jane.doe@melaleuca.com>"
+                  rows={3}
+                />
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  These contacts can view and update this request when their profile email matches.
+                </span>
               </label>
               <label className="block text-sm">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -1270,6 +1497,9 @@ export default function WorkRequestPageClient({
                     requestId={id}
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
+                    canManageStatuses={canManageStatuses}
+                    getStatusRecord={getWorkItemStatusRecord}
+                    onStatusChange={updateWorkItemLifecycleStatus}
                   />
                 </WorkItemSection>
               )}
@@ -1410,6 +1640,16 @@ export default function WorkRequestPageClient({
 
         <aside className="min-w-0 space-y-4 xl:col-start-3 xl:row-start-1 xl:sticky xl:top-20">
           <Card className="min-w-0 px-5 py-5">
+            <RequestLifecyclePanel
+              status={requestLifecycleStatus}
+              reason={requestLifecycleReason}
+              canManage={canManageStatuses}
+              submissionStatus={displaySubmissionStatus}
+              adoState={data.adoState}
+              onChange={updateRequestLifecycleStatus}
+            />
+          </Card>
+          <Card className="min-w-0 px-5 py-5">
             <ReviewSubmitPanel
               readiness={submissionReadiness}
               status={displaySubmissionStatus}
@@ -1430,6 +1670,10 @@ export default function WorkRequestPageClient({
               adoStateUpdatedAt={data.adoStateUpdatedAt}
               refreshingAdoStatus={refreshingAdoStatus}
               onRefreshAdoStatus={refreshAdoStatus}
+              adoRelatedItems={adoRelatedItems}
+              adoRelatedItemsError={adoRelatedItemsError}
+              refreshingAdoRelatedItems={refreshingAdoRelatedItems}
+              onRefreshAdoRelatedItems={refreshAdoRelatedItems}
             />
           </Card>
 
@@ -1799,6 +2043,10 @@ function ReviewSubmitPanel({
   adoStateUpdatedAt,
   refreshingAdoStatus,
   onRefreshAdoStatus,
+  adoRelatedItems,
+  adoRelatedItemsError,
+  refreshingAdoRelatedItems,
+  onRefreshAdoRelatedItems,
 }: {
   readiness: SubmissionReadiness;
   status: WorkRequestSubmissionStatus;
@@ -1819,6 +2067,10 @@ function ReviewSubmitPanel({
   adoStateUpdatedAt?: string | null;
   refreshingAdoStatus: boolean;
   onRefreshAdoStatus: () => void;
+  adoRelatedItems: AdoRelatedItemsResult | null;
+  adoRelatedItemsError: string | null;
+  refreshingAdoRelatedItems: boolean;
+  onRefreshAdoRelatedItems: () => void;
 }) {
   const isSubmitted = status === "SUBMITTED";
   const isDraftSubmitted = status === "DRAFT_SUBMITTED";
@@ -1837,7 +2089,7 @@ function ReviewSubmitPanel({
       <div>
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <SectionHeading>Request Status</SectionHeading>
+            <SectionHeading>ADO Submission</SectionHeading>
             <div className="mt-2 flex items-center gap-2">
               {isSubmitted ? (
                 <CheckCircle2 className="h-4 w-4 text-primaryCol shrink-0" />
@@ -1862,7 +2114,7 @@ function ReviewSubmitPanel({
                   : "This request is saved locally and ready to send after the Power Automate Flow URL is configured."}
             </p>
           </div>
-          <StatusBadge status={status} />
+          <AdoSubmissionStatusIndicator status={status} />
         </div>
 
         <div
@@ -1901,7 +2153,7 @@ function ReviewSubmitPanel({
             {isSubmitted && (
               <StatusMetaRow
                 label="ADO State"
-                value={<AdoStateBadge state={adoState} />}
+                value={<AdoStateIndicator state={adoState} />}
                 detail={adoStateReason}
               />
             )}
@@ -1944,6 +2196,15 @@ function ReviewSubmitPanel({
             </p>
           )}
         </div>
+
+        {isSubmitted && (
+          <AdoRelatedItemsPanel
+            relatedItems={adoRelatedItems}
+            error={adoRelatedItemsError}
+            refreshing={refreshingAdoRelatedItems}
+            onRefresh={onRefreshAdoRelatedItems}
+          />
+        )}
 
         {isSubmitted && (
           revisionSyncSummary.pendingCount > 0 ? (
@@ -2017,30 +2278,19 @@ function ReviewSubmitPanel({
               <Clock3 className="h-5 w-5 text-muted-foreground shrink-0" />
             )
           }
-          label="Step 3 - Request Status"
+          label="Step 3 - Submit to Azure DevOps"
         />
         <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <SectionHeading>Request Status</SectionHeading>
+            <SectionHeading>ADO Submission</SectionHeading>
             <p className="mt-1 text-sm text-muted-foreground">
               {readiness.isReady
                 ? "This request is ready to submit to Azure DevOps."
                 : "Complete the work item requirements before submitting."}
             </p>
           </div>
-          <StatusBadge status={status} />
+          <AdoSubmissionStatusIndicator status={status} />
         </div>
-      </div>
-
-      <div className="mb-5 grid grid-cols-2 gap-3">
-        <SummaryCount label="Open Stock" value={readiness.itemCounts.openStock} />
-        <SummaryCount label="Coupons" value={readiness.itemCounts.coupons} />
-        <SummaryCount label="Uploads" value={readiness.itemCounts.promoUploads} />
-        <SummaryCount label="Email" value={readiness.itemCounts.emailRequests} />
-        <SummaryCount label="SMS" value={readiness.itemCounts.smsNotifications} />
-        <SummaryCount label="WhatsApp" value={readiness.itemCounts.whatsappRequests} />
-        <SummaryCount label="General Web" value={readiness.itemCounts.generalWebRequests} />
-        <SummaryCount label="GROW" value={readiness.itemCounts.growUpdates} />
       </div>
 
       {!readiness.isReady && (
@@ -2128,33 +2378,361 @@ function ReviewSubmitPanel({
   );
 }
 
-function StatusBadge({ status }: { status: WorkRequestSubmissionStatus }) {
+function AdoRelatedItemsPanel({
+  relatedItems,
+  error,
+  refreshing,
+  onRefresh,
+}: {
+  relatedItems: AdoRelatedItemsResult | null;
+  error: string | null;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
+  const itemCount = relatedItems?.flatItems.length ?? 0;
+
   return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold",
-        SUBMISSION_STATUS_STYLES[status]
+    <div className="mt-4 rounded-lg border bg-background px-4 py-3 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="font-semibold">Related ADO items</div>
+          <p className="mt-1 text-muted-foreground">
+            Linked User Stories and Tasks may appear after gatekeeping creates them in ADO.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 shrink-0 gap-1.5"
+          disabled={refreshing}
+          onClick={onRefresh}
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+          Refresh
+        </Button>
+      </div>
+
+      {error && (
+        <div className="mt-3 rounded-md border border-amber-500/30 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {error}
+        </div>
       )}
-    >
-      {SUBMISSION_STATUS_LABELS[status]}
+
+      {!error && !relatedItems && (
+        <div className="mt-3 rounded-md border border-dashed bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
+          Related ADO items have not been checked yet.
+        </div>
+      )}
+
+      {relatedItems && itemCount === 0 && (
+        <div className="mt-3 rounded-md border border-dashed bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
+          No child ADO items were returned yet.
+        </div>
+      )}
+
+      {relatedItems && itemCount > 0 && (
+        <div className="mt-3 space-y-2">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              {itemCount} linked item{itemCount === 1 ? "" : "s"}
+            </span>
+            <span>Checked {formatDate(relatedItems.fetchedAt)}</span>
+          </div>
+          <AdoRelatedItemTree items={relatedItems.items} />
+          {relatedItems.rawWarning && (
+            <p className="text-xs text-muted-foreground">{relatedItems.rawWarning}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AdoRelatedItemTree({ items }: { items: AdoRelatedItem[] }) {
+  if (items.length === 0) return null;
+
+  return (
+    <div className="space-y-2">
+      {items.map((item) => (
+        <AdoRelatedItemRow key={`${item.id}-${item.parentId ?? "root"}`} item={item} />
+      ))}
+    </div>
+  );
+}
+
+function AdoRelatedItemRow({ item }: { item: AdoRelatedItem }) {
+  const typeLabel = item.workItemType ?? "Work item";
+  const title = item.title ?? "Untitled";
+
+  return (
+    <div>
+      <div
+        className={cn(
+          "rounded-md border bg-muted/20 px-3 py-2",
+          item.depth > 1 && "ml-4"
+        )}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {typeLabel}
+              </span>
+              <span className="text-xs text-muted-foreground">#{item.id}</span>
+              {item.state && <AdoStateIndicator state={item.state} />}
+            </div>
+            <div className="mt-1 font-medium leading-snug">{title}</div>
+            {item.assignedTo && (
+              <div className="mt-1 text-xs text-muted-foreground">
+                Assigned to {item.assignedTo}
+              </div>
+            )}
+          </div>
+          {item.url && (
+            <a
+              href={item.url}
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 text-muted-foreground hover:text-primaryCol"
+              aria-label={`Open ${typeLabel} ${item.id} in Azure DevOps`}
+            >
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          )}
+        </div>
+      </div>
+      {item.children.length > 0 && (
+        <div className="mt-2 space-y-2">
+          {item.children.map((child) => (
+            <AdoRelatedItemRow key={`${child.id}-${child.parentId ?? item.id}`} item={child} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AdoSubmissionStatusIndicator({ status }: { status: WorkRequestSubmissionStatus }) {
+  const style = SUBMISSION_STATUS_INDICATOR_STYLES[status];
+
+  return (
+    <span className="inline-flex items-center gap-2 pt-1">
+      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        ADO
+      </span>
+      <span className={cn("h-2 w-2 rounded-full", style.dot)} aria-hidden="true" />
+      <span className={cn("text-sm font-semibold", style.text)}>
+        {SUBMISSION_STATUS_LABELS[status]}
+      </span>
     </span>
   );
 }
 
-function AdoStateBadge({ state }: { state?: string | null }) {
-  const label = state?.trim() || "Not checked";
-  const style =
-    ADO_STATE_STYLES[label.toLowerCase()] ??
-    "border-muted-foreground/20 bg-muted/40 text-muted-foreground";
-
+function RequestLifecycleBadge({ status }: { status: RequestLifecycleStatus }) {
   return (
     <span
       className={cn(
         "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold",
-        style
+        REQUEST_LIFECYCLE_STYLES[status]
       )}
     >
-      {label}
+      {REQUEST_LIFECYCLE_LABELS[status]}
+    </span>
+  );
+}
+
+function WorkItemLifecycleBadge({ status }: { status: WorkItemLifecycleStatus }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold",
+        WORK_ITEM_LIFECYCLE_STYLES[status]
+      )}
+    >
+      {WORK_ITEM_LIFECYCLE_LABELS[status]}
+    </span>
+  );
+}
+
+function WorkItemLifecycleControl({
+  status,
+  canManage,
+  onChange,
+}: {
+  status: WorkItemLifecycleStatus;
+  canManage: boolean;
+  onChange: (status: WorkItemLifecycleStatus, reason?: string) => void;
+}) {
+  const [pendingStatus, setPendingStatus] = useState<WorkItemLifecycleStatus | null>(null);
+  const [reason, setReason] = useState("");
+
+  if (!canManage) return <WorkItemLifecycleBadge status={status} />;
+
+  const selectedStatus = pendingStatus ?? status;
+  const hasPendingChange = pendingStatus !== null && pendingStatus !== status;
+
+  function cancelPendingChange() {
+    setPendingStatus(null);
+    setReason("");
+  }
+
+  function submitPendingChange() {
+    if (!hasPendingChange) return;
+    onChange(selectedStatus, reason.trim());
+    cancelPendingChange();
+  }
+
+  return (
+    <div className="min-w-[190px] space-y-2">
+      <Select
+        value={selectedStatus}
+        onValueChange={(value) => setPendingStatus(value as WorkItemLifecycleStatus)}
+      >
+        <SelectTrigger className="h-8 w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {WORK_ITEM_LIFECYCLE_STATUSES.map((itemStatus) => (
+            <SelectItem key={itemStatus} value={itemStatus}>
+              {WORK_ITEM_LIFECYCLE_LABELS[itemStatus]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      {hasPendingChange && (
+        <div className="rounded-lg border bg-background p-2 shadow-sm">
+          <label className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Update reason optional
+          </label>
+          <Textarea
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={`Optional note for ${WORK_ITEM_LIFECYCLE_LABELS[selectedStatus]}`}
+            className="mt-1 min-h-16 resize-none text-sm"
+          />
+          <div className="mt-2 flex justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={cancelPendingChange}>
+              Cancel
+            </Button>
+            <Button type="button" size="sm" onClick={submitPendingChange}>
+              Update status
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RequestLifecyclePanel({
+  status,
+  reason,
+  canManage,
+  submissionStatus,
+  adoState,
+  onChange,
+}: {
+  status: RequestLifecycleStatus;
+  reason: string | null;
+  canManage: boolean;
+  submissionStatus: WorkRequestSubmissionStatus;
+  adoState?: string | null;
+  onChange: (status: RequestLifecycleStatus, reason?: string) => void;
+}) {
+  const [pendingStatus, setPendingStatus] = useState<RequestLifecycleStatus | null>(null);
+  const [updateReason, setUpdateReason] = useState("");
+  const selectedStatus = pendingStatus ?? status;
+  const hasPendingChange = pendingStatus !== null && pendingStatus !== status;
+
+  function cancelPendingChange() {
+    setPendingStatus(null);
+    setUpdateReason("");
+  }
+
+  function submitPendingChange() {
+    if (!hasPendingChange) return;
+    onChange(selectedStatus, updateReason.trim());
+    cancelPendingChange();
+  }
+
+  return (
+    <div>
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <SectionHeading>Request Status</SectionHeading>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Internal status for the brand team. ADO state is shown separately.
+          </p>
+        </div>
+        <RequestLifecycleBadge status={status} />
+      </div>
+
+      {canManage && (
+        <div className="mb-4 space-y-2">
+          <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Admin status
+          </label>
+          <Select value={selectedStatus} onValueChange={(value) => setPendingStatus(value as RequestLifecycleStatus)}>
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {REQUEST_LIFECYCLE_STATUSES.map((itemStatus) => (
+                <SelectItem key={itemStatus} value={itemStatus}>
+                  {REQUEST_LIFECYCLE_LABELS[itemStatus]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {hasPendingChange && (
+            <div className="rounded-lg border bg-background p-3 shadow-sm">
+              <label className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Update reason optional
+              </label>
+              <Textarea
+                value={updateReason}
+                onChange={(event) => setUpdateReason(event.target.value)}
+                placeholder={`Optional note for ${REQUEST_LIFECYCLE_LABELS[selectedStatus]}`}
+                className="mt-1 min-h-20 resize-none text-sm"
+              />
+              <div className="mt-2 flex justify-end gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={cancelPendingChange}>
+                  Cancel
+                </Button>
+                <Button type="button" size="sm" onClick={submitPendingChange}>
+                  Update status
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="rounded-lg border bg-muted/20 px-4 py-3 text-sm">
+        <StatusMetaRow label="Request status" value={REQUEST_LIFECYCLE_LABELS[status]} detail={reason} />
+        <div className="mt-3">
+          <StatusMetaRow label="ADO submission" value={SUBMISSION_STATUS_LABELS[submissionStatus]} />
+        </div>
+        <div className="mt-3">
+          <StatusMetaRow label="ADO state" value={<AdoStateIndicator state={adoState} />} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AdoStateIndicator({ state }: { state?: string | null }) {
+  const label = state?.trim() || "Not checked";
+  const style =
+    ADO_STATE_STYLES[label.toLowerCase()] ??
+    { dot: "bg-muted-foreground/50", text: "text-muted-foreground" };
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className={cn("h-2 w-2 rounded-full", style.dot)} aria-hidden="true" />
+      <span className={cn("text-sm font-medium", style.text)}>{label}</span>
     </span>
   );
 }
@@ -2181,15 +2759,6 @@ function StatusMetaRow({
           </span>
         )}
       </span>
-    </div>
-  );
-}
-
-function SummaryCount({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-md border bg-muted/20 px-3 py-2">
-      <div className="text-lg font-semibold">{value}</div>
-      <div className="text-xs text-muted-foreground">{label}</div>
     </div>
   );
 }
@@ -2800,11 +3369,22 @@ function OpenStockEditList({
   requestId,
   onUpdated,
   adoUpdatesEnabled,
+  canManageStatuses,
+  getStatusRecord,
+  onStatusChange,
 }: {
   items: OpenStockDTO[];
   requestId: string;
   onUpdated: () => void;
   adoUpdatesEnabled: boolean;
+  canManageStatuses: boolean;
+  getStatusRecord: (entityType: string, entityId: string | number) => WorkItemStatusData | undefined;
+  onStatusChange: (input: {
+    entityType: string;
+    entityId: string | number;
+    status: WorkItemLifecycleStatus;
+    reason?: string;
+  }) => void;
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
@@ -2968,6 +3548,9 @@ function OpenStockEditList({
         const productName = item.content[0]?.productName || "Untitled product";
         const cultures = item.content.map((content) => content.culture);
         const currentVersion = item.currentVersion ?? (item.history?.length ?? 0) + 1;
+        const statusRecord = getStatusRecord("open-stock-sku", item.id);
+        const lifecycleStatus =
+          statusRecord?.status ?? getOpenStockAutoLifecycleStatus(item);
 
         return (
           <div
@@ -2987,9 +3570,7 @@ function OpenStockEditList({
                     <span className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
                       Version {currentVersion}
                     </span>
-                    <span className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
-                      {formatOpenStockStatus(item.status)}
-                    </span>
+                    <WorkItemLifecycleBadge status={lifecycleStatus} />
                   </div>
                   <div className="flex min-w-0 items-start gap-3">
                     <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primaryCol/10 text-primaryCol">
@@ -3003,6 +3584,18 @@ function OpenStockEditList({
                 </div>
 
                 <div className="flex flex-wrap gap-2 lg:justify-end">
+                  <WorkItemLifecycleControl
+                    status={lifecycleStatus}
+                    canManage={canManageStatuses}
+                    onChange={(status, reason) =>
+                      onStatusChange({
+                        entityType: "open-stock-sku",
+                        entityId: item.id,
+                        status,
+                        reason,
+                      })
+                    }
+                  />
                   <Button type="button" variant="outline" size="sm" asChild>
                     <Link href={`/workItems/openStock/${item.id}`}>
                       <Eye className="h-3.5 w-3.5" />
@@ -3492,14 +4085,6 @@ function OpenStockSummaryCell({
       <div className={cn("mt-1 truncate text-sm font-medium", mono && "font-mono")}>{value}</div>
     </div>
   );
-}
-
-function formatOpenStockStatus(status: string) {
-  return status
-    .toLowerCase()
-    .split("_")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
 }
 
 function formatCultureCode(value: string) {
@@ -5127,14 +5712,23 @@ function WorkItemPicker({
   visibleTypeIds: WorkItemTypeId[];
 }) {
   const visibleTypeIdSet = new Set(visibleTypeIds);
-  const available = REQUEST_TYPES.filter((t) => t.available && visibleTypeIdSet.has(t.id));
+  const requestTypeById = new Map(REQUEST_TYPES.map((type) => [type.id, type]));
+  const availableCategories = WORK_ITEM_REQUEST_CATEGORIES.map((category) => ({
+    ...category,
+    types: category.itemIds
+      .map((id) => requestTypeById.get(id))
+      .filter(
+        (type): type is RequestType =>
+          type !== undefined && type.available && visibleTypeIdSet.has(type.id)
+      ),
+  })).filter((category) => category.types.length > 0);
 
   return (
     <div>
       <div className="flex gap-3 bg-muted/40 border rounded-lg px-4 py-4 mb-6">
         <Info className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
         <div className="text-sm leading-relaxed text-muted-foreground">
-          <span className="font-semibold text-foreground text-base">What is a work item?</span>
+          <span className="font-semibold text-foreground text-base">No work items yet</span>
           <br />
           A work item tells the web marketing team exactly what you need — whether that&apos;s adding
           a product to the website, running a promotion, or creating an email. One request can have
@@ -5142,32 +5736,50 @@ function WorkItemPicker({
         </div>
       </div>
 
-      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
-        Select a type to get started
-      </p>
-      <div className="flex flex-col gap-3">
-        {available.length > 0 ? (
-          available.map((type) => (
-            <button
-              key={type.id}
-              onClick={() => onNavigate(type.href(requestId))}
-              className="group flex items-center gap-5 w-full rounded-xl border-2 border-primaryCol bg-primaryCol/5 p-5 text-left hover:bg-primaryCol/10 hover:shadow-md transition-all cursor-pointer"
-            >
-              <div className="shrink-0 rounded-xl bg-primaryCol p-3 group-hover:scale-105 transition-transform">
-                <type.icon className="h-7 w-7 text-white" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-bold text-base mb-1">{type.label}</p>
-                <p className="text-sm text-muted-foreground leading-relaxed">{type.plainDescription}</p>
-              </div>
-              <div className="shrink-0 flex items-center gap-1.5 rounded-lg bg-primaryCol px-4 py-2 text-sm font-semibold text-white group-hover:bg-primaryCol/90 transition-colors">
-                Get started
-                <ArrowRight className="h-4 w-4 group-hover:translate-x-0.5 transition-transform" />
-              </div>
-            </button>
-          ))
+      <div className="rounded-lg border border-dashed bg-background px-4 py-5 sm:flex sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0">
+          <p className="font-semibold">Add a work item</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Pick a category and item type to continue.
+          </p>
+        </div>
+        {availableCategories.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button className="mt-4 w-full bg-primaryCol text-white sm:mt-0 sm:w-auto">
+                <Plus className="h-4 w-4" />
+                Choose work item
+                <ChevronDown className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuLabel>Choose item type</DropdownMenuLabel>
+              {availableCategories.map((category, categoryIndex) => (
+                <Fragment key={category.label}>
+                  {categoryIndex > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                    {category.label}
+                  </DropdownMenuLabel>
+                  <DropdownMenuGroup>
+                    {category.types.map((type) => (
+                      <DropdownMenuItem
+                        key={type.id}
+                        onSelect={(event) => {
+                          event.preventDefault();
+                          onNavigate(type.href(requestId));
+                        }}
+                      >
+                        <type.icon className="h-4 w-4" />
+                        {type.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                </Fragment>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : (
-          <div className="rounded-lg border bg-muted/30 px-4 py-5 text-sm text-muted-foreground">
+          <div className="mt-4 rounded-md border bg-muted/30 px-3 py-2 text-sm text-muted-foreground sm:mt-0">
             No work item types are available for your selected department.
           </div>
         )}
@@ -5188,8 +5800,25 @@ function AddItemDropdown({
   visibleTypeIds: WorkItemTypeId[];
 }) {
   const visibleTypeIdSet = new Set(visibleTypeIds);
-  const available = REQUEST_TYPES.filter((t) => t.available && visibleTypeIdSet.has(t.id));
-  const comingSoon = REQUEST_TYPES.filter((t) => !t.available && visibleTypeIdSet.has(t.id));
+  const requestTypeById = new Map(REQUEST_TYPES.map((type) => [type.id, type]));
+  const availableCategories = WORK_ITEM_REQUEST_CATEGORIES.map((category) => ({
+    ...category,
+    types: category.itemIds
+      .map((id) => requestTypeById.get(id))
+      .filter(
+        (type): type is RequestType =>
+          type !== undefined && type.available && visibleTypeIdSet.has(type.id)
+      ),
+  })).filter((category) => category.types.length > 0);
+  const comingSoonCategories = WORK_ITEM_REQUEST_CATEGORIES.map((category) => ({
+    ...category,
+    types: category.itemIds
+      .map((id) => requestTypeById.get(id))
+      .filter(
+        (type): type is RequestType =>
+          type !== undefined && !type.available && visibleTypeIdSet.has(type.id)
+      ),
+  })).filter((category) => category.types.length > 0);
 
   return (
     <DropdownMenu>
@@ -5199,35 +5828,55 @@ function AddItemDropdown({
           Add item
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">Available</DropdownMenuLabel>
-        {available.length > 0 ? (
-          available.map((type) => (
-            <DropdownMenuItem key={type.id} asChild>
-              <button
-                className="flex w-full items-center gap-2 cursor-pointer"
-                onClick={() => onNavigate(type.href(requestId))}
-              >
-                <type.icon className="h-4 w-4 shrink-0" />
-                <span>{type.label}</span>
-              </button>
-            </DropdownMenuItem>
+      <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuLabel>Choose item type</DropdownMenuLabel>
+        {availableCategories.length > 0 ? (
+          availableCategories.map((category, categoryIndex) => (
+            <Fragment key={category.label}>
+              {categoryIndex > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                {category.label}
+              </DropdownMenuLabel>
+              <DropdownMenuGroup>
+                {category.types.map((type) => (
+                  <DropdownMenuItem key={type.id} asChild>
+                    <button
+                      className="flex w-full cursor-pointer items-center gap-2"
+                      onClick={() => onNavigate(type.href(requestId))}
+                    >
+                      <type.icon className="h-4 w-4 shrink-0" />
+                      <span>{type.label}</span>
+                    </button>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            </Fragment>
           ))
         ) : (
           <DropdownMenuItem disabled>No available item types</DropdownMenuItem>
         )}
-        {comingSoon.length > 0 && (
+        {comingSoonCategories.length > 0 && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">Coming soon</DropdownMenuLabel>
-            {comingSoon.map((type) => (
-              <DropdownMenuItem key={type.id} disabled className="flex items-center gap-2">
-                <type.icon className="h-4 w-4 shrink-0" />
-                <span className="flex-1">{type.label}</span>
-                <span className="text-[10px] font-semibold uppercase tracking-wide bg-muted px-1 py-0.5 rounded">
-                  Soon
-                </span>
-              </DropdownMenuItem>
+            {comingSoonCategories.map((category, categoryIndex) => (
+              <Fragment key={category.label}>
+                {categoryIndex > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  {category.label}
+                </DropdownMenuLabel>
+                <DropdownMenuGroup>
+                  {category.types.map((type) => (
+                    <DropdownMenuItem key={type.id} disabled className="flex items-center gap-2">
+                      <type.icon className="h-4 w-4 shrink-0" />
+                      <span className="flex-1">{type.label}</span>
+                      <span className="rounded bg-muted px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                        Soon
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              </Fragment>
             ))}
           </>
         )}

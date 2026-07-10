@@ -3,6 +3,7 @@ import Link from "next/link";
 import { LayoutDashboard } from "lucide-react";
 import { UserProfileMenu } from "@/components/global/UserProfileMenu";
 import NavLinks from "@/components/global/NavLinks";
+import { FeedbackDialog } from "@/components/global/FeedbackDialog";
 
 export default function NavBar() {
   return (
@@ -21,6 +22,7 @@ export default function NavBar() {
       </Link>
       <div className="flex items-center gap-2">
         <NavLinks />
+        <FeedbackDialog />
         <UserProfileMenu />
         <ModeToggle />
       </div>

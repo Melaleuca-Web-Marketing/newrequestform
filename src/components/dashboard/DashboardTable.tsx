@@ -1,9 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowRight,
@@ -20,7 +18,6 @@ import {
   Tag,
   TrendingUp,
   Upload,
-  User,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -42,9 +39,9 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Spinner } from "@/components/ui/spinner";
 import { DatePicker } from "@/components/ui/datepicker";
 import { FlagLabel } from "@/components/ui/flag-label";
 import { cn } from "@/lib/utils";
@@ -55,8 +52,16 @@ import {
   getVisibleWorkItemTypeIds,
   type WorkItemTypeId,
 } from "@/lib/userPreferences";
-import { DEFAULT_WORK_REQUEST_DEPARTMENT } from "@/lib/workRequestMetadata";
-import { RequestStatusBadge } from "./requestStatus";
+import { canAccessWorkRequest } from "@/lib/workRequestAccess";
+import {
+  WORK_ITEM_REQUEST_CATEGORIES,
+  WORK_ITEM_REQUEST_TYPE_BY_ID,
+  type WorkItemRequestTypeDefinition,
+} from "@/lib/workItemRequestTypes";
+import {
+  REQUEST_STATUS_LABELS,
+  RequestLifecycleStatusBadge,
+} from "./requestStatus";
 import type { DashboardRequest } from "./types";
 
 const ITEM_TYPES: { key: keyof DashboardRequest["itemCounts"]; label: string }[] = [
@@ -73,63 +78,16 @@ const ALL_SENTINEL = "__all";
 
 const PAGE_SIZE = 25;
 
-type QuickAddType = {
-  id: WorkItemTypeId;
-  label: string;
-  icon: LucideIcon;
-  href: (requestId: string) => string;
+const QUICK_ADD_ICONS: Record<WorkItemTypeId, LucideIcon> = {
+  "open-stock-sku": Package,
+  "coupon-promo": Tag,
+  "upload-promo": Upload,
+  email: Mail,
+  sms: MessageSquare,
+  whatsapp: MessageSquare,
+  "general-web": Globe2,
+  grow: TrendingUp,
 };
-
-const QUICK_ADD_TYPES: QuickAddType[] = [
-  {
-    id: "open-stock-sku",
-    label: "Open Stock SKU",
-    icon: Package,
-    href: (id) => `/workItems/openStock/new?requestId=${id}`,
-  },
-  {
-    id: "coupon-promo",
-    label: "Coupon / Promo",
-    icon: Tag,
-    href: (id) => `/workItems/coupon/new?requestId=${id}`,
-  },
-  {
-    id: "upload-promo",
-    label: "Upload Promo",
-    icon: Upload,
-    href: (id) => `/workItems/uploadPromo/new?requestId=${id}`,
-  },
-  {
-    id: "email",
-    label: "Email Request Form",
-    icon: Mail,
-    href: (id) => `/workItems/emailRequest/new?requestId=${id}`,
-  },
-  {
-    id: "sms",
-    label: "SMS Notification",
-    icon: MessageSquare,
-    href: (id) => `/workItems/smsNotification/new?requestId=${id}`,
-  },
-  {
-    id: "whatsapp",
-    label: "MX WhatsApp Request Form",
-    icon: MessageSquare,
-    href: (id) => `/workItems/whatsappRequest/new?requestId=${id}`,
-  },
-  {
-    id: "general-web",
-    label: "General Web",
-    icon: Globe2,
-    href: (id) => `/workItems/generalWeb/new?requestId=${id}`,
-  },
-  {
-    id: "grow",
-    label: "GROW Update",
-    icon: TrendingUp,
-    href: (id) => `/workItems/growUpdate/new?requestId=${id}`,
-  },
-];
 
 type DueDateFilter =
   | "all"
@@ -234,7 +192,10 @@ function MobileRequestCard({
             Status
           </span>
           <div className="mt-1 flex flex-wrap items-center gap-2">
-            <RequestStatusBadge status={row.displayStatus} />
+            <RequestLifecycleStatusBadge status={row.requestStatus} />
+            <span className="text-xs text-muted-foreground">
+              ADO: {REQUEST_STATUS_LABELS[row.displayStatus]}
+            </span>
             {row.pendingSyncCount > 0 && (
               <span className="text-xs text-amber-700">
                 {row.pendingSyncCount} pending update{row.pendingSyncCount === 1 ? "" : "s"}
@@ -325,79 +286,82 @@ function FilterTile({
   );
 }
 
-export function DashboardTable({ data }: { data: DashboardRequest[] }) {
+export function DashboardTable({
+  data,
+  canViewAllRequests = false,
+}: {
+  data: DashboardRequest[];
+  canViewAllRequests?: boolean;
+}) {
   const router = useRouter();
 
   const { profile } = useUserProfilePreferences();
   const myEmail = profile.email?.trim().toLowerCase() ?? "";
-  const myName = profile.name?.trim().toLowerCase() ?? "";
-  const hasIdentity = Boolean(myEmail || myName);
+  const accessibleData = useMemo(
+    () =>
+      myEmail
+        ? data.filter((row) =>
+            canAccessWorkRequest(row, myEmail, canViewAllRequests)
+          )
+        : [],
+    [canViewAllRequests, data, myEmail]
+  );
 
   const [search, setSearch] = useState("");
-  const [requester, setRequester] = useState("");
   const [dueDateFilter, setDueDateFilter] = useState<DueDateFilter>("all");
   const [dueFrom, setDueFrom] = useState<Date | undefined>(undefined);
   const [dueTo, setDueTo] = useState<Date | undefined>(undefined);
-  const [mineOnly, setMineOnly] = useState(false);
   const [pendingSyncOnly, setPendingSyncOnly] = useState(false);
   const [itemTypes, setItemTypes] = useState<Set<string>>(new Set());
   const [country, setCountry] = useState("");
   const [channel, setChannel] = useState("");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [filtersOpen, setFiltersOpen] = useState(false); // mobile filter disclosure
-  const [savingQuickAddType, setSavingQuickAddType] =
-    useState<WorkItemTypeId | null>(null);
   const visibleQuickAddTypeIds = getVisibleWorkItemTypeIds(profile.department);
-  const quickAddTypes = QUICK_ADD_TYPES.filter((type) =>
-    visibleQuickAddTypeIds.includes(type.id)
-  );
+  const quickAddCategories = WORK_ITEM_REQUEST_CATEGORIES.map((category) => ({
+    ...category,
+    types: category.itemIds
+      .map((id) => WORK_ITEM_REQUEST_TYPE_BY_ID.get(id))
+      .filter(
+        (type): type is WorkItemRequestTypeDefinition =>
+          type !== undefined && visibleQuickAddTypeIds.includes(type.id)
+      ),
+  })).filter((category) => category.types.length > 0);
 
   // Distinct country/channel values present in the data.
   const countries = useMemo(
-    () => Array.from(new Set(data.map((r) => r.country?.trim()).filter((v): v is string => !!v))).sort(),
-    [data]
+    () => Array.from(new Set(accessibleData.map((r) => r.country?.trim()).filter((v): v is string => !!v))).sort(),
+    [accessibleData]
   );
   const channels = useMemo(
-    () => Array.from(new Set(data.map((r) => r.channel?.trim()).filter((v): v is string => !!v))).sort(),
-    [data]
+    () => Array.from(new Set(accessibleData.map((r) => r.channel?.trim()).filter((v): v is string => !!v))).sort(),
+    [accessibleData]
   );
 
   const hasCustomDueRange = dueFrom !== undefined || dueTo !== undefined;
 
   const hasActiveFilters =
     search !== "" ||
-    requester !== "" ||
     dueDateFilter !== "all" ||
     hasCustomDueRange ||
-    mineOnly ||
     pendingSyncOnly ||
     itemTypes.size > 0 ||
     country !== "" ||
     channel !== "";
 
-  const isMine = (row: DashboardRequest) =>
-    (myEmail && row.requesterEmail?.trim().toLowerCase() === myEmail) ||
-    (myName && row.requesterName?.trim().toLowerCase() === myName);
-
-  // Text + item/country/channel facets only. The tiles (mine / due window /
+  // Text + item/country/channel facets only. The tiles (due window /
   // pending sync) count within this set, so each tile's number is independent
   // of the other tiles' on/off state.
   const tileBase = useMemo(() => {
     const q = search.toLowerCase();
-    const r = requester.toLowerCase();
     const types = Array.from(itemTypes) as (keyof DashboardRequest["itemCounts"])[];
-    return data.filter((row) => {
+    return accessibleData.filter((row) => {
       const matchesSearch =
         q === "" ||
         String(row.id).includes(q) ||
         row.title?.toLowerCase().includes(q) ||
-        row.requesterName?.toLowerCase().includes(q) ||
-        row.requesterEmail?.toLowerCase().includes(q) ||
         row.itemSummary.toLowerCase().includes(q) ||
         row.lastActivity?.title.toLowerCase().includes(q);
-
-      const matchesRequester =
-        r === "" || row.requesterName?.toLowerCase().includes(r);
 
       // OR within the item-type group: row has at least one selected type.
       const matchesItemTypes =
@@ -406,16 +370,15 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
       const matchesCountry = country === "" || row.country?.trim() === country;
       const matchesChannel = channel === "" || row.channel?.trim() === channel;
 
-      return matchesSearch && matchesRequester && matchesItemTypes && matchesCountry && matchesChannel;
+      return matchesSearch && matchesItemTypes && matchesCountry && matchesChannel;
     });
-  }, [data, search, requester, itemTypes, country, channel]);
+  }, [accessibleData, search, itemTypes, country, channel]);
 
   // Tile counts + the monthly-completion KPI, computed within tileBase.
   const tileMetrics = useMemo(() => {
     const dueThisMonth = tileBase.filter((r) => matchesDueDateFilter(r.dueDate, "this-month"));
     const completedThisMonth = dueThisMonth.filter((r) => r.submissionStatus === "SUBMITTED").length;
     return {
-      mine: tileBase.filter(isMine).length,
       dueThisMonth: dueThisMonth.length,
       dueNextMonth: tileBase.filter((r) => matchesDueDateFilter(r.dueDate, "next-month")).length,
       pendingSync: tileBase.filter((r) => r.pendingSyncCount > 0).length,
@@ -424,22 +387,19 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
         : null,
       completedThisMonth,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tileBase, myEmail, myName]);
+  }, [tileBase]);
 
   // The active tile facets, applied on top of tileBase for the table.
   // A custom From/To range, when set, takes precedence over the due presets.
   const filtered = useMemo(() => {
     return tileBase.filter((row) => {
-      const matchesMine = !mineOnly || isMine(row);
       const matchesDueDate = hasCustomDueRange
         ? inDueRange(row.dueDate, dueFrom, dueTo)
         : matchesDueDateFilter(row.dueDate, dueDateFilter);
       const matchesPendingSync = !pendingSyncOnly || row.pendingSyncCount > 0;
-      return matchesMine && matchesDueDate && matchesPendingSync;
+      return matchesDueDate && matchesPendingSync;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tileBase, mineOnly, dueDateFilter, dueFrom, dueTo, hasCustomDueRange, pendingSyncOnly, myEmail, myName]);
+  }, [tileBase, dueDateFilter, dueFrom, dueTo, hasCustomDueRange, pendingSyncOnly]);
 
   const visible = filtered.slice(0, visibleCount);
   const remaining = filtered.length - visibleCount;
@@ -475,11 +435,9 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
 
   function clearFilters() {
     setSearch("");
-    setRequester("");
     setDueDateFilter("all");
     setDueFrom(undefined);
     setDueTo(undefined);
-    setMineOnly(false);
     setPendingSyncOnly(false);
     setItemTypes(new Set());
     setCountry("");
@@ -490,48 +448,6 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
   function handleFilterChange(fn: () => void) {
     fn();
     setVisibleCount(PAGE_SIZE);
-  }
-
-  async function createQuickDraft(type: QuickAddType) {
-    setSavingQuickAddType(type.id);
-
-    try {
-      const response = await fetch("/api/workRequest", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "quick-draft",
-          requestedWorkItemType: type.id,
-          data: {
-            requesterName: profile.name,
-            requesterEmail: profile.email,
-            department: DEFAULT_WORK_REQUEST_DEPARTMENT,
-          },
-        }),
-      });
-      const result = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          typeof result?.message === "string"
-            ? result.message
-            : "Unable to create quick draft."
-        );
-      }
-
-      if (typeof result?.id !== "number") {
-        throw new Error("Quick draft was created without an id.");
-      }
-
-      toast.success("Draft request created.");
-      router.push(type.href(String(result.id)));
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Unable to create quick draft."
-      );
-    } finally {
-      setSavingQuickAddType(null);
-    }
   }
 
   return (
@@ -579,7 +495,7 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
             <div className="relative">
               <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
-                placeholder="Title, requester, email..."
+                placeholder="Title, request #, work item..."
                 value={search}
                 onChange={(e) =>
                   handleFilterChange(() => setSearch(e.target.value))
@@ -587,20 +503,6 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
                 className="h-9 pl-8 text-sm lg:h-8"
               />
             </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">
-              Requester
-            </label>
-            <Input
-              placeholder="Name..."
-              value={requester}
-              onChange={(e) =>
-                handleFilterChange(() => setRequester(e.target.value))
-              }
-              className="h-9 text-sm lg:h-8"
-            />
           </div>
 
           <Separator className="hidden lg:block" />
@@ -756,56 +658,51 @@ export function DashboardTable({ data }: { data: DashboardRequest[] }) {
             </p>
           </div>
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-            <Button asChild className="w-full bg-primaryCol text-white sm:w-auto">
-              <Link href="/workRequest/new">
-                <Plus className="h-4 w-4" />
-                New Work Request
-              </Link>
-            </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
-                  variant="outline"
-                  className="w-full sm:w-auto"
-                  disabled={savingQuickAddType !== null}
+                  className="w-full bg-primaryCol text-white sm:w-auto"
                 >
-                  {savingQuickAddType ? <Spinner /> : <Plus className="h-4 w-4" />}
-                  Quick Add
+                  <Plus className="h-4 w-4" />
+                  New Request
                   <ChevronDown className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuLabel>Quick Add</DropdownMenuLabel>
-                <DropdownMenuGroup>
-                  {quickAddTypes.map((type) => (
-                    <DropdownMenuItem
-                      key={type.id}
-                      disabled={savingQuickAddType !== null}
-                      onSelect={(event) => {
-                        event.preventDefault();
-                        void createQuickDraft(type);
-                      }}
-                    >
-                      <type.icon className="h-4 w-4" />
-                      {type.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuLabel>Choose first work item</DropdownMenuLabel>
+                {quickAddCategories.map((category, categoryIndex) => (
+                  <Fragment key={category.label}>
+                    {categoryIndex > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuLabel className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                      {category.label}
+                    </DropdownMenuLabel>
+                    <DropdownMenuGroup>
+                      {category.types.map((type) => {
+                        const Icon = QUICK_ADD_ICONS[type.id];
+
+                        return (
+                          <DropdownMenuItem
+                            key={type.id}
+                            onSelect={(event) => {
+                              event.preventDefault();
+                              router.push(`/workRequest/new?workItemType=${type.id}`);
+                            }}
+                          >
+                            <Icon className="h-4 w-4" />
+                            {type.label}
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuGroup>
+                  </Fragment>
+                ))}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         </div>
 
-        <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <FilterTile
-            label="My requests"
-            value={tileMetrics.mine}
-            detail={hasIdentity ? "Requested by me" : "Set your profile to use"}
-            icon={User}
-            active={mineOnly}
-            onClick={() => handleFilterChange(() => setMineOnly((v) => !v))}
-          />
+        <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <FilterTile
             label="Due this month"
             value={tileMetrics.dueThisMonth}

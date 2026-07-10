@@ -3,6 +3,13 @@ import { NextResponse } from "next/server";
 import { logWorkRequestActivity } from "@/lib/workRequestActivity";
 import { createWorkItemRevision } from "@/lib/workItemRevisions";
 import { sanitizeRichTextHtml } from "@/lib/richText";
+import {
+  normalizeAccessEmail,
+  parseWorkRequestContacts,
+  type WorkRequestContactInput,
+  workRequestVisibilityWhere,
+} from "@/lib/workRequestAccess";
+import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
 import { DEFAULT_WORK_REQUEST_DEPARTMENT } from "@/lib/workRequestMetadata";
 
 type CreateWorkRequestPayload = {
@@ -19,6 +26,7 @@ type CreateWorkRequestPayload = {
     notes?: string;
     adoRequest?: string;
     userStory?: string;
+    customerContacts?: string | WorkRequestContactInput[];
   };
 };
 
@@ -64,6 +72,7 @@ export async function POST(request: Request) {
 
       const requesterName = cleanOptionalString(data?.requesterName);
       const requesterEmail = cleanOptionalString(data?.requesterEmail);
+      const requesterEmailNormalized = normalizeAccessEmail(requesterEmail);
       const department = cleanOptionalString(data?.department) ?? DEFAULT_WORK_REQUEST_DEPARTMENT;
 
       const createdRequest = await prisma.$transaction(async (tx) => {
@@ -71,6 +80,7 @@ export async function POST(request: Request) {
           data: {
             requesterName,
             requesterEmail,
+            requesterEmailNormalized,
             department,
             submissionStatus: "DRAFT",
           },
@@ -125,6 +135,10 @@ export async function POST(request: Request) {
     const title = cleanOptionalString(data.title);
     const requesterName = cleanOptionalString(data.requesterName);
     const requesterEmail = cleanOptionalString(data.requesterEmail);
+    const requesterEmailNormalized = normalizeAccessEmail(requesterEmail);
+    const customerContacts = parseWorkRequestContacts(data.customerContacts).filter(
+      (contact) => contact.email !== requesterEmailNormalized
+    );
     const country = cleanOptionalString(data.country);
     const department = cleanOptionalString(data.department) ?? DEFAULT_WORK_REQUEST_DEPARTMENT;
     const channel = cleanOptionalString(data.channel);
@@ -144,6 +158,7 @@ export async function POST(request: Request) {
           title,
           requesterName,
           requesterEmail,
+          requesterEmailNormalized,
           country,
           department,
           channel,
@@ -151,7 +166,11 @@ export async function POST(request: Request) {
           notes: notesHtml || null,
           adoRequest: data.adoRequest?.trim() ? data.adoRequest.trim() : null,
           userStory: data.userStory?.trim() ? data.userStory.trim() : null,
+          contacts: {
+            create: customerContacts,
+          },
         },
+        include: { contacts: true },
       });
 
       const revision = await createWorkItemRevision(
@@ -197,8 +216,14 @@ export async function POST(request: Request) {
 
 export async function GET() {
   try {
+    const currentAccess = await getCurrentRequestAccess();
     const requests = await prisma.workRequest.findMany({
+      where: workRequestVisibilityWhere(
+        currentAccess.email,
+        currentAccess.canViewAllRequests
+      ),
       orderBy: { createdAt: "desc" },
+      include: { contacts: true },
     });
 
     return NextResponse.json(requests, { status: 200 });

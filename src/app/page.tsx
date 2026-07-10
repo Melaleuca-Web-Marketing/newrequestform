@@ -1,12 +1,19 @@
 import { DashboardTable } from "@/components/dashboard/DashboardTable";
 import type { DashboardRequest } from "@/components/dashboard/types";
+import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
+import { workRequestVisibilityWhere } from "@/lib/workRequestAccess";
 import { getRevisionSyncSummary } from "@/lib/workRequestRevisionSync";
 import prisma from "../../lib/prisma";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
+  const currentAccess = await getCurrentRequestAccess();
   const workRequests = await prisma.workRequest.findMany({
+    where: workRequestVisibilityWhere(
+      currentAccess.email,
+      currentAccess.canViewAllRequests
+    ),
     orderBy: { createdAt: "desc" },
     include: {
       _count: {
@@ -37,6 +44,11 @@ export default async function Home() {
           action: true,
           entityType: true,
           createdAt: true,
+        },
+      },
+      contacts: {
+        select: {
+          email: true,
         },
       },
     },
@@ -93,7 +105,12 @@ export default async function Home() {
     })
   );
 
-  return <DashboardTable data={dashboardRequests} />;
+  return (
+    <DashboardTable
+      data={dashboardRequests}
+      canViewAllRequests={currentAccess.canViewAllRequests}
+    />
+  );
 }
 
 function formatItemSummary(counts: DashboardRequest["itemCounts"]) {

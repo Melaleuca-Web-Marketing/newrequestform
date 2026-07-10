@@ -5,6 +5,7 @@ import {
   loadWorkRequestForSubmission,
 } from "@/lib/workRequestSubmission";
 import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import { canAccessWorkRequestId } from "@/lib/workRequestAccess.server";
 
 export async function POST(
   request: Request,
@@ -15,6 +16,10 @@ export async function POST(
 
   if (!Number.isInteger(workRequestId) || workRequestId <= 0) {
     return NextResponse.json({ error: "Invalid work request id" }, { status: 400 });
+  }
+
+  if (!(await canAccessWorkRequestId(workRequestId))) {
+    return NextResponse.json({ error: "Work request not found" }, { status: 404 });
   }
 
   const workRequest = await loadWorkRequestForSubmission(workRequestId);

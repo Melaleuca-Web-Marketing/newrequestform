@@ -670,7 +670,7 @@ export function DashboardTable({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64">
-                <DropdownMenuLabel>Choose first work item</DropdownMenuLabel>
+                <DropdownMenuLabel>Choose work item</DropdownMenuLabel>
                 {quickAddCategories.map((category, categoryIndex) => (
                   <Fragment key={category.label}>
                     {categoryIndex > 0 && <DropdownMenuSeparator />}

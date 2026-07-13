@@ -191,7 +191,7 @@ function SkuSetupPassSummary({ findings }: { findings: QaFinding[] }) {
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">SKU setup validation passed.</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Web availability, pricing, and points are active for the selected markets.
+            Web availability, pricing, and points will be active for the selected markets.
           </p>
         </div>
       </div>

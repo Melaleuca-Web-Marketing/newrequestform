@@ -12,6 +12,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+} from "@/components/ui/popover";
 import type {
   RequestLifecycleStatus,
   WorkItemLifecycleStatus,
@@ -2584,25 +2589,34 @@ function WorkItemLifecycleControl({
   }
 
   return (
-    <div className="min-w-[190px] space-y-2">
-      <Select
-        value={selectedStatus}
-        onValueChange={(value) => setPendingStatus(value as WorkItemLifecycleStatus)}
-      >
-        <SelectTrigger className="h-8 w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {WORK_ITEM_LIFECYCLE_STATUSES.map((itemStatus) => (
-            <SelectItem key={itemStatus} value={itemStatus}>
-              {WORK_ITEM_LIFECYCLE_LABELS[itemStatus]}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <Popover open={hasPendingChange}>
+      <PopoverAnchor asChild>
+        <div className="min-w-[96px]">
+          <Select
+            value={selectedStatus}
+            onValueChange={(value) => setPendingStatus(value as WorkItemLifecycleStatus)}
+          >
+            <SelectTrigger
+              aria-label="Work item status"
+              className={cn(
+                "h-6 w-full rounded-full px-2.5 py-0 text-xs font-semibold shadow-none transition-colors [&>svg]:h-3 [&>svg]:w-3",
+                WORK_ITEM_LIFECYCLE_STYLES[selectedStatus]
+              )}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {WORK_ITEM_LIFECYCLE_STATUSES.map((itemStatus) => (
+                <SelectItem key={itemStatus} value={itemStatus}>
+                  {WORK_ITEM_LIFECYCLE_LABELS[itemStatus]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </PopoverAnchor>
 
-      {hasPendingChange && (
-        <div className="rounded-lg border bg-background p-2 shadow-sm">
+      <PopoverContent align="start" side="bottom" sideOffset={6} className="w-80 p-2">
           <label className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             Update reason optional
           </label>
@@ -2620,9 +2634,8 @@ function WorkItemLifecycleControl({
               Update status
             </Button>
           </div>
-        </div>
-      )}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -2910,20 +2923,45 @@ function WorkItemExportButtons({
 }) {
   const baseHref = `/api/workRequest/${requestId}/workItems/${entityType}/${entityId}/export`;
   return (
-    <>
-      <Button type="button" variant="outline" size="sm" asChild>
-        <a href={`${baseHref}?format=pdf`}>
+    <DownloadFormatDropdown
+      pdfHref={`${baseHref}?format=pdf`}
+      excelHref={`${baseHref}?format=xlsx`}
+    />
+  );
+}
+
+function DownloadFormatDropdown({
+  pdfHref,
+  excelHref,
+}: {
+  pdfHref: string;
+  excelHref: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" size="sm">
           <Download className="h-3.5 w-3.5" />
-          PDF
-        </a>
-      </Button>
-      <Button type="button" variant="outline" size="sm" asChild>
-        <a href={`${baseHref}?format=xlsx`}>
-          <FileSpreadsheet className="h-3.5 w-3.5" />
-          Excel
-        </a>
-      </Button>
-    </>
+          Download
+          <ChevronDown className="h-3.5 w-3.5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-40">
+        <DropdownMenuLabel>File type</DropdownMenuLabel>
+        <DropdownMenuItem asChild>
+          <a href={pdfHref}>
+            <Download className="h-4 w-4" />
+            PDF
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <a href={excelHref}>
+            <FileSpreadsheet className="h-4 w-4" />
+            Excel
+          </a>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -3550,7 +3588,9 @@ function OpenStockEditList({
         const currentVersion = item.currentVersion ?? (item.history?.length ?? 0) + 1;
         const statusRecord = getStatusRecord("open-stock-sku", item.id);
         const lifecycleStatus =
-          statusRecord?.status ?? getOpenStockAutoLifecycleStatus(item);
+          item.status === "DRAFT"
+            ? "DRAFT"
+            : statusRecord?.status ?? getOpenStockAutoLifecycleStatus(item);
 
         return (
           <div
@@ -3563,14 +3603,26 @@ function OpenStockEditList({
             <div className="border-b bg-muted/20 px-4 py-4">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                 <div className="min-w-0">
-                  <div className="mb-2 flex flex-wrap items-center gap-2">
-                    <span className="rounded-full border border-primaryCol/25 bg-primaryCol/10 px-2.5 py-1 text-xs font-semibold text-primaryCol">
-                      Current version
-                    </span>
-                    <span className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <span className="inline-flex h-6 items-center rounded-full border bg-background px-2.5 text-xs font-semibold text-muted-foreground">
                       Version {currentVersion}
                     </span>
-                    <WorkItemLifecycleBadge status={lifecycleStatus} />
+                    <span className="h-4 w-px bg-border" aria-hidden="true" />
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Item status
+                    </span>
+                    <WorkItemLifecycleControl
+                      status={lifecycleStatus}
+                      canManage={canManageStatuses}
+                      onChange={(status, reason) =>
+                        onStatusChange({
+                          entityType: "open-stock-sku",
+                          entityId: item.id,
+                          status,
+                          reason,
+                        })
+                      }
+                    />
                   </div>
                   <div className="flex min-w-0 items-start gap-3">
                     <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primaryCol/10 text-primaryCol">
@@ -3584,41 +3636,21 @@ function OpenStockEditList({
                 </div>
 
                 <div className="flex flex-wrap gap-2 lg:justify-end">
-                  <WorkItemLifecycleControl
-                    status={lifecycleStatus}
-                    canManage={canManageStatuses}
-                    onChange={(status, reason) =>
-                      onStatusChange({
-                        entityType: "open-stock-sku",
-                        entityId: item.id,
-                        status,
-                        reason,
-                      })
-                    }
-                  />
                   <Button type="button" variant="outline" size="sm" asChild>
                     <Link href={`/workItems/openStock/${item.id}`}>
                       <Eye className="h-3.5 w-3.5" />
                       View details
                     </Link>
                   </Button>
+                  <DownloadFormatDropdown
+                    pdfHref={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=pdf`}
+                    excelHref={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=xlsx`}
+                  />
                   <Button type="button" variant="outline" size="sm" asChild>
                     <Link href={`/workItems/openStock/new?requestId=${requestId}&duplicateFrom=${item.id}`}>
                       <Copy className="h-3.5 w-3.5" />
                       Duplicate
                     </Link>
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" asChild>
-                    <a href={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=pdf`}>
-                      <Download className="h-3.5 w-3.5" />
-                      PDF
-                    </a>
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" asChild>
-                    <a href={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=xlsx`}>
-                      <FileSpreadsheet className="h-3.5 w-3.5" />
-                      Excel
-                    </a>
                   </Button>
                   <VersionButton
                     open={versionPanelId === item.id}

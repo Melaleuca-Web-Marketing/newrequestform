@@ -4,6 +4,7 @@ import type {
 } from "@prisma/client";
 
 type OpenStockStatusInput = {
+  status?: string | null;
   sku?: string | null;
   content?: Array<{
     productName?: string | null;
@@ -59,11 +60,11 @@ export const REQUEST_LIFECYCLE_STYLES: Record<RequestLifecycleStatus, string> = 
 
 export const WORK_ITEM_LIFECYCLE_STYLES: Record<WorkItemLifecycleStatus, string> = {
   DRAFT: "border-muted-foreground/20 bg-muted/40 text-muted-foreground",
-  NEW: "border-blue-300 bg-blue-50 text-blue-700",
-  ACTIVE: "border-orange-300 bg-orange-50 text-orange-700",
-  BLOCKED: "border-amber-400 bg-amber-50 text-amber-800",
+  NEW: "border-primaryCol/25 bg-primaryCol/10 text-primaryCol",
+  ACTIVE: "border-blue-300 bg-blue-50 text-blue-700",
+  BLOCKED: "border-red-300 bg-red-50 text-red-700",
   CLOSED: "border-slate-300 bg-slate-100 text-slate-700",
-  REMOVED: "border-red-300 bg-red-50 text-red-700",
+  REMOVED: "border-slate-500 bg-slate-200 text-slate-800",
 };
 
 export function isRequestLifecycleStatus(
@@ -87,6 +88,7 @@ export function isWorkItemLifecycleStatus(
 export function getOpenStockAutoLifecycleStatus(
   item: OpenStockStatusInput
 ): WorkItemLifecycleStatus {
+  if (item.status === "DRAFT") return "DRAFT";
   if (!item.sku?.trim()) return "DRAFT";
   if (!Array.isArray(item.content) || item.content.length === 0) return "DRAFT";
 

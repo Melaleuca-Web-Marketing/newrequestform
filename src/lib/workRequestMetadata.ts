@@ -34,20 +34,15 @@ export const WORK_REQUEST_COUNTRIES = [
 export type WorkRequestCountry = (typeof WORK_REQUEST_COUNTRIES)[number];
 
 export const WORK_REQUEST_DEPARTMENTS = [
-  "Administrative",
-  "Customer Care",
-  "Finance",
-  "Human Resources",
-  "Information Technology",
-  "Legal",
-  "Marketing",
-  "Operations",
-  "Research and Development",
-  "Riverbend",
-  "Sales",
-  "SEO",
-  "Services",
   "Web Marketing",
+  "Marketing",
+  "Product Marketing",
+  "Promotions",
+  "Email Marketing",
+  "Creative",
+  "Operations",
+  "Sales",
+  "Administrative",
 ] as const;
 
 export type WorkRequestDepartment = (typeof WORK_REQUEST_DEPARTMENTS)[number];

@@ -1,6 +1,7 @@
 "use client";
 
-import { CircleUserRound } from "lucide-react";
+import { CircleUserRound, Monitor, Moon, Sun } from "lucide-react";
+import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,12 +17,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { DEPARTMENTS, type DepartmentId } from "@/lib/userPreferences";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 
 export function UserProfileMenu() {
   const { profile, updateProfile } = useUserProfilePreferences();
+  const { theme, setTheme } = useTheme();
   const triggerLabel = profile.name.trim() || "Profile";
+  const selectedTheme = theme ?? "system";
 
   return (
     <Popover>
@@ -91,6 +95,40 @@ export function UserProfileMenu() {
                 Show all work item types
               </Button>
             )}
+          </div>
+
+          <Separator />
+
+          <div className="space-y-2">
+            <Label htmlFor="profile-theme">Theme</Label>
+            <Select
+              value={selectedTheme}
+              onValueChange={(value) => setTheme(value)}
+            >
+              <SelectTrigger id="profile-theme" className="w-full">
+                <SelectValue placeholder="Select a theme..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="light">
+                  <span className="flex items-center gap-2">
+                    <Sun className="h-4 w-4" />
+                    Light
+                  </span>
+                </SelectItem>
+                <SelectItem value="dark">
+                  <span className="flex items-center gap-2">
+                    <Moon className="h-4 w-4" />
+                    Dark
+                  </span>
+                </SelectItem>
+                <SelectItem value="system">
+                  <span className="flex items-center gap-2">
+                    <Monitor className="h-4 w-4" />
+                    System
+                  </span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
       </PopoverContent>

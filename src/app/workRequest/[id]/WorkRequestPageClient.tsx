@@ -1442,7 +1442,7 @@ export default function WorkRequestPageClient({
             <div className="h-px flex-1 bg-border" />
             <div className="flex items-center gap-2 text-sm font-medium text-primaryCol">
               <ArrowRight className="h-4 w-4" />
-              <span>Now add your first work item</span>
+              <span>Now add a work item</span>
             </div>
             <div className="h-px flex-1 bg-border" />
           </div>

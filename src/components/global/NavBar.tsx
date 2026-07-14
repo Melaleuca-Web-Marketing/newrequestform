@@ -1,4 +1,3 @@
-import { ModeToggle } from "../ui/themeswitch";
 import Link from "next/link";
 import { LayoutDashboard } from "lucide-react";
 import { UserProfileMenu } from "@/components/global/UserProfileMenu";
@@ -24,7 +23,6 @@ export default function NavBar() {
         <NavLinks />
         <FeedbackDialog />
         <UserProfileMenu />
-        <ModeToggle />
       </div>
     </nav>
   );

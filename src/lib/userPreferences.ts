@@ -17,12 +17,14 @@ export type WorkItemTypeId = (typeof WORK_ITEM_TYPE_IDS)[number];
 
 export const DEPARTMENTS = [
   { id: "web-marketing", label: "Web Marketing" },
+  { id: "marketing", label: "Marketing" },
   { id: "product-marketing", label: "Product Marketing" },
   { id: "promotions", label: "Promotions" },
   { id: "email-marketing", label: "Email Marketing" },
   { id: "creative", label: "Creative" },
   { id: "operations", label: "Operations" },
-  { id: "admin", label: "Admin" },
+  { id: "sales", label: "Sales" },
+  { id: "admin", label: "Administrative" },
 ] as const;
 
 export type DepartmentId = (typeof DEPARTMENTS)[number]["id"];
@@ -40,25 +42,58 @@ export const DEFAULT_USER_PROFILE: UserProfilePreferences = {
 };
 
 const DEPARTMENT_IDS = new Set<string>(DEPARTMENTS.map((department) => department.id));
+const DEPARTMENT_LABEL_TO_ID = new Map<string, DepartmentId>(
+  DEPARTMENTS.map((department) => [department.label.toLowerCase(), department.id])
+);
+
+function normalizeDepartmentId(value: unknown): DepartmentId | "" {
+  if (typeof value !== "string") return "";
+
+  const trimmedValue = value.trim();
+  if (DEPARTMENT_IDS.has(trimmedValue)) {
+    return trimmedValue as DepartmentId;
+  }
+
+  return DEPARTMENT_LABEL_TO_ID.get(trimmedValue.toLowerCase()) ?? "";
+}
+
+const PRODUCT_STORE_WORK_ITEMS: WorkItemTypeId[] = [
+  "open-stock-sku",
+  "coupon-promo",
+  "upload-promo",
+];
+
+const COMMUNICATIONS_WORK_ITEMS: WorkItemTypeId[] = [
+  "email",
+  "sms",
+  "whatsapp",
+];
+
+const GENERAL_WORK_ITEMS: WorkItemTypeId[] = ["general-web"];
+
+const MARKETING_WORK_ITEMS: WorkItemTypeId[] = [
+  ...PRODUCT_STORE_WORK_ITEMS,
+  ...COMMUNICATIONS_WORK_ITEMS,
+  ...GENERAL_WORK_ITEMS,
+];
 
 const WORK_ITEM_DEPARTMENT_ACCESS: Record<DepartmentId, WorkItemTypeId[]> = {
-  "web-marketing": ["open-stock-sku", "coupon-promo", "upload-promo", "email", "sms", "whatsapp", "general-web"],
-  "product-marketing": ["open-stock-sku", "coupon-promo", "upload-promo", "general-web"],
-  promotions: ["coupon-promo", "upload-promo", "general-web"],
-  "email-marketing": ["email", "sms", "whatsapp", "general-web"],
-  creative: ["email", "sms", "whatsapp", "general-web"],
-  operations: ["open-stock-sku", "upload-promo", "general-web"],
-  admin: ["open-stock-sku", "coupon-promo", "upload-promo", "email", "sms", "whatsapp", "general-web", "grow"],
+  "web-marketing": MARKETING_WORK_ITEMS,
+  marketing: MARKETING_WORK_ITEMS,
+  "product-marketing": MARKETING_WORK_ITEMS,
+  promotions: MARKETING_WORK_ITEMS,
+  "email-marketing": MARKETING_WORK_ITEMS,
+  creative: MARKETING_WORK_ITEMS,
+  operations: GENERAL_WORK_ITEMS,
+  sales: ["grow", ...GENERAL_WORK_ITEMS],
+  admin: WORK_ITEM_TYPE_IDS.slice(),
 };
 
 export function sanitizeUserProfile(value: unknown): UserProfilePreferences {
   if (!value || typeof value !== "object") return DEFAULT_USER_PROFILE;
 
   const candidate = value as Partial<UserProfilePreferences>;
-  const department =
-    typeof candidate.department === "string" && DEPARTMENT_IDS.has(candidate.department)
-      ? (candidate.department as DepartmentId)
-      : "";
+  const department = normalizeDepartmentId(candidate.department);
 
   return {
     name: typeof candidate.name === "string" ? candidate.name : "",
@@ -71,9 +106,9 @@ export function getDepartmentLabel(departmentId: DepartmentId | "") {
   return DEPARTMENTS.find((department) => department.id === departmentId)?.label ?? "";
 }
 
-export function getVisibleWorkItemTypeIds(departmentId: DepartmentId | "") {
+export function getVisibleWorkItemTypeIds(departmentId: DepartmentId | ""): WorkItemTypeId[] {
   if (!departmentId) {
-    return WORK_ITEM_TYPE_IDS.filter((id) => id !== "grow");
+    return GENERAL_WORK_ITEMS;
   }
 
   return WORK_ITEM_DEPARTMENT_ACCESS[departmentId];

@@ -41,8 +41,16 @@ const IMPORT_STEPS: { id: ImportStepId; label: string; description: string }[] =
 
 export default function LiveImportPanel({
   onImport,
+  embedded = false,
+  hideCollapsedHeader = false,
+  openToken,
+  className,
 }: {
   onImport: (payload: ImportPayload) => void;
+  embedded?: boolean;
+  hideCollapsedHeader?: boolean;
+  openToken?: number;
+  className?: string;
 }) {
   const [connection, setConnection] = useState<ConnectionState>("idle");
   const [checking, setChecking] = useState(false);
@@ -52,6 +60,7 @@ export default function LiveImportPanel({
   const [sku, setSku] = useState("");
   const [importStep, setImportStep] = useState<ImportStepId | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const previousOpenTokenRef = useRef(openToken);
   const pollRef = useRef<number | null>(null);
   const progressTimersRef = useRef<number[]>([]);
 
@@ -101,6 +110,15 @@ export default function LiveImportPanel({
       clearProgressTimers();
     };
   }, []);
+
+  useEffect(() => {
+    if (openToken === undefined || openToken === previousOpenTokenRef.current) {
+      return;
+    }
+
+    previousOpenTokenRef.current = openToken;
+    setExpanded(true);
+  }, [openToken]);
 
   async function openLoginForManualSignIn() {
     const response = await fetch("/api/liveImport/connect", { method: "POST" });
@@ -180,8 +198,17 @@ export default function LiveImportPanel({
         ? "Awaiting login"
         : "Not connected";
 
+  if (hideCollapsedHeader && !expanded) {
+    return null;
+  }
+
   return (
-    <div className="rounded-xl border bg-background p-3">
+    <div
+      className={cn(
+        embedded ? "rounded-lg bg-background/70 p-3" : "rounded-xl border bg-background p-3",
+        className
+      )}
+    >
       <button
         type="button"
         aria-expanded={expanded}

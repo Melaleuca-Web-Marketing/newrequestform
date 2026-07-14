@@ -64,14 +64,21 @@ import {
 } from "./requestStatus";
 import type { DashboardRequest } from "./types";
 
-const ITEM_TYPES: { key: keyof DashboardRequest["itemCounts"]; label: string }[] = [
-  { key: "openStock", label: "Open Stock" },
-  { key: "coupons", label: "Coupons" },
-  { key: "promoUploads", label: "Promotions" },
-  { key: "emailRequests", label: "Email" },
-  { key: "smsNotifications", label: "SMS" },
-  { key: "whatsappRequests", label: "WhatsApp" },
-  { key: "generalWebRequests", label: "General Web" },
+type ItemCountKey = Exclude<keyof DashboardRequest["itemCounts"], "total">;
+
+const ITEM_TYPE_FILTERS: {
+  id: WorkItemTypeId;
+  key: ItemCountKey;
+  label: string;
+}[] = [
+  { id: "open-stock-sku", key: "openStock", label: "Open Stock" },
+  { id: "coupon-promo", key: "coupons", label: "Coupons" },
+  { id: "upload-promo", key: "promoUploads", label: "Incrementals" },
+  { id: "email", key: "emailRequests", label: "Email" },
+  { id: "sms", key: "smsNotifications", label: "SMS" },
+  { id: "whatsapp", key: "whatsappRequests", label: "WhatsApp" },
+  { id: "grow", key: "growUpdates", label: "GROW" },
+  { id: "general-web", key: "generalWebRequests", label: "General Web" },
 ];
 
 const ALL_SENTINEL = "__all";
@@ -312,7 +319,7 @@ export function DashboardTable({
   const [dueFrom, setDueFrom] = useState<Date | undefined>(undefined);
   const [dueTo, setDueTo] = useState<Date | undefined>(undefined);
   const [pendingSyncOnly, setPendingSyncOnly] = useState(false);
-  const [itemTypes, setItemTypes] = useState<Set<string>>(new Set());
+  const [itemTypes, setItemTypes] = useState<Set<ItemCountKey>>(new Set());
   const [country, setCountry] = useState("");
   const [channel, setChannel] = useState("");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -327,6 +334,14 @@ export function DashboardTable({
           type !== undefined && visibleQuickAddTypeIds.includes(type.id)
       ),
   })).filter((category) => category.types.length > 0);
+  const visibleWorkItemFilters = ITEM_TYPE_FILTERS.map((type) => ({
+    ...type,
+    requestCount: accessibleData.filter((row) => row.itemCounts[type.key] > 0).length,
+  })).filter(
+    (type) =>
+      visibleQuickAddTypeIds.includes(type.id) &&
+      type.requestCount > 0
+  );
 
   // Distinct country/channel values present in the data.
   const countries = useMemo(
@@ -354,7 +369,7 @@ export function DashboardTable({
   // of the other tiles' on/off state.
   const tileBase = useMemo(() => {
     const q = search.toLowerCase();
-    const types = Array.from(itemTypes) as (keyof DashboardRequest["itemCounts"])[];
+    const types = Array.from(itemTypes);
     return accessibleData.filter((row) => {
       const matchesSearch =
         q === "" ||
@@ -377,7 +392,9 @@ export function DashboardTable({
   // Tile counts + the monthly-completion KPI, computed within tileBase.
   const tileMetrics = useMemo(() => {
     const dueThisMonth = tileBase.filter((r) => matchesDueDateFilter(r.dueDate, "this-month"));
-    const completedThisMonth = dueThisMonth.filter((r) => r.submissionStatus === "SUBMITTED").length;
+    const completedThisMonth = dueThisMonth.filter((r) =>
+      r.requestStatus === "CLOSED" || r.requestStatus === "REMOVED"
+    ).length;
     return {
       dueThisMonth: dueThisMonth.length,
       dueNextMonth: tileBase.filter((r) => matchesDueDateFilter(r.dueDate, "next-month")).length,
@@ -403,6 +420,7 @@ export function DashboardTable({
 
   const visible = filtered.slice(0, visibleCount);
   const remaining = filtered.length - visibleCount;
+  const showMonthCompletion = tileMetrics.dueThisMonth > 0;
 
   // Choosing a due preset (sidebar or tile) clears any custom range, and vice
   // versa, so only one due-date mode is ever active.
@@ -422,7 +440,7 @@ export function DashboardTable({
     });
   }
 
-  function toggleItemType(key: string) {
+  function toggleItemType(key: ItemCountKey) {
     handleFilterChange(() =>
       setItemTypes((prev) => {
         const next = new Set(prev);
@@ -566,37 +584,41 @@ export function DashboardTable({
             </div>
           </div>
 
-          <Separator className="hidden lg:block" />
+          {visibleWorkItemFilters.length > 0 && (
+            <>
+              <Separator className="hidden lg:block" />
 
-          <div className="flex flex-col gap-2 md:col-span-2">
-            <label className="text-xs font-medium text-muted-foreground">
-              Work Items
-            </label>
-            <div className="flex flex-wrap gap-2 lg:flex-col lg:gap-1">
-              {ITEM_TYPES.map((type) => {
-                const active = itemTypes.has(type.key);
-                const count = tileBase.filter((r) => r.itemCounts[type.key] > 0).length;
-                return (
-                  <button
-                    key={type.key}
-                    onClick={() => toggleItemType(type.key)}
-                    aria-pressed={active}
-                    className={cn(
-                      "flex shrink-0 items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors lg:py-1.5",
-                      active
-                        ? "bg-primaryCol font-medium text-white"
-                        : "border bg-background text-foreground hover:bg-muted lg:border-transparent lg:bg-transparent"
-                    )}
-                  >
-                    <span>{type.label}</span>
-                    <span className={cn("text-xs", active ? "text-white/70" : "text-muted-foreground")}>
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+              <div className="flex flex-col gap-2 md:col-span-2">
+                <label className="text-xs font-medium text-muted-foreground">
+                  Work Items
+                </label>
+                <div className="flex flex-wrap gap-2 lg:flex-col lg:gap-1">
+                  {visibleWorkItemFilters.map((type) => {
+                    const active = itemTypes.has(type.key);
+                    const count = tileBase.filter((r) => r.itemCounts[type.key] > 0).length;
+                    return (
+                      <button
+                        key={type.key}
+                        onClick={() => toggleItemType(type.key)}
+                        aria-pressed={active}
+                        className={cn(
+                          "flex shrink-0 items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors lg:py-1.5",
+                          active
+                            ? "bg-primaryCol font-medium text-white"
+                            : "border bg-background text-foreground hover:bg-muted lg:border-transparent lg:bg-transparent"
+                        )}
+                      >
+                        <span>{type.label}</span>
+                        <span className={cn("text-xs", active ? "text-white/70" : "text-muted-foreground")}>
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
 
           {countries.length > 0 && (
             <div className="flex flex-col gap-1.5 md:col-span-2">
@@ -702,7 +724,7 @@ export function DashboardTable({
           </div>
         </div>
 
-        <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           <FilterTile
             label="Due this month"
             value={tileMetrics.dueThisMonth}
@@ -736,7 +758,7 @@ export function DashboardTable({
             active={pendingSyncOnly}
             onClick={() => handleFilterChange(() => setPendingSyncOnly((v) => !v))}
           />
-          {/* Read-only KPI: share of this month's due requests already submitted. */}
+          {showMonthCompletion && (
           <div className="rounded-md border bg-background px-4 py-3">
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -753,6 +775,7 @@ export function DashboardTable({
                 : `${tileMetrics.completedThisMonth}/${tileMetrics.dueThisMonth} submitted`}
             </div>
           </div>
+          )}
         </div>
 
         <div className="mb-3 flex items-center justify-between gap-3">

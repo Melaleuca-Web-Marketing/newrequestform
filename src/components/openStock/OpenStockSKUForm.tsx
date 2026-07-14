@@ -45,7 +45,7 @@ import {
   PRODUCT_CATEGORY_GROUPS,
 } from "@/lib/openStock/categoryFacets";
 import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
-import { AlertCircle, AlertTriangle, Check, ChevronDown, Copy, Download, Loader2, Plus, Upload, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, ChevronDown, Copy, Download, Loader2, Plus, Search, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import QaPanel from "./QaPanel";
 import LiveImportPanel from "./LiveImportPanel";
@@ -883,6 +883,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   const [qaResult, setQaResult] = useState<QaResult | null>(null);
   const [qaRunning, setQaRunning] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [liveImportOpenToken, setLiveImportOpenToken] = useState(0);
   const [prefilledUnsaved, setPrefilledUnsaved] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const initialImportAppliedRef = useRef(false);
@@ -1560,49 +1561,64 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       className="flex min-w-0 flex-col"
     >
       {/* ── Import from Excel ──────────────────────────────────────────────── */}
-      <div className="mb-4 flex flex-col gap-3 rounded-xl border bg-muted/30 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-sm font-semibold">Start from a spreadsheet</p>
-          <p className="text-xs text-muted-foreground">
-            Import a filled-out template to populate the form, then review and save.
-          </p>
+      <div className="mb-4 rounded-xl border bg-muted/30 px-4 py-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold">Start from existing data</p>
+            <p className="text-xs text-muted-foreground">
+              Use a spreadsheet template or optionally pull content from a live SKU, then review and save.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button asChild variant="outline" size="sm">
+              <a href="/api/openStock/template">
+                <Download className="mr-1 h-3.5 w-3.5" />
+                Download template
+              </a>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={importing}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {importing ? (
+                <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Upload className="mr-1 h-3.5 w-3.5" />
+              )}
+              Import from Excel
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setLiveImportOpenToken((current) => current + 1)}
+            >
+              <Search className="mr-1 h-3.5 w-3.5" />
+              Import live SKU
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="hidden"
+              onChange={handleImportFile}
+            />
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button asChild variant="outline" size="sm">
-            <a href="/api/openStock/template">
-              <Download className="mr-1 h-3.5 w-3.5" />
-              Download template
-            </a>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={importing}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {importing ? (
-              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Upload className="mr-1 h-3.5 w-3.5" />
-            )}
-            Import from Excel
-          </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            className="hidden"
-            onChange={handleImportFile}
-          />
-        </div>
+
+        <LiveImportPanel
+          onImport={applyImport}
+          embedded
+          hideCollapsedHeader
+          openToken={liveImportOpenToken}
+          className="mt-3 border-t pt-3"
+        />
       </div>
 
       {/* ── Section content ───────────────────────────────────────────────── */}
-      <div className="mb-4">
-        <LiveImportPanel onImport={applyImport} />
-      </div>
-
       <div className="min-w-0 pb-2 space-y-4">
         {/* Section 0 — Markets */}
         <div data-fp-section={0} className="scroll-mt-4 rounded-xl border bg-background p-5">

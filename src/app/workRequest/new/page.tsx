@@ -43,6 +43,7 @@ import { FlagLabel } from "@/components/ui/flag-label";
 import { getWorkRequestCountryFlag } from "@/lib/flags";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import {
+  getDepartmentLabel,
   getVisibleWorkItemTypeIds,
   type DepartmentId,
   type WorkItemTypeId,
@@ -68,15 +69,15 @@ const STEPS = [
     number: 1,
     label: "Create your request",
     description:
-      "Give your request a clear title and fill in your contact details. This tells the team who is asking and what it's for.",
+      "Choose the work item you need, then add a clear title and contact details so the team knows who is asking and what it's for.",
     active: true,
     done: false,
   },
   {
     number: 2,
-    label: "Add your work items",
+    label: "Complete the work item",
     description:
-      "After submitting, you'll be taken to your new request where you can add the specific items the team needs to work on — like product SKUs.",
+      "After creating the request, you'll go directly to the selected form to add the specific details the team needs to start work.",
     active: false,
     done: false,
   },
@@ -86,27 +87,24 @@ const TIPS = [
   { icon: FileText, text: "A descriptive title (e.g. 'NA March Open Stock')" },
   { icon: User, text: "Your name and Melaleuca email address" },
   { icon: CalendarDays, text: "A go-live date if the request is time-sensitive" },
-  { icon: Package, text: "Product details ready for Step 2" },
+  { icon: Package, text: "Details ready for the work item you choose" },
 ];
 
 function profileDepartmentToWorkRequestDepartment(
   department: DepartmentId | ""
 ): WorkRequestDepartment {
-  switch (department) {
-    case "web-marketing":
-      return "Web Marketing";
-    case "operations":
-      return "Operations";
-    case "admin":
-      return "Administrative";
-    case "product-marketing":
-    case "promotions":
-    case "email-marketing":
-    case "creative":
-      return "Marketing";
-    default:
-      return DEFAULT_WORK_REQUEST_DEPARTMENT;
-  }
+  const label = getDepartmentLabel(department);
+  return WORK_REQUEST_DEPARTMENTS.includes(label as WorkRequestDepartment)
+    ? (label as WorkRequestDepartment)
+    : DEFAULT_WORK_REQUEST_DEPARTMENT;
+}
+
+function getUrlWorkItemType() {
+  if (typeof window === "undefined") return null;
+
+  return getWorkItemRequestType(
+    new URLSearchParams(window.location.search).get("workItemType")
+  );
 }
 
 function ProcessSidebar() {
@@ -194,18 +192,14 @@ function ProcessSidebar() {
 export default function NewWorkRequest() {
   const router = useRouter();
   const { loaded: profileLoaded, profile } = useUserProfilePreferences();
-  const [queryWorkItemTypeId, setQueryWorkItemTypeId] = useState<string | null>(
-    null
+  const [selectedWorkItemTypeId, setSelectedWorkItemTypeId] = useState(
+    () => getUrlWorkItemType()?.id ?? ""
   );
-  const selectedQueryType = getWorkItemRequestType(queryWorkItemTypeId);
+  const selectedWorkItemType = getWorkItemRequestType(selectedWorkItemTypeId);
   const visibleWorkItemTypeIds = useMemo(
     () => getVisibleWorkItemTypeIds(profile.department),
     [profile.department]
   );
-  const selectedInitialWorkItemType =
-    selectedQueryType && visibleWorkItemTypeIds.includes(selectedQueryType.id)
-      ? selectedQueryType
-      : null;
   const firstWorkItemCategories = useMemo(
     () =>
       WORK_ITEM_REQUEST_CATEGORIES.map((category) => ({
@@ -230,10 +224,10 @@ export default function NewWorkRequest() {
     formState: { errors },
   } = useForm<WorkRequestFormData>({
     defaultValues: {
-      requestedWorkItemType: selectedInitialWorkItemType?.id ?? "",
+      requestedWorkItemType: selectedWorkItemType?.id ?? "",
       country: "",
       department: profileDepartmentToWorkRequestDepartment(profile.department),
-      channel: selectedInitialWorkItemType?.channel ?? "",
+      channel: selectedWorkItemType?.channel ?? "",
       customerContacts: "",
       mandatoryDate: "",
       notes: "",
@@ -243,10 +237,23 @@ export default function NewWorkRequest() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setQueryWorkItemTypeId(
-      new URLSearchParams(window.location.search).get("workItemType")
-    );
-  }, []);
+    if (selectedWorkItemTypeId) return;
+
+    const queryWorkItemType = getUrlWorkItemType();
+    if (!queryWorkItemType || !visibleWorkItemTypeIds.includes(queryWorkItemType.id)) {
+      return;
+    }
+
+    setValue("requestedWorkItemType", queryWorkItemType.id, {
+      shouldDirty: false,
+      shouldValidate: true,
+    });
+    setSelectedWorkItemTypeId(queryWorkItemType.id);
+    setValue("channel", queryWorkItemType.channel, {
+      shouldDirty: false,
+      shouldValidate: true,
+    });
+  }, [selectedWorkItemTypeId, setValue, visibleWorkItemTypeIds]);
 
   useEffect(() => {
     if (!profileLoaded) return;
@@ -273,26 +280,19 @@ export default function NewWorkRequest() {
       });
     }
 
-    const currentWorkItemType = getValues("requestedWorkItemType");
+    const currentWorkItemType =
+      getValues("requestedWorkItemType") || selectedWorkItemTypeId;
     const currentWorkItemIsVisible =
       !currentWorkItemType ||
       visibleWorkItemTypeIds.includes(currentWorkItemType as WorkItemTypeId);
 
     if (!currentWorkItemIsVisible) {
+      setSelectedWorkItemTypeId("");
       setValue("requestedWorkItemType", "", {
         shouldDirty: true,
         shouldValidate: true,
       });
       setValue("channel", "", { shouldDirty: true, shouldValidate: true });
-    } else if (selectedInitialWorkItemType && !currentWorkItemType) {
-      setValue("requestedWorkItemType", selectedInitialWorkItemType.id, {
-        shouldDirty: false,
-        shouldValidate: true,
-      });
-      setValue("channel", selectedInitialWorkItemType.channel, {
-        shouldDirty: false,
-        shouldValidate: true,
-      });
     }
   }, [
     getValues,
@@ -300,7 +300,7 @@ export default function NewWorkRequest() {
     profile.email,
     profile.name,
     profileLoaded,
-    selectedInitialWorkItemType,
+    selectedWorkItemTypeId,
     setValue,
     visibleWorkItemTypeIds,
   ]);
@@ -312,6 +312,7 @@ export default function NewWorkRequest() {
       shouldDirty: true,
       shouldValidate: true,
     });
+    setSelectedWorkItemTypeId(value);
 
     if (workItemType) {
       setValue("channel", workItemType.channel, {
@@ -328,7 +329,7 @@ export default function NewWorkRequest() {
       const firstWorkItemType = getWorkItemRequestType(data.requestedWorkItemType);
 
       if (!firstWorkItemType) {
-        throw new Error("A first work item type is required");
+        throw new Error("A work item type is required");
       }
 
       const response = await fetch("/api/workRequest", {
@@ -368,23 +369,22 @@ export default function NewWorkRequest() {
                 <div className="mb-1">
                   <h2 className="font-bold text-2xl">Create New Work Request</h2>
                   <FieldDescription>
-                    Step 1 of 2 — Fill in the details below. You&apos;ll add
-                    work items on the next screen.
+                    Step 1 of 2 - Fill in the request details and choose the work item to start with.
                   </FieldDescription>
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <Field className="md:col-span-2">
                     <FieldLabel htmlFor="requestedWorkItemType">
-                      First Work Item *
+                      Work Item *
                     </FieldLabel>
                     <Select
                       name="requestedWorkItemType"
-                      value={watch("requestedWorkItemType") || ""}
+                      value={selectedWorkItemTypeId}
                       onValueChange={handleFirstWorkItemChange}
                     >
                       <SelectTrigger id="requestedWorkItemType" className="w-full">
-                        <SelectValue placeholder="Choose the first work item..." />
+                        <SelectValue placeholder="Choose work item..." />
                       </SelectTrigger>
                       <SelectContent>
                         {firstWorkItemCategories.map((category, categoryIndex) => (
@@ -407,7 +407,7 @@ export default function NewWorkRequest() {
                     <input
                       type="hidden"
                       {...register("requestedWorkItemType", {
-                        required: "Choose the first work item for this request",
+                        required: "Choose a work item for this request",
                       })}
                     />
                     <FieldDescription>

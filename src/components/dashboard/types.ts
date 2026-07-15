@@ -8,6 +8,7 @@ export type DashboardWorkItemCounts = {
   smsNotifications: number;
   whatsappRequests: number;
   generalWebRequests: number;
+  pdpRequests: number;
   growUpdates: number;
   total: number;
 };

@@ -1,6 +1,7 @@
 import { CULTURE_LABELS, type CultureCode } from "@/lib/cultures";
 import { formatDate } from "@/lib/dateUtils";
 import type { OpenStockExportRecord } from "@/lib/openStock/export";
+import { formatProductFacetSelections } from "@/lib/openStock/categoryFacets";
 import { richTextToPlainText, sanitizeRichTextHtml } from "@/lib/richText";
 import { formatPrice, toTitleCase } from "@/lib/textUtils";
 import { readFileSync } from "fs";
@@ -652,7 +653,7 @@ export function buildOpenStockPdfExport({ item, currentVersion }: ExportContext)
     ["Markets", marketLabels],
     ["Stamp", item.stamp ? toTitleCase(item.stamp) : "None"],
     ["Off Sale Messaging", item.offSaleMessage ? toTitleCase(item.offSaleMessage) : "None"],
-    ["PDP Requested", item.isPdpRequested ? "Yes" : "No"],
+    ["Detail Page Requested", item.isPdpRequested ? "Yes" : "No"],
   ]);
   addKeyValueRows([
     ["Notes", item.notes || ""],
@@ -670,7 +671,7 @@ export function buildOpenStockPdfExport({ item, currentVersion }: ExportContext)
   addSection("Categories & Facets", "Optional placement and filter suggestions.");
   addKeyValueRows([
     ["Suggested Categories", listText(item.categorySuggestions) || ""],
-    ["Dietary Need Facets", listText(item.dietaryNeedFacets) || ""],
+    ["Product Facets", formatProductFacetSelections(item.dietaryNeedFacets)],
   ]);
 
   addSection("Related SKUs", "Copy-friendly SKU lists for recommendations and accessories.");

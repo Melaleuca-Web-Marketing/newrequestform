@@ -5,6 +5,7 @@ import { logWorkRequestActivity } from "@/lib/workRequestActivity";
 import { createWorkItemRevision } from "@/lib/workItemRevisions";
 import { buildPromoWorkbookSnapshot } from "@/lib/promoWorkbookFiles";
 import { buildGeneralWebRequestSnapshot } from "@/lib/generalWebRequestFiles";
+import { buildPdpRequestSnapshot } from "@/lib/pdpRequestFiles";
 import { buildSmsNotificationSnapshot } from "@/lib/smsNotificationFiles";
 import { buildWhatsappRequestSnapshot } from "@/lib/whatsappRequestFiles";
 
@@ -647,6 +648,73 @@ export async function POST(
               entityType: revision.entityType,
               entityId,
               title: "General web request reverted",
+              description: `${next.title} restored from version ${revision.version}`,
+              metadata: {
+                title: next.title,
+                version: nextRevision.version,
+                revertedFromVersion: revision.version,
+              },
+            },
+            tx
+          );
+
+          return { revision: nextRevision };
+        }
+        case "pdp-request": {
+          const existing = await tx.pdpRequest.findFirst({
+            where: { id: entityId, workRequestId },
+          });
+          if (!existing) return null;
+
+          const next = await tx.pdpRequest.update({
+            where: { id: entityId },
+            data: {
+              title: text(snapshot.title) || existing.title,
+              sku: nullableText(snapshot.sku),
+              productName: nullableText(snapshot.productName),
+              requestType: nullableText(snapshot.requestType),
+              markets: JSON.stringify(listEntries(snapshot.markets).map(String).filter(Boolean)),
+              cultures: JSON.stringify(listEntries(snapshot.cultures).map(String).filter(Boolean)),
+              existingPdpUrl: nullableText(snapshot.existingPdpUrl),
+              referenceUrl: nullableText(snapshot.referenceUrl),
+              designLink: nullableText(snapshot.designLink),
+              useSameAsUs: snapshot.useSameAsUs === true,
+              pageSectionsHtml: nullableText(snapshot.pageSectionsHtml),
+              notes: nullableText(snapshot.notes),
+              attachments: {
+                deleteMany: {},
+                create: list(snapshot.attachments)
+                  .filter((entry) => text(entry.fileName) && text(entry.storagePath))
+                  .map((entry) => ({
+                    fileName: text(entry.fileName),
+                    mimeType: text(entry.mimeType) || "application/octet-stream",
+                    sizeBytes: Number(entry.sizeBytes ?? 0),
+                    storagePath: text(entry.storagePath),
+                    uploadedAt: dateOrNull(entry.uploadedAt) ?? new Date(),
+                  })),
+              },
+            },
+            include: { attachments: { orderBy: { uploadedAt: "desc" } } },
+          });
+
+          const nextRevision = await createWorkItemRevision(
+            {
+              workRequestId,
+              entityType: revision.entityType,
+              entityId,
+              snapshot: buildPdpRequestSnapshot(next),
+              changeReason: `Reverted to Version ${revision.version}`,
+            },
+            tx
+          );
+
+          await logWorkRequestActivity(
+            {
+              workRequestId,
+              action: "work-item.reverted",
+              entityType: revision.entityType,
+              entityId,
+              title: "Detail page request reverted",
               description: `${next.title} restored from version ${revision.version}`,
               metadata: {
                 title: next.title,

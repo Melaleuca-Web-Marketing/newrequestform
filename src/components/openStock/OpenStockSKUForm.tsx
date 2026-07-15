@@ -41,8 +41,12 @@ import { toTitleCase } from "@/lib/textUtils";
 import { DatePicker } from "@/components/ui/datepicker";
 import { COMMON_ACCESSORY_PRESETS } from "@/lib/openStock/accessoryPresets";
 import {
-  DIETARY_NEED_OPTIONS,
+  decodeProductFacetSelections,
+  encodeProductFacetSelections,
   PRODUCT_CATEGORY_GROUPS,
+  PRODUCT_FACET_GROUPS,
+  type ProductFacetLabel,
+  type ProductFacetSelections,
 } from "@/lib/openStock/categoryFacets";
 import { UNIT_OF_MEASURE_TITLES, countries } from "@/lib/openStock/constants";
 import { AlertCircle, AlertTriangle, Check, ChevronDown, Copy, Download, Loader2, Plus, Search, Upload, X } from "lucide-react";
@@ -112,6 +116,18 @@ const END_DATE_PRESETS: { label: string; compute: (start: Date) => Date }[] = [
   { label: "+1 month", compute: (start) => addMonths(start, 1) },
   { label: "End of month", compute: (start) => endOfMonth(start) },
 ];
+
+const MARKET_DISPLAY_ORDER = ["enUS", "enCA", "esMX"] as const;
+
+function sortMarketCultures<T extends string>(values: T[]) {
+  return [...values].sort((a, b) => {
+    const aIndex = MARKET_DISPLAY_ORDER.indexOf(a as (typeof MARKET_DISPLAY_ORDER)[number]);
+    const bIndex = MARKET_DISPLAY_ORDER.indexOf(b as (typeof MARKET_DISPLAY_ORDER)[number]);
+    const normalizedA = aIndex === -1 ? Number.MAX_SAFE_INTEGER : aIndex;
+    const normalizedB = bIndex === -1 ? Number.MAX_SAFE_INTEGER : bIndex;
+    return normalizedA === normalizedB ? a.localeCompare(b) : normalizedA - normalizedB;
+  });
+}
 
 /* ── Wizard steps ────────────────────────────────────────────────────────── */
 const MARKET_LONG_DESCRIPTION_FIELDS = {
@@ -388,6 +404,101 @@ function MultiSelectCheckboxGroup({
   );
 }
 
+function ProductFacetSelector({
+  selections,
+  onChange,
+}: {
+  selections: ProductFacetSelections;
+  onChange: (next: ProductFacetSelections) => void;
+}) {
+  const [facetToAdd, setFacetToAdd] = useState("");
+  const activeFacets = PRODUCT_FACET_GROUPS.filter(
+    (group) => Object.prototype.hasOwnProperty.call(selections, group.label)
+  );
+  const inactiveFacets = PRODUCT_FACET_GROUPS.filter(
+    (group) => !activeFacets.some((active) => active.label === group.label)
+  );
+
+  function updateFacet(label: ProductFacetLabel, refiners: string[]) {
+    const next: ProductFacetSelections = { ...selections };
+    if (refiners.length === 0) delete next[label];
+    else next[label] = refiners;
+    onChange(next);
+  }
+
+  function addFacet(label: string) {
+    const facet = PRODUCT_FACET_GROUPS.find((group) => group.label === label);
+    if (!facet) return;
+    onChange({ ...selections, [facet.label]: selections[facet.label] ?? [] });
+    setFacetToAdd("");
+  }
+
+  function removeFacet(label: ProductFacetLabel) {
+    const next: ProductFacetSelections = { ...selections };
+    delete next[label];
+    onChange(next);
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Select value={facetToAdd} onValueChange={addFacet}>
+          <SelectTrigger className="w-full sm:w-72">
+            <SelectValue placeholder="Add a product facet..." />
+          </SelectTrigger>
+          <SelectContent>
+            {inactiveFacets.map((group) => (
+              <SelectItem key={group.label} value={group.label}>
+                {group.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          Add only the facets that apply to this SKU.
+        </p>
+      </div>
+
+      {activeFacets.length === 0 ? (
+        <div className="rounded-lg border border-dashed bg-muted/30 px-4 py-6 text-sm text-muted-foreground">
+          No product facets selected.
+        </div>
+      ) : (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {activeFacets.map((group) => (
+            <div key={group.label} className="rounded-lg border bg-background p-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-semibold">{group.label}</h4>
+                  <p className="text-xs text-muted-foreground">
+                    {(selections[group.label] ?? []).length} selected
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 gap-1 text-muted-foreground hover:text-destructive"
+                  onClick={() => removeFacet(group.label)}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Remove
+                </Button>
+              </div>
+              <MultiSelectCheckboxGroup
+                values={selections[group.label] ?? []}
+                onChange={(next) => updateFacet(group.label, next)}
+                options={group.refiners}
+                columns={group.label === "Flavor" ? 2 : 1}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CategorySuggestionGroup({
   values,
   onChange,
@@ -530,6 +641,7 @@ function CategorySuggestionGroup({
 
 function MarketDetailBlock({
   culture,
+  workRequestGoLiveDate,
   control,
   register,
   watch,
@@ -540,6 +652,7 @@ function MarketDetailBlock({
   onCopyToOthers,
 }: {
   culture: string;
+  workRequestGoLiveDate?: string | null;
   control: ReturnType<typeof useForm<OpenStockSKUFormData>>["control"];
   register: ReturnType<typeof useForm<OpenStockSKUFormData>>["register"];
   watch: ReturnType<typeof useForm<OpenStockSKUFormData>>["watch"];
@@ -560,6 +673,8 @@ function MarketDetailBlock({
   const uomTitle = watch(uomTitleField) as string | undefined;
   const uomPreview = [uomValue, uomTitle].filter(Boolean).join(" ");
   const currencyCode = country?.currency ?? "";
+  const usSavingsRaw = (watch("savingsAmountenUS") as string | undefined) ?? "";
+  const caSavingsRaw = (watch("savingsAmountenCA") as string | undefined) ?? "";
   const [customUom, setCustomUom] = useState(false);
   // Derived so a custom title arriving from outside this block (e.g.
   // "Copy to other markets") also shows the custom-unit input.
@@ -570,7 +685,46 @@ function MarketDetailBlock({
   const offSaleValue = watch(offSaleField) as string | undefined;
   const onSaleDate = parseDateString(onSaleValue);
   const offSaleDate = parseDateString(offSaleValue);
+  const presetStartDate = parseDateString(workRequestGoLiveDate ?? undefined);
   const startsInPast = Boolean(onSaleDate && isBefore(onSaleDate, startOfDay(new Date())));
+  const isCanada = culture === "enCA";
+  const caUsesFluidOunces =
+    isCanada && (uomTitle ?? "").trim().toLowerCase().replace(/\./g, "") === "fl oz";
+  const usSavings = Number(usSavingsRaw);
+  const caSavings = Number(caSavingsRaw);
+  const usHasSavings =
+    usSavingsRaw.trim() !== "" && Number.isFinite(usSavings) && usSavings > 0;
+  const caSavingsNeedsReview =
+    isCanada &&
+    usHasSavings &&
+    (!caSavingsRaw.trim() ||
+      (Number.isFinite(caSavings) && caSavings === usSavings));
+
+  function applyLimitedTimePreset() {
+    if (!presetStartDate) return;
+    onOngoingChange(false);
+    setValue(onSaleField, toDateString(presetStartDate), {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    setValue(offSaleField, toDateString(endOfMonth(presetStartDate)), {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  }
+
+  function applyOngoingPreset() {
+    if (!presetStartDate) return;
+    onOngoingChange(true);
+    setValue(onSaleField, toDateString(presetStartDate), {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    setValue(offSaleField, "", {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  }
 
   let saleSummary: string | null = null;
   if (onSaleDate && ongoing) {
@@ -673,6 +827,12 @@ function MarketDetailBlock({
             </span>
           )}
         </div>
+        {caUsesFluidOunces && (
+          <p className="mt-2 flex items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            Canada unit of measure should usually be metric, not fl oz.
+          </p>
+        )}
       </div>
 
       {/* Savings */}
@@ -691,6 +851,12 @@ function MarketDetailBlock({
           />
           <span className="text-xs text-muted-foreground">{currencyCode}</span>
         </div>
+        {caSavingsNeedsReview && (
+          <p className="mt-2 flex items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            Check Canada savings. If the US has savings, CA usually needs its own amount.
+          </p>
+        )}
       </div>
 
       {/* Sale dates */}
@@ -723,6 +889,44 @@ function MarketDetailBlock({
               No end date
             </label>
           </div>
+        </div>
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-muted-foreground">Quick presets:</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-6 px-2 text-xs font-normal"
+            disabled={!presetStartDate}
+            title={
+              presetStartDate
+                ? "Use the Work Request go-live date through the end of that month"
+                : "Set a Work Request go-live date to use this preset"
+            }
+            onClick={applyLimitedTimePreset}
+          >
+            LTO
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-6 px-2 text-xs font-normal"
+            disabled={!presetStartDate}
+            title={
+              presetStartDate
+                ? "Use the Work Request go-live date and no end date"
+                : "Set a Work Request go-live date to use this preset"
+            }
+            onClick={applyOngoingPreset}
+          >
+            Ongoing
+          </Button>
+          {presetStartDate && (
+            <span className="text-xs text-muted-foreground">
+              Uses {format(presetStartDate, "MMM d, yyyy")}
+            </span>
+          )}
         </div>
         <div className={cn("grid gap-3", ongoing ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2")}>
           <div>
@@ -798,6 +1002,7 @@ function MarketDetailBlock({
 /* ── Main form ───────────────────────────────────────────────────────────── */
 type OpenStockFormParams = {
   workRequestId: number;
+  workRequestGoLiveDate?: string | null;
   initialImport?: ImportPayload | null;
   initialImportIsDirty?: boolean;
   editingOpenStockId?: number | null;
@@ -816,6 +1021,7 @@ export type OpenStockSKUFormHandle = {
 
 const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>(function OpenStockSKUForm({
   workRequestId,
+  workRequestGoLiveDate,
   initialImport,
   initialImportIsDirty = true,
   editingOpenStockId,
@@ -860,10 +1066,11 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   const addAnotherRef = useRef(false);
 
   const cultures = watch("cultures") || [];
+  const displayCultures = sortMarketCultures(cultures);
   const [recommendedProducts, setRecommendedProducts] = useState<string[]>([]);
   const [accessories, setAccessories] = useState<string[]>([]);
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
-  const [dietaryNeedFacets, setDietaryNeedFacets] = useState<string[]>([]);
+  const [productFacetSelections, setProductFacetSelections] = useState<ProductFacetSelections>({});
   const [categoriesFacetsExpanded, setCategoriesFacetsExpanded] = useState(false);
   const [accessoryPresetValue, setAccessoryPresetValue] = useState("");
   const [separateCAShortDescription, setSeparateCAShortDescription] = useState(false);
@@ -924,10 +1131,11 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     recommendedProducts.length > 0 ||
     accessories.length > 0 ||
     categorySuggestions.length > 0 ||
-    dietaryNeedFacets.length > 0;
+    encodeProductFacetSelections(productFacetSelections).length > 0;
+  const productFacetValues = encodeProductFacetSelections(productFacetSelections);
   const categoriesFacetsSelectionCount =
-    categorySuggestions.length + dietaryNeedFacets.length;
-  const categoriesFacetsSummary = [...categorySuggestions, ...dietaryNeedFacets];
+    categorySuggestions.length + productFacetValues.length;
+  const categoriesFacetsSummary = [...categorySuggestions, ...productFacetValues];
   const visibleCategoriesFacetsSummary = categoriesFacetsSummary.slice(0, 4);
   const hiddenCategoriesFacetsSummaryCount =
     categoriesFacetsSummary.length - visibleCategoriesFacetsSummary.length;
@@ -1038,7 +1246,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       recommendedProducts,
       accessories,
       categorySuggestions: categorySuggestions.join("\n"),
-      dietaryNeedFacets: dietaryNeedFacets.join("\n"),
+      dietaryNeedFacets: productFacetValues.join("\n"),
       imageSkusUS: data.imageSkusUS ?? "",
       imageHeroPathUS: data.imageHeroPathUS ?? "",
       imageGlamourPathsUS: data.imageGlamourPathsUS ?? "",
@@ -1052,7 +1260,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       status: options.status,
       changeReason: options.changeReason,
     };
-  }, [accessories, categorySuggestions, dietaryNeedFacets, recommendedProducts]);
+  }, [accessories, categorySuggestions, productFacetValues, recommendedProducts]);
 
   async function saveSku(data: OpenStockSKUFormData) {
     const addAnother = addAnotherRef.current;
@@ -1076,7 +1284,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
                       ? "Open Stock SKU draft completed from SKU form"
                       : "Open Stock SKU updated from SKU form",
                 })
-              : { data, recommendedProducts, accessories, categorySuggestions, dietaryNeedFacets }
+              : { data, recommendedProducts, accessories, categorySuggestions, dietaryNeedFacets: productFacetValues }
           ),
         }
       );
@@ -1133,7 +1341,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
                   recommendedProducts,
                   accessories,
                   categorySuggestions,
-                  dietaryNeedFacets,
+                  dietaryNeedFacets: productFacetValues,
                 }
           ),
         }
@@ -1156,7 +1364,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     } finally {
       setSubmitting(false);
     }
-  }, [accessories, buildUpdatePayload, categorySuggestions, dietaryNeedFacets, editingOpenStockId, getValues, recommendedProducts, router, workRequestId]);
+  }, [accessories, buildUpdatePayload, categorySuggestions, editingOpenStockId, getValues, productFacetValues, recommendedProducts, router, workRequestId]);
 
   useImperativeHandle(ref, () => ({ saveDraft }), [saveDraft]);
 
@@ -1177,7 +1385,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     setRecommendedProducts([]);
     setAccessories([]);
     setCategorySuggestions([]);
-    setDietaryNeedFacets([]);
+    setProductFacetSelections({});
     setSeparateCAShortDescription(false);
     setSeparateMarketLongDescriptions(false);
     setSeparateCAImages(false);
@@ -1214,7 +1422,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     setRecommendedProducts(payload.recommendedProducts ?? []);
     setAccessories(payload.accessories ?? []);
     setCategorySuggestions(payload.categorySuggestions ?? []);
-    setDietaryNeedFacets(payload.dietaryNeedFacets ?? []);
+    setProductFacetSelections(decodeProductFacetSelections(payload.dietaryNeedFacets ?? []));
 
     // Derive the UI-only toggles from the imported values.
     const usShort = (f.shortDescriptionenUS ?? "").trim();
@@ -1385,7 +1593,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   }
 
   const bothUSandCA = cultures.includes("enUS") && cultures.includes("enCA");
-  const marketLongDescriptionCultures = cultures.filter(isMarketLongDescriptionCulture);
+  const marketLongDescriptionCultures = displayCultures.filter(isMarketLongDescriptionCulture);
 
   function clearMarketLongDescriptions() {
     for (const field of Object.values(MARKET_LONG_DESCRIPTION_FIELDS)) {
@@ -1898,10 +2106,10 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
                 >
                   <span className="min-w-0">
                     <span className="block text-sm font-medium">
-                      PDP Requested for this SKU?
+                      Detail Page Requested for this SKU?
                     </span>
                     <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
-                      Turn this on when an enhanced Product Detail Page will be requested separately. Text Long Description is still required as the backup copy.
+                      Turn this on when a Detail Page Request will be submitted separately.
                     </span>
                   </span>
                   <Switch
@@ -1921,10 +2129,11 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
           <FormSectionHeader step={3} />
             {cultures.length > 0 ? (
               <div className="flex flex-col gap-4">
-                {cultures.map((culture) => (
+                {displayCultures.map((culture) => (
                   <MarketDetailBlock
                     key={culture}
                     culture={culture}
+                    workRequestGoLiveDate={workRequestGoLiveDate}
                     control={control}
                     register={register}
                     watch={watch}
@@ -2073,14 +2282,13 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
               </div>
 
               <div data-field="dietaryNeedFacets" className="pt-4 border-t">
-                <FieldLabel optional>Product Facets: Dietary Need</FieldLabel>
+                <FieldLabel optional>Product Facets</FieldLabel>
                 <p className="text-xs text-muted-foreground mb-3">
-                  Select any Dietary Need filters that apply to this SKU.
+                  Add facets, then select the refiners that apply to this SKU.
                 </p>
-                <MultiSelectCheckboxGroup
-                  values={dietaryNeedFacets}
-                  onChange={setDietaryNeedFacets}
-                  options={DIETARY_NEED_OPTIONS}
+                <ProductFacetSelector
+                  selections={productFacetSelections}
+                  onChange={setProductFacetSelections}
                 />
               </div>
             </div>

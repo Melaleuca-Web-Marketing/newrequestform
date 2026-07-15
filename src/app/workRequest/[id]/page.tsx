@@ -182,6 +182,24 @@ export default async function WorkRequestPage({ params }: PageProps) {
       }))
     );
 
+  const pdpRequestsPromise = prisma.pdpRequest
+    .findMany({
+      where: { workRequestId },
+      orderBy: { createdAt: "desc" },
+      include: { attachments: { orderBy: { uploadedAt: "desc" } } },
+    })
+    .then((items) =>
+      items.map((item) => ({
+        ...item,
+        createdAt: item.createdAt.toISOString(),
+        updatedAt: item.updatedAt.toISOString(),
+        attachments: item.attachments.map((attachment) => ({
+          ...attachment,
+          uploadedAt: attachment.uploadedAt.toISOString(),
+        })),
+      }))
+    );
+
   const growUpdatesPromise = prisma.growUpdate
     .findMany({
       where: { workRequestId },
@@ -271,6 +289,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
     coupons,
     promoUploads,
     generalWebRequests,
+    pdpRequests,
     growUpdates,
     emailRequest,
     smsNotification,
@@ -285,6 +304,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
       couponsPromise,
       promoUploadsPromise,
       generalWebRequestsPromise,
+      pdpRequestsPromise,
       growUpdatesPromise,
       emailRequestPromise,
       smsNotificationPromise,
@@ -308,6 +328,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
         coupons,
         promoUploads,
         generalWebRequests,
+        pdpRequests,
         growUpdates,
         emailRequest,
         smsNotification,

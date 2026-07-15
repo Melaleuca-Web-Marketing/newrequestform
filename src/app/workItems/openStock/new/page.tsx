@@ -42,6 +42,7 @@ function NewOpenStockContent() {
   const [formDirty, setFormDirty] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
+  const [workRequestGoLiveDate, setWorkRequestGoLiveDate] = useState<string | null>(null);
   const [sourceImport, setSourceImport] = useState<ImportPayload | null>(null);
   const [sourceStatus, setSourceStatus] = useState<string | null>(null);
   const [sourceLoading, setSourceLoading] = useState(Boolean(sourceId));
@@ -52,6 +53,25 @@ function NewOpenStockContent() {
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
   }, []);
+
+  useEffect(() => {
+    if (!requestId) return;
+    let cancelled = false;
+
+    fetch(`/api/workRequest/${requestId}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((workRequest: { dueDate?: string | null } | null) => {
+        if (cancelled) return;
+        setWorkRequestGoLiveDate(workRequest?.dueDate?.slice(0, 10) ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setWorkRequestGoLiveDate(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [requestId]);
 
   useEffect(() => {
     if (!sourceId) return;
@@ -183,6 +203,7 @@ function NewOpenStockContent() {
           <OpenStockSKUForm
             ref={formRef}
             workRequestId={Number(requestId) || 0}
+            workRequestGoLiveDate={workRequestGoLiveDate}
             initialImport={sourceImport}
             initialImportIsDirty={!isEditMode}
             editingOpenStockId={editId ? Number(editId) : null}

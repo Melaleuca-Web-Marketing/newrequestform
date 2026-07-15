@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FocusEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FocusEvent } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -393,9 +393,13 @@ export default function GrowEditor({
   });
   const [importCredentials, setImportCredentials] = useState({ username: "", password: "" });
   const [importingGrow, setImportingGrow] = useState(false);
+  const [importingWord, setImportingWord] = useState(false);
+  const [downloadingWordBaseline, setDownloadingWordBaseline] = useState(false);
   const [growImportStep, setGrowImportStep] = useState<GrowImportStep>("idle");
   const [growImportResult, setGrowImportResult] = useState<GrowLiveImportResult | null>(null);
   const [growImportPanelOpen, setGrowImportPanelOpen] = useState(true);
+  const [setupPanelOpen, setSetupPanelOpen] = useState(!initial.goLiveStart || !initial.goLiveEnd);
+  const wordImportInputRef = useRef<HTMLInputElement | null>(null);
 
   const pageBanners = slotsForPage(page).map((slot) => ({
     slot,
@@ -427,7 +431,6 @@ export default function GrowEditor({
   );
 
   const currentPageDetails = PAGE_DETAILS[page];
-  const CurrentPageIcon = currentPageDetails.icon;
   const currentLocale = GROW_LOCALES.find((l) => l.code === locale) ?? GROW_LOCALES[0];
   const heroSlideCount = useMemo(() => {
     const visibleCount = HERO_SLOT_KEYS.filter((slotKey) => {
@@ -564,6 +567,16 @@ export default function GrowEditor({
     setBanners((prev) =>
       prev.map((banner) => (banner.slotKey === slotKey ? { ...banner, ...patch } : banner))
     );
+  }
+
+  function imagePlacementText(banner: Pick<GrowBannerDTO, "imageInfo" | "size">) {
+    return [banner.imageInfo, banner.size ? `Placement notes: ${banner.size}` : ""]
+      .filter((value) => value?.trim())
+      .join("\n");
+  }
+
+  function patchImagePlacementText(slotKey: string, value: string) {
+    patchBanner(slotKey, { imageInfo: value, size: null });
   }
 
   function patchText(slotKey: string, text: string) {
@@ -730,6 +743,7 @@ export default function GrowEditor({
         imagePath: null,
         content: {
           ...Object.fromEntries(GROW_LOCALE_CODES.map((code) => [code, ""])),
+          ...importedContentPatch(item.content ?? {}),
           [ENGLISH_LOCALE]: item.content?.[ENGLISH_LOCALE] || item.preview || "",
         },
       },
@@ -829,8 +843,36 @@ export default function GrowEditor({
     }
   }
 
-  function importedPreviewText(banner: GrowLiveImportBanner) {
-    return richTextToPlainText(banner.content[ENGLISH_LOCALE] ?? "").slice(0, 180);
+  function importedPreviewText(banner: Pick<GrowLiveImportBanner, "content">) {
+    const firstValue =
+      banner.content[locale] ||
+      banner.content[ENGLISH_LOCALE] ||
+      Object.values(banner.content).find((value) => value.trim()) ||
+      "";
+    return richTextToPlainText(firstValue).slice(0, 180);
+  }
+
+  function importedContentPatch(content: Record<string, string>) {
+    return Object.fromEntries(
+      Object.entries(content).filter(([, value]) => typeof value === "string" && value.trim())
+    );
+  }
+
+  function applyImportedMeta(result: GrowLiveImportResult) {
+    if (!result.meta) return;
+    setMeta((current) => {
+      const nextNotes = result.meta?.notes?.trim()
+        ? current.notes.includes(result.meta.notes)
+          ? current.notes
+          : [current.notes, result.meta.notes].filter(Boolean).join("\n\n")
+        : current.notes;
+      return {
+        goLiveStart: result.meta?.goLiveStart ?? current.goLiveStart,
+        goLiveEnd: result.meta?.goLiveEnd ?? current.goLiveEnd,
+        designLink: result.meta?.designLink ?? current.designLink,
+        notes: nextNotes,
+      };
+    });
   }
 
   function applyImportedBanner(imported: GrowLiveImportBanner) {
@@ -852,7 +894,7 @@ export default function GrowEditor({
           imagePath: imported.imagePath,
           content: {
             ...banner.content,
-            [ENGLISH_LOCALE]: imported.content[ENGLISH_LOCALE] ?? "",
+            ...importedContentPatch(imported.content),
           },
         };
       })
@@ -889,7 +931,7 @@ export default function GrowEditor({
           imagePath: imported.imagePath,
           content: {
             ...banner.content,
-            [ENGLISH_LOCALE]: imported.content[ENGLISH_LOCALE] ?? "",
+            ...importedContentPatch(imported.content),
           },
         };
       })
@@ -922,14 +964,88 @@ export default function GrowEditor({
           imagePath: imported.imagePath,
           content: {
             ...banner.content,
-            [ENGLISH_LOCALE]: imported.content[ENGLISH_LOCALE] ?? "",
+            ...importedContentPatch(imported.content),
           },
         };
       })
     );
+    applyImportedMeta(growImportResult);
     setSaved(false);
     setGrowImportPanelOpen(false);
-    toast.success("Live GROW baseline applied to draft.");
+    toast.success(
+      growImportResult.source === "word"
+        ? "Word template content applied to draft."
+        : "Live GROW baseline applied to draft."
+    );
+  }
+
+  async function importGrowWordTemplate(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setImportingWord(true);
+    setGrowImportPanelOpen(true);
+    setGrowImportStep("idle");
+
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch(`/api/workRequest/${requestId}/growUpdate/${initial.id}/import-word`, {
+        method: "POST",
+        body,
+      });
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(json.error || `Import failed with HTTP ${response.status}.`);
+      }
+      setGrowImportResult(json as GrowLiveImportResult);
+      setGrowImportStep("ready");
+      toast.success("Word template is ready to review.");
+    } catch (error) {
+      setGrowImportStep("error");
+      toast.error(error instanceof Error ? error.message : "Unable to import the Word template.");
+    } finally {
+      setImportingWord(false);
+    }
+  }
+
+  async function downloadGrowWordBaseline() {
+    const username = importCredentials.username.trim();
+    const password = importCredentials.password;
+
+    setDownloadingWordBaseline(true);
+    try {
+      const response = await fetch("/api/liveImport/grow/baseline-word", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(username || password ? { username, password } : {}),
+      });
+      if (!response.ok) {
+        const json = await response.json().catch(() => ({}));
+        throw new Error(json.error || `Download failed with HTTP ${response.status}.`);
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const fileName =
+        /filename="([^"]+)"/i.exec(disposition)?.[1] ??
+        `grow-live-baseline-${new Date().toISOString().slice(0, 10)}.docx`;
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setImportCredentials((current) => ({ ...current, password: "" }));
+      toast.success("GROW Word baseline downloaded.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to download the GROW Word baseline.");
+    } finally {
+      setDownloadingWordBaseline(false);
+    }
   }
 
   async function pullGrowBaseline() {
@@ -1021,9 +1137,17 @@ export default function GrowEditor({
     const importedCount = growImportResult
       ? growImportResult.pages.HOME.length + growImportResult.pages.UPDATE_CENTER.length
       : 0;
+    const importSourceLabel = growImportResult?.source === "word" ? "Word template" : "live GROW baseline";
     return (
-      <section className="mb-4 rounded-xl border bg-background p-3">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+      <div className="border-t pt-3">
+        <input
+          ref={wordImportInputRef}
+          type="file"
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          className="hidden"
+          onChange={importGrowWordTemplate}
+        />
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <button
               type="button"
@@ -1032,16 +1156,19 @@ export default function GrowEditor({
               aria-expanded={growImportPanelOpen}
             >
               <Download className="h-4 w-4 text-primaryCol" />
-              Pull live GROW baseline
+              Source import
               <ChevronDown
                 className={cn("h-4 w-4 text-muted-foreground transition-transform", growImportPanelOpen && "rotate-180")}
               />
             </button>
             <p className="max-w-2xl text-xs leading-5 text-muted-foreground">
               {growImportResult && !growImportPanelOpen
-                ? `${importedCount} mapped items imported. Reopen to review or apply more slots.`
-                : "Import the live GROW Home and Update Center pages into a review panel. Nothing changes in this draft until you apply a slot, page, or the full import."}
+                ? `${importedCount} mapped items imported from ${importSourceLabel}. Reopen to review or apply more slots.`
+                : "Import a Sales Word template or a live baseline into a review panel before applying changes to this draft."}
             </p>
+            {growImportResult?.source === "word" && growImportResult.fileName && (
+              <p className="mt-1 text-xs text-muted-foreground">Source file: {growImportResult.fileName}</p>
+            )}
           </div>
           {growImportResult && growImportPanelOpen && (
             <Button size="sm" className="gap-2" onClick={applyAllImported}>
@@ -1060,30 +1187,72 @@ export default function GrowEditor({
               {importingGrow ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               Refresh baseline
             </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => wordImportInputRef.current?.click()}
+              disabled={importingWord}
+              className="gap-2"
+            >
+              {importingWord ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
+              Import Word template
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={downloadGrowWordBaseline}
+              disabled={downloadingWordBaseline}
+              className="gap-2"
+            >
+              {downloadingWordBaseline ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              Download Word baseline
+            </Button>
           </div>
         )}
 
         {growImportPanelOpen && (
           <>
-            <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-              <Input
-                value={importCredentials.username}
-                onChange={(e) => setImportCredentials((current) => ({ ...current, username: e.target.value }))}
-                placeholder="Melaleuca username"
-                autoComplete="username"
-                className="text-sm"
-              />
-              <Input
-                type="password"
-                value={importCredentials.password}
-                onChange={(e) => setImportCredentials((current) => ({ ...current, password: e.target.value }))}
-                placeholder="Password"
-                autoComplete="current-password"
-                className="text-sm"
-              />
-              <Button onClick={pullGrowBaseline} disabled={importingGrow} className="gap-2">
-                {importingGrow ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                {importingGrow ? "Importing..." : "Import baseline"}
+            <div className="mt-3 grid gap-3 xl:grid-cols-[minmax(0,1fr)_auto]">
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+                <Input
+                  value={importCredentials.username}
+                  onChange={(e) => setImportCredentials((current) => ({ ...current, username: e.target.value }))}
+                  placeholder="Melaleuca username"
+                  autoComplete="username"
+                  className="text-sm"
+                />
+                <Input
+                  type="password"
+                  value={importCredentials.password}
+                  onChange={(e) => setImportCredentials((current) => ({ ...current, password: e.target.value }))}
+                  placeholder="Password"
+                  autoComplete="current-password"
+                  className="text-sm"
+                />
+                <Button onClick={pullGrowBaseline} disabled={importingGrow} className="gap-2">
+                  {importingGrow ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                  {importingGrow ? "Importing..." : "Import live baseline"}
+                </Button>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => wordImportInputRef.current?.click()}
+                disabled={importingWord}
+                className="gap-2"
+              >
+                {importingWord ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
+                {importingWord ? "Importing..." : "Import Word template"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={downloadGrowWordBaseline}
+                disabled={downloadingWordBaseline}
+                className="gap-2 xl:col-start-2"
+              >
+                {downloadingWordBaseline ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                {downloadingWordBaseline ? "Downloading..." : "Download Word baseline"}
               </Button>
             </div>
 
@@ -1192,7 +1361,7 @@ export default function GrowEditor({
             )}
           </>
         )}
-      </section>
+      </div>
     );
   }
 
@@ -1249,19 +1418,15 @@ export default function GrowEditor({
                 placeholder="Link direction"
                 className="sm:col-span-2 text-sm"
               />
-              {slot.image && (
-                <Input
-                  value={banner.imageInfo ?? ""}
-                  onChange={(e) => patchBanner(slot.slotKey, { imageInfo: e.target.value })}
-                  placeholder="Image info / path"
-                  className="sm:col-span-2 text-sm"
-                />
-              )}
-              <Input
-                value={banner.size ?? ""}
-                onChange={(e) => patchBanner(slot.slotKey, { size: e.target.value })}
-                placeholder="Placement notes"
-                className="sm:col-span-2 text-sm"
+              <Textarea
+                value={imagePlacementText(banner)}
+                onChange={(e) => patchImagePlacementText(slot.slotKey, e.target.value)}
+                placeholder={
+                  slot.image
+                    ? "Image reference, path, or placement notes"
+                    : "Placement notes or supporting image reference"
+                }
+                className="min-h-16 sm:col-span-2 text-sm"
               />
             </div>
           )}
@@ -1399,12 +1564,12 @@ export default function GrowEditor({
             </select>
           </label>
           <label className="text-xs font-medium text-muted-foreground">
-            Thumbnail image / path
-            <Input
-              value={banner.imageInfo ?? ""}
-              onChange={(e) => patchBanner(banner.slotKey, { imageInfo: e.target.value })}
-              placeholder="https://..."
-              className="mt-1 text-sm"
+            Image / placement notes
+            <Textarea
+              value={imagePlacementText(banner)}
+              onChange={(e) => patchImagePlacementText(banner.slotKey, e.target.value)}
+              placeholder="Image reference, path, thumbnail note, or placement guidance"
+              className="mt-1 min-h-20 text-sm"
             />
           </label>
         </div>
@@ -1486,11 +1651,11 @@ export default function GrowEditor({
                 placeholder="Video link direction"
                 className="text-sm"
               />
-              <Input
-                value={updateCenterHero.imageInfo ?? ""}
-                onChange={(e) => patchBanner(updateCenterHero.slotKey, { imageInfo: e.target.value })}
-                placeholder="Header image / path"
-                className="text-sm"
+              <Textarea
+                value={imagePlacementText(updateCenterHero)}
+                onChange={(e) => patchImagePlacementText(updateCenterHero.slotKey, e.target.value)}
+                placeholder="Header image reference, path, or placement notes"
+                className="min-h-11 text-sm"
               />
             </div>
           </div>
@@ -1673,113 +1838,136 @@ export default function GrowEditor({
           </Button>
         </div>
 
-        <div className="mb-4 grid gap-3 rounded-xl border bg-muted/20 p-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Go-live start</label>
-            <Input
-              type="date"
-              value={meta.goLiveStart}
-              onChange={(e) => {
-                setSaved(false);
-                setMeta((m) => ({ ...m, goLiveStart: e.target.value }));
-              }}
-              className="text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Go-live end</label>
-            <Input
-              type="date"
-              value={meta.goLiveEnd}
-              onChange={(e) => {
-                setSaved(false);
-                setMeta((m) => ({ ...m, goLiveEnd: e.target.value }));
-              }}
-              className="text-sm"
-            />
-          </div>
-          <div className="col-span-2">
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">
-              Design reference link <span className="font-normal">(optional)</span>
-            </label>
-            <Input
-              value={meta.designLink}
-              onChange={(e) => {
-                setSaved(false);
-                setMeta((m) => ({ ...m, designLink: e.target.value }));
-              }}
-              placeholder="Add later when design is approved"
-              className="text-sm"
-            />
-          </div>
-        </div>
-
-        {renderLiveImportPanel()}
-
         <section className="mb-4 rounded-xl border bg-background p-3">
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase text-muted-foreground">
-            <LayoutDashboard className="h-4 w-4" />
-            Content area
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {GROW_PAGES.map((p) => {
-              const pageDetails = PAGE_DETAILS[p.key];
-              const PageIcon = pageDetails.icon;
-              const selected = page === p.key;
+          <button
+            type="button"
+            onClick={() => setSetupPanelOpen((current) => !current)}
+            className="flex w-full items-start justify-between gap-3 text-left"
+            aria-expanded={setupPanelOpen}
+          >
+            <span>
+              <span className="block text-sm font-semibold">Request setup</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                Dates, design reference, and optional source import.
+              </span>
+            </span>
+            <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+              {meta.goLiveStart || meta.goLiveEnd ? (
+                <span>
+                  {meta.goLiveStart || "No start"} {meta.goLiveEnd ? `to ${meta.goLiveEnd}` : ""}
+                </span>
+              ) : (
+                <span>No dates set</span>
+              )}
+              <ChevronDown className={cn("h-4 w-4 transition-transform", setupPanelOpen && "rotate-180")} />
+            </span>
+          </button>
 
-              return (
-                <button
-                  key={p.key}
-                  type="button"
-                  onClick={() => setPage(p.key)}
-                  className={cn(
-                    "flex min-h-28 items-start gap-3 rounded-lg border p-4 text-left transition-colors",
-                    selected
-                      ? "border-primaryCol bg-primaryCol/5 shadow-sm ring-1 ring-primaryCol"
-                      : "bg-muted/20 hover:border-primaryCol/50 hover:bg-muted/30"
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
-                      selected ? "bg-primaryCol text-white" : "bg-background text-primaryCol"
-                    )}
-                  >
-                    <PageIcon className="h-5 w-5" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-foreground">{pageDetails.eyebrow}</span>
-                    <span className="mt-1 block text-xs leading-5 text-muted-foreground">
-                      {pageDetails.description}
-                    </span>
-                    <span className="mt-2 inline-flex rounded-full border bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                      {pageCounts[p.key]} editable {p.key === "HOME" ? "slots" : "blocks"}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {setupPanelOpen && (
+            <div className="mt-3 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">Go-live start</label>
+                  <Input
+                    type="date"
+                    value={meta.goLiveStart}
+                    onChange={(e) => {
+                      setSaved(false);
+                      setMeta((m) => ({ ...m, goLiveStart: e.target.value }));
+                    }}
+                    className="text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">Go-live end</label>
+                  <Input
+                    type="date"
+                    value={meta.goLiveEnd}
+                    onChange={(e) => {
+                      setSaved(false);
+                      setMeta((m) => ({ ...m, goLiveEnd: e.target.value }));
+                    }}
+                    className="text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Design reference link <span className="font-normal">(optional)</span>
+                  </label>
+                  <Input
+                    value={meta.designLink}
+                    onChange={(e) => {
+                      setSaved(false);
+                      setMeta((m) => ({ ...m, designLink: e.target.value }));
+                    }}
+                    placeholder="Paste the approved design or reference link"
+                    className="text-sm"
+                  />
+                </div>
+              </div>
+              {renderLiveImportPanel()}
+            </div>
+          )}
         </section>
 
-        <div className="mb-4 rounded-xl border bg-background p-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primaryCol/10 text-primaryCol">
-                <CurrentPageIcon className="h-5 w-5" />
-              </span>
-              <div>
-                <p className="text-xs font-semibold uppercase text-primaryCol">{currentPageDetails.eyebrow}</p>
+        <section className="mb-4 rounded-xl border bg-background p-3">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex min-w-0 flex-wrap gap-2">
+              {GROW_PAGES.map((p) => {
+                const pageDetails = PAGE_DETAILS[p.key];
+                const PageIcon = pageDetails.icon;
+                const selected = page === p.key;
+
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => setPage(p.key)}
+                    className={cn(
+                      "inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold transition-colors",
+                      selected
+                        ? "border-primaryCol bg-primaryCol text-white shadow-sm"
+                        : "bg-muted/20 text-foreground hover:border-primaryCol/50 hover:bg-muted/30"
+                    )}
+                    aria-pressed={selected}
+                  >
+                    <PageIcon className="h-4 w-4" />
+                    {pageDetails.eyebrow}
+                    <span
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-xs font-semibold",
+                        selected ? "bg-white/20 text-white" : "bg-background text-muted-foreground"
+                      )}
+                    >
+                      {pageCounts[p.key]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between lg:justify-end">
+              <div className="min-w-0">
                 <h2 className="text-lg font-semibold">{currentPageDetails.title}</h2>
                 <p className="text-xs text-muted-foreground">{currentPageDetails.description}</p>
               </div>
+              <label className="inline-flex shrink-0 items-center gap-2 rounded-full border bg-background px-2.5 py-1 text-xs font-semibold uppercase text-muted-foreground">
+                <Languages className="h-4 w-4" />
+                Locale
+                <select
+                  value={locale}
+                  onChange={(event) => setLocale(event.target.value)}
+                  className="bg-transparent text-xs font-semibold normal-case text-foreground outline-none"
+                >
+                  {GROW_LOCALES.map((growLocale) => (
+                    <option key={growLocale.code} value={growLocale.code}>
+                      {growLocale.short}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-background px-2.5 py-1 text-xs font-semibold uppercase text-muted-foreground">
-              <Languages className="h-4 w-4" />
-              English only
-            </span>
           </div>
-        </div>
+        </section>
 
         <div className="flex flex-col gap-3">
           {page === "UPDATE_CENTER" ? renderUpdateCenterEditor() : renderHomeEditor()}

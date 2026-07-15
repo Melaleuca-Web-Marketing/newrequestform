@@ -4,6 +4,7 @@ import { CULTURE_LABELS, MARKET_LABELS, type CultureCode } from "@/lib/cultures"
 import { formatDate } from "@/lib/dateUtils";
 import { GROW_UPDATE_CENTER_SECTIONS, findSlot } from "@/lib/grow/slotTemplate";
 import { richTextToPlainText } from "@/lib/richText";
+import { parsePdpList } from "@/lib/pdpRequestFiles";
 import { formatPrice, toTitleCase } from "@/lib/textUtils";
 import { canAccessWorkRequestId } from "@/lib/workRequestAccess.server";
 import {
@@ -368,6 +369,59 @@ async function buildGeneralWebDocument(workRequestId: number, entityId: number):
   };
 }
 
+async function buildPdpDocument(workRequestId: number, entityId: number): Promise<WorkItemExportDocument | null> {
+  const item = await prisma.pdpRequest.findFirst({
+    where: { id: entityId, workRequestId },
+    include: {
+      workRequest: true,
+      attachments: { orderBy: { uploadedAt: "asc" } },
+    },
+  });
+  if (!item) return null;
+
+  return {
+    title: `Detail Page Request: ${item.title}`,
+    subtitle: item.sku ? `SKU ${item.sku}` : `Work Request #${item.workRequestId}`,
+    sections: [
+      {
+        title: "Request Context",
+        rows: commonRequestRows(item.workRequest),
+      },
+      {
+        title: "Detail Page Brief",
+        rows: [
+          ["Title", item.title],
+          ["SKU", item.sku],
+          ["Product Name", item.productName],
+          ["Request Type", item.requestType],
+          ["Markets", parsePdpList(item.markets).join(", ")],
+          ["Cultures", parsePdpList(item.cultures).join(", ")],
+          ["Same as US Layout", item.useSameAsUs ? "Yes" : "No"],
+          ["Existing Detail Page URL", item.existingPdpUrl],
+          ["Reference URL", item.referenceUrl],
+          ["Supporting Link", item.designLink],
+          ["Page Brief / Section Notes", richTextToPlainText(item.pageSectionsHtml ?? "")],
+          ["Internal Notes", item.notes],
+          ["Created", dateTime(item.createdAt)],
+          ["Updated", dateTime(item.updatedAt)],
+        ],
+        tables: [
+          {
+            title: "Attachments",
+            columns: ["File Name", "Mime Type", "Size", "Uploaded"],
+            rows: item.attachments.map((attachment) => [
+              attachment.fileName,
+              attachment.mimeType,
+              bytes(attachment.sizeBytes),
+              dateTime(attachment.uploadedAt),
+            ]),
+          },
+        ],
+      },
+    ],
+  };
+}
+
 async function buildGrowDocument(workRequestId: number, entityId: number): Promise<WorkItemExportDocument | null> {
   const item = await prisma.growUpdate.findFirst({
     where: { id: entityId, workRequestId },
@@ -440,6 +494,8 @@ async function buildDocument(
       return buildWhatsappDocument(workRequestId, entityId);
     case "general-web-request":
       return buildGeneralWebDocument(workRequestId, entityId);
+    case "pdp-request":
+      return buildPdpDocument(workRequestId, entityId);
     case "grow-update":
       return buildGrowDocument(workRequestId, entityId);
     default:

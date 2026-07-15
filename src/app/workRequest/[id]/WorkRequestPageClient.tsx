@@ -62,6 +62,7 @@ import {
   X,
   Trash2,
   Globe2,
+  LayoutTemplate,
   Paperclip,
   Maximize2,
   RefreshCw,
@@ -77,6 +78,11 @@ import RichTextEditor from "@/components/ui/rich-text-editor";
 import { FlagLabel } from "@/components/ui/flag-label";
 import { MARKET_LABELS, CULTURE_LABELS, type CultureCode } from "@/lib/cultures";
 import { getMarketFlag, getWorkRequestCountryFlag } from "@/lib/flags";
+import {
+  COMMUNICATION_MARKETS,
+  MarketLanguageSelector,
+  MarketLanguageSummary,
+} from "@/components/communications/MarketLanguageSelector";
 import {
   getDepartmentLabel,
   getVisibleWorkItemTypeIds,
@@ -125,6 +131,17 @@ const REQUEST_TYPES: RequestType[] = [
       "Use this when you need to add a new product to the website — including its name, description, pricing, and any promotional details for each market.",
     icon: Package,
     href: (id) => `/workItems/openStock/new?requestId=${id}`,
+    available: true,
+  },
+  {
+    id: "pdp-request",
+    label: "Detail Page Request",
+    shortLabel: "Detail Page",
+    description: "Enhanced detail page brief, references, and supporting files.",
+    plainDescription:
+      "Use this when a SKU needs an enhanced About This Product section with design direction, references, images, styling, or supporting documents.",
+    icon: LayoutTemplate,
+    href: (id) => `/workItems/pdpRequest/new?requestId=${id}`,
     available: true,
   },
   {
@@ -320,6 +337,35 @@ type GeneralWebRequestData = {
   attachments: GeneralWebRequestAttachmentData[];
 };
 
+type PdpRequestAttachmentData = {
+  id: number;
+  pdpRequestId: number;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+};
+
+type PdpRequestData = {
+  id: number;
+  workRequestId: number;
+  title: string;
+  sku?: string | null;
+  productName?: string | null;
+  requestType?: string | null;
+  markets?: string | null;
+  cultures?: string | null;
+  existingPdpUrl?: string | null;
+  referenceUrl?: string | null;
+  designLink?: string | null;
+  useSameAsUs: boolean;
+  pageSectionsHtml?: string | null;
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  attachments: PdpRequestAttachmentData[];
+};
+
 export type WorkRequestDetailData = Omit<
   WorkRequest,
   | "createdAt"
@@ -351,6 +397,7 @@ type SubmissionReadiness = {
     smsNotifications: number;
     whatsappRequests: number;
     generalWebRequests: number;
+    pdpRequests: number;
     growUpdates: number;
     total: number;
   };
@@ -421,7 +468,8 @@ type RevisionEntityType =
   | "email-campaign"
   | "sms-notification"
   | "whatsapp-request"
-  | "general-web-request";
+  | "general-web-request"
+  | "pdp-request";
 
 type WorkItemRevisionData = {
   id: number;
@@ -517,6 +565,7 @@ export type WorkRequestPageInitialData = {
   coupons: CouponData[];
   promoUploads: PromoUpload[];
   generalWebRequests: GeneralWebRequestData[];
+  pdpRequests: PdpRequestData[];
   growUpdates: GrowUpdateSummary[];
   emailRequest: EmailRequestData | null;
   smsNotification: SmsNotificationData | null;
@@ -585,6 +634,7 @@ export default function WorkRequestPageClient({
   const [generalWebRequests, setGeneralWebRequests] = useState<GeneralWebRequestData[]>(
     initialData.generalWebRequests
   );
+  const [pdpRequests, setPdpRequests] = useState<PdpRequestData[]>(initialData.pdpRequests);
   const [growUpdates, setGrowUpdates] = useState<GrowUpdateSummary[]>(initialData.growUpdates);
   const [emailRequest, setEmailRequest] = useState<EmailRequestData | null>(
     initialData.emailRequest
@@ -623,6 +673,8 @@ export default function WorkRequestPageClient({
   const [adoRelatedItemsError, setAdoRelatedItemsError] = useState<string | null>(null);
   const [editingRequestDetails, setEditingRequestDetails] = useState(false);
   const [requestDetailsExpanded, setRequestDetailsExpanded] = useState(false);
+  const [leftRailOpen, setLeftRailOpen] = useState<boolean | null>(null);
+  const [rightRailOpen, setRightRailOpen] = useState<boolean | null>(null);
   const [savingRequestDetails, setSavingRequestDetails] = useState(false);
   const [requestDetailsForm, setRequestDetailsForm] = useState({
     title: initialData.request.title ?? "",
@@ -655,15 +707,17 @@ export default function WorkRequestPageClient({
       fetch(`/api/workRequest/${id}/coupons`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/promotions`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/generalWeb`).then((r) => r.json()),
+      fetch(`/api/workRequest/${id}/pdpRequest`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/growUpdate`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/emailRequest`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/smsNotification`).then((r) => r.json()),
       fetch(`/api/workRequest/${id}/whatsappRequest`).then((r) => r.json()),
-    ]).then(([skus, coups, promos, generalWeb, growItems, email, sms, whatsapp]) => {
+    ]).then(([skus, coups, promos, generalWeb, pdpItems, growItems, email, sms, whatsapp]) => {
       setSkuData(skus ?? []);
       setCoupons(Array.isArray(coups) ? coups : []);
       setPromoUploads(Array.isArray(promos) ? promos : []);
       setGeneralWebRequests(Array.isArray(generalWeb) ? generalWeb : []);
+      setPdpRequests(Array.isArray(pdpItems) ? pdpItems : []);
       if (Array.isArray(growItems)) {
         setGrowUpdates(
           (growItems as GrowUpdateApiSummary[]).map((item) => ({
@@ -712,6 +766,7 @@ export default function WorkRequestPageClient({
     couponWorkbookUploads.length > 0 ||
     incrementalPromoUploads.length > 0 ||
     generalWebRequests.length > 0 ||
+    pdpRequests.length > 0 ||
     growUpdates.length > 0 ||
     emailRequest !== null ||
     smsNotification !== null ||
@@ -721,7 +776,6 @@ export default function WorkRequestPageClient({
   const isHandoffState =
     displaySubmissionStatus === "SUBMITTED" ||
     displaySubmissionStatus === "PENDING_AUTOMATION";
-  const setupStepsVisible = !isHandoffState;
   const adoUpdatesEnabled = displaySubmissionStatus === "SUBMITTED";
   const adoUpdateNeeded = adoUpdatesEnabled && revisionSyncSummary.pendingCount > 0;
   const requestCountryOptions = getWorkRequestCountryOptions(
@@ -731,6 +785,48 @@ export default function WorkRequestPageClient({
     requestDetailsForm.department
   );
   const canManageStatuses = initialData.canManageStatuses;
+  const leftRailClassName = cn(
+    "min-h-[calc(100vh-4rem)] min-w-0 shrink-0 self-stretch overflow-hidden border-r bg-muted/30",
+    leftRailOpen === null
+      ? "hidden xl:block xl:w-[280px] 2xl:w-[300px]"
+      : leftRailOpen
+        ? "block w-[min(280px,calc(100vw-6rem))] 2xl:w-[300px]"
+        : "hidden"
+  );
+  const leftRailCollapsedClassName = cn(
+    "min-h-[calc(100vh-4rem)] w-11 shrink-0",
+    leftRailOpen === null ? "block xl:hidden" : leftRailOpen ? "hidden" : "block"
+  );
+  const rightRailClassName = cn(
+    "min-h-[calc(100vh-4rem)] min-w-0 shrink-0 self-stretch overflow-hidden border-l bg-muted/30",
+    rightRailOpen === null
+      ? "hidden 2xl:block 2xl:w-[360px]"
+      : rightRailOpen
+        ? "block w-[min(340px,calc(100vw-6rem))] 2xl:w-[360px]"
+        : "hidden"
+  );
+  const rightRailCollapsedClassName = cn(
+    "min-h-[calc(100vh-4rem)] w-11 shrink-0",
+    rightRailOpen === null ? "block 2xl:hidden" : rightRailOpen ? "hidden" : "block"
+  );
+
+  function toggleLeftRail() {
+    setLeftRailOpen((current) => {
+      if (current !== null) return !current;
+      const defaultVisible =
+        typeof window !== "undefined" && window.matchMedia("(min-width: 1280px)").matches;
+      return !defaultVisible;
+    });
+  }
+
+  function toggleRightRail() {
+    setRightRailOpen((current) => {
+      if (current !== null) return !current;
+      const defaultVisible =
+        typeof window !== "undefined" && window.matchMedia("(min-width: 1536px)").matches;
+      return !defaultVisible;
+    });
+  }
 
   function getWorkItemStatusRecord(entityType: string, entityId: string | number) {
     return workItemStatuses.find(
@@ -1211,60 +1307,51 @@ export default function WorkRequestPageClient({
       {data.userStory && <DetailField label="User Story #" value={data.userStory} />}
     </>
   );
+  const requestTitle = data.title?.trim() || "Untitled Request";
 
   return (
-    <main className="w-full px-4 pb-12 sm:px-6 2xl:px-8">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-1.5 text-sm text-muted-foreground pt-5 mb-3">
-        <Link href="/" className="flex items-center gap-1 hover:text-foreground transition-colors">
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Dashboard
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5" />
-        <span>Request #{data.id}</span>
-      </div>
-
-      {/* Page title */}
-      <div className="mb-6">
-        <h1 className="text-3xl font-bold leading-tight">{data.title ?? "Untitled Request"}</h1>
-        {data.title && <p className="text-muted-foreground text-sm mt-1">Request #{data.id}</p>}
-      </div>
-
-      <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_340px] 2xl:grid-cols-[300px_minmax(0,1fr)_360px] lg:items-start">
-        {/* ── Step 1: Request Details ── */}
-        <Card className={cn("px-5 py-5 lg:sticky lg:top-20", !hasItems && "border-primaryCol/30")}>
-          {setupStepsVisible && (
-            <StepEyebrow
-              icon={<CheckCircle2 className="h-5 w-5 text-primaryCol shrink-0" />}
-              label="Step 1 - Request created"
-            />
-          )}
-          <div className="mb-4 flex flex-col items-start gap-3">
-            <SectionHeading>Request Details</SectionHeading>
-            <div className={cn("grid w-full gap-2", editingRequestDetails ? "grid-cols-1" : "grid-cols-2")}>
-              {!editingRequestDetails && (
+    <main className="w-full">
+      <div className="flex items-stretch gap-3 lg:gap-4">
+        <aside className={leftRailClassName}>
+          <div className="max-h-[calc(100vh-4rem)] overflow-y-auto px-4 py-3 lg:sticky lg:top-16">
+            <div className="mb-4 flex flex-col items-start gap-3">
+              <div className="flex w-full items-start justify-between gap-3">
+                <SectionHeading>Request Details</SectionHeading>
                 <Button
                   type="button"
-                  variant="outline"
-                  size="sm"
-                  className="w-full gap-2"
-                  onClick={() => setRequestDetailsExpanded(true)}
+                  variant="ghost"
+                  size="icon"
+                  className="-mr-2 -mt-1 h-8 w-8 shrink-0"
+                  aria-label="Collapse request details rail"
+                  onClick={() => setLeftRailOpen(false)}
                 >
-                  <Maximize2 className="h-4 w-4" />
-                  Expand
+                  <ArrowLeft className="h-4 w-4" />
                 </Button>
-              )}
-              <div className="[&>button]:w-full">
-                <EditActions
-                  editing={editingRequestDetails}
-                  saving={savingRequestDetails}
-                  label="Update details"
-                  onEdit={startRequestDetailsEdit}
-                  onCancel={() => setEditingRequestDetails(false)}
-                />
+              </div>
+              <div className={cn("grid w-full gap-2", editingRequestDetails ? "grid-cols-1" : "grid-cols-2")}>
+                {!editingRequestDetails && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full gap-2"
+                    onClick={() => setRequestDetailsExpanded(true)}
+                  >
+                    <Maximize2 className="h-4 w-4" />
+                    Expand
+                  </Button>
+                )}
+                <div className="[&>button]:w-full">
+                  <EditActions
+                    editing={editingRequestDetails}
+                    saving={savingRequestDetails}
+                    label="Update details"
+                    onEdit={startRequestDetailsEdit}
+                    onCancel={() => setEditingRequestDetails(false)}
+                  />
+                </div>
               </div>
             </div>
-          </div>
           {editingRequestDetails ? (
             <div className="space-y-3">
               <label className="block text-sm">
@@ -1434,35 +1521,27 @@ export default function WorkRequestPageClient({
               )}
             </>
           )}
-        </Card>
-
-        {/* ── Connector strip (empty state only) ── */}
-        {!hasItems && (
-          <div className="flex items-center gap-3 px-2 lg:hidden">
-            <div className="h-px flex-1 bg-border" />
-            <div className="flex items-center gap-2 text-sm font-medium text-primaryCol">
-              <ArrowRight className="h-4 w-4" />
-              <span>Now add a work item</span>
-            </div>
-            <div className="h-px flex-1 bg-border" />
           </div>
-        )}
+        </aside>
+        <aside className={leftRailCollapsedClassName}>
+          <RailTab
+            side="left"
+            label="Request details"
+            icon={Info}
+            onClick={toggleLeftRail}
+          />
+        </aside>
 
-        {/* ── Step 2: Work Items ── */}
-        <div className="min-w-0 flex flex-col gap-4 lg:col-start-2 lg:row-start-1">
+        <div className="min-w-0 flex-1 flex flex-col gap-4 px-4 pb-12 pt-4 sm:px-6 2xl:px-8">
+        <div className="min-w-0">
+          <h1 className="truncate text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+            {requestTitle}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">Request #{data.id}</p>
+        </div>
         <Card className={cn("min-w-0 px-5 py-5 sm:px-6", !hasItems && "border-primaryCol ring-1 ring-primaryCol/20")}>
           <div className="flex items-center justify-between mb-5">
             <div>
-              {setupStepsVisible && (
-                <StepEyebrow
-                  icon={
-                    hasItems
-                      ? <CheckCircle2 className="h-5 w-5 text-primaryCol shrink-0" />
-                      : <CircleDot className="h-5 w-5 text-primaryCol shrink-0" />
-                  }
-                  label={hasItems ? "Step 2 - Work items added" : "Step 2 - Add work items"}
-                />
-              )}
               <SectionHeading>Work Items</SectionHeading>
               {departmentLabel && !isHandoffState && (
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -1551,6 +1630,16 @@ export default function WorkRequestPageClient({
                   />
                 </WorkItemSection>
               )}
+              {pdpRequests.length > 0 && (
+                <WorkItemSection label="Detail Page Requests" icon={LayoutTemplate} count={pdpRequests.length}>
+                  <PdpRequestsList
+                    items={pdpRequests}
+                    requestId={id}
+                    onUpdated={handleWorkItemUpdated}
+                    adoUpdatesEnabled={adoUpdatesEnabled}
+                  />
+                </WorkItemSection>
+              )}
               {generalWebRequests.length > 0 && (
                 <WorkItemSection label="General Web Requests" icon={Globe2} count={generalWebRequests.length}>
                   <GeneralWebRequestsList
@@ -1593,42 +1682,12 @@ export default function WorkRequestPageClient({
               )}
               {growUpdates.length > 0 && (
                 <WorkItemSection label="GROW Updates" icon={TrendingUp} count={growUpdates.length}>
-                  <div className="flex flex-col gap-2">
-                    {growUpdates.map((grow) => (
-                      <div
-                        key={grow.id}
-                        className="flex flex-col gap-3 rounded-md border bg-card px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div>
-                          <p className="font-medium">GROW Update #{grow.id}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {grow.filledCount} of {grow.bannerCount} slots filled
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <WorkItemExportButtons requestId={id} entityType="grow-update" entityId={grow.id} />
-                          <Button asChild variant="outline" size="sm">
-                            <Link href={`/workItems/growUpdate/${grow.id}?requestId=${id}`}>
-                              Open editor
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            </Link>
-                          </Button>
-                          {!isHandoffState && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="text-destructive hover:text-destructive"
-                              onClick={() => removeGrowUpdateDraft(grow.id)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              Remove draft
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  <GrowUpdatesTable
+                    items={growUpdates}
+                    requestId={id}
+                    canRemove={!isHandoffState}
+                    onRemove={removeGrowUpdateDraft}
+                  />
                 </WorkItemSection>
               )}
             </div>
@@ -1643,46 +1702,67 @@ export default function WorkRequestPageClient({
 
         </div>
 
-        <aside className="min-w-0 space-y-4 xl:col-start-3 xl:row-start-1 xl:sticky xl:top-20">
-          <Card className="min-w-0 px-5 py-5">
-            <RequestLifecyclePanel
-              status={requestLifecycleStatus}
-              reason={requestLifecycleReason}
-              canManage={canManageStatuses}
-              submissionStatus={displaySubmissionStatus}
-              adoState={data.adoState}
-              onChange={updateRequestLifecycleStatus}
-            />
-          </Card>
-          <Card className="min-w-0 px-5 py-5">
-            <ReviewSubmitPanel
-              readiness={submissionReadiness}
-              status={displaySubmissionStatus}
-              draftSubmitting={draftSubmitting}
-              submitting={submitting}
-              onSubmitDraft={submitDraftWorkRequest}
-              onSubmit={submitWorkRequest}
-              onSyncRevisions={syncRevisionsToAdo}
-              syncingRevisions={syncingRevisions}
-              revisionSyncSummary={revisionSyncSummary}
-              draftSubmittedAt={data.draftSubmittedAt}
-              submittedAt={data.submittedAt}
-              error={data.submissionError}
-              adoWorkRequestId={data.adoWorkRequestId ?? data.adoRequest}
-              adoWorkRequestUrl={data.adoWorkRequestUrl}
-              adoState={data.adoState}
-              adoStateReason={data.adoStateReason}
-              adoStateUpdatedAt={data.adoStateUpdatedAt}
-              refreshingAdoStatus={refreshingAdoStatus}
-              onRefreshAdoStatus={refreshAdoStatus}
-              adoRelatedItems={adoRelatedItems}
-              adoRelatedItemsError={adoRelatedItemsError}
-              refreshingAdoRelatedItems={refreshingAdoRelatedItems}
-              onRefreshAdoRelatedItems={refreshAdoRelatedItems}
-            />
-          </Card>
+        <aside className={rightRailCollapsedClassName}>
+          <RailTab
+            side="right"
+            label="Status & activity"
+            icon={Clock3}
+            onClick={toggleRightRail}
+          />
+        </aside>
 
-          <ActivityTimeline activities={activities} />
+        <aside className={rightRailClassName}>
+          <div className="max-h-[calc(100vh-4rem)] overflow-y-auto 2xl:sticky 2xl:top-16">
+            <section className="border-b px-4 py-3">
+              <RequestLifecyclePanel
+                status={requestLifecycleStatus}
+                reason={requestLifecycleReason}
+                canManage={canManageStatuses}
+                onChange={updateRequestLifecycleStatus}
+                action={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="-mr-2 -mt-1 h-8 w-8 shrink-0"
+                    aria-label="Collapse status and activity rail"
+                    onClick={() => setRightRailOpen(false)}
+                  >
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                }
+              />
+            </section>
+            <section className="border-b px-4 py-4">
+              <ReviewSubmitPanel
+                readiness={submissionReadiness}
+                status={displaySubmissionStatus}
+                draftSubmitting={draftSubmitting}
+                submitting={submitting}
+                onSubmitDraft={submitDraftWorkRequest}
+                onSubmit={submitWorkRequest}
+                onSyncRevisions={syncRevisionsToAdo}
+                syncingRevisions={syncingRevisions}
+                revisionSyncSummary={revisionSyncSummary}
+                draftSubmittedAt={data.draftSubmittedAt}
+                submittedAt={data.submittedAt}
+                error={data.submissionError}
+                adoWorkRequestId={data.adoWorkRequestId ?? data.adoRequest}
+                adoWorkRequestUrl={data.adoWorkRequestUrl}
+                adoState={data.adoState}
+                adoStateReason={data.adoStateReason}
+                adoStateUpdatedAt={data.adoStateUpdatedAt}
+                refreshingAdoStatus={refreshingAdoStatus}
+                onRefreshAdoStatus={refreshAdoStatus}
+                adoRelatedItems={adoRelatedItems}
+                adoRelatedItemsError={adoRelatedItemsError}
+                refreshingAdoRelatedItems={refreshingAdoRelatedItems}
+                onRefreshAdoRelatedItems={refreshAdoRelatedItems}
+              />
+            </section>
+
+            <ActivityTimeline activities={activities} />
+          </div>
         </aside>
       </div>
       {requestDetailsExpanded && (
@@ -1756,20 +1836,36 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
   return <h2 className="text-2xl font-semibold leading-tight">{children}</h2>;
 }
 
-function StepEyebrow({
-  icon,
+function RailTab({
+  side,
   label,
+  icon: Icon,
+  onClick,
 }: {
-  icon: React.ReactNode;
+  side: "left" | "right";
   label: string;
+  icon: LucideIcon;
+  onClick: () => void;
 }) {
+  const ArrowIcon = side === "left" ? ArrowRight : ArrowLeft;
+
   return (
-    <div className="mb-2 flex items-center gap-2">
-      {icon}
-      <span className="text-sm font-semibold text-primaryCol uppercase tracking-wide">
+    <button
+      type="button"
+      className={cn(
+        "sticky top-16 flex min-h-[calc(100vh-4rem)] w-11 flex-col items-center gap-3 bg-muted/30 px-2 py-4 text-muted-foreground transition-colors hover:bg-primaryCol/5 hover:text-foreground",
+        side === "left" ? "border-r" : "border-l"
+      )}
+      onClick={onClick}
+      aria-label={`Open ${label}`}
+      title={label}
+    >
+      <Icon className="h-4 w-4 shrink-0" />
+      <span className="flex-1 text-center text-[11px] font-semibold uppercase tracking-wide [writing-mode:vertical-rl]">
         {label}
       </span>
-    </div>
+      <ArrowIcon className="h-4 w-4 shrink-0" />
+    </button>
   );
 }
 
@@ -1783,22 +1879,37 @@ const ACTIVITY_FILTERS: { id: ActivityFilterId; label: string }[] = [
 
 function ActivityTimeline({ activities }: { activities: ActivityData[] }) {
   const [activeFilter, setActiveFilter] = useState<ActivityFilterId>("all");
+  const [expanded, setExpanded] = useState(false);
   const filteredActivities = activities.filter((activity) =>
     matchesActivityFilter(activity, activeFilter)
   );
-  const groupedActivities = groupActivitiesByDate(filteredActivities);
+  const visibleActivities = expanded ? filteredActivities : activities.slice(0, 1);
+  const groupedActivities = groupActivitiesByDate(visibleActivities);
+  const hiddenCount = Math.max(activities.length - 1, 0);
 
   return (
-    <Card className="overflow-hidden">
-      <div className="border-b bg-background px-5 py-4">
-        <div className="flex items-center gap-2">
+    <section>
+      <div className="px-4 py-4">
+        <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
             <History className="h-5 w-5 shrink-0 text-primaryCol" />
             <SectionHeading>Activity Timeline</SectionHeading>
           </div>
+          {activities.length > 1 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="-mr-2 h-8 shrink-0 px-2 text-xs"
+              onClick={() => setExpanded((current) => !current)}
+            >
+              {expanded ? "Show less" : `${hiddenCount} more`}
+              <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
+            </Button>
+          )}
         </div>
 
-        {activities.length > 0 && (
+        {expanded && activities.length > 0 && (
           <div className="mt-4">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -1829,23 +1940,23 @@ function ActivityTimeline({ activities }: { activities: ActivityData[] }) {
       </div>
 
       {activities.length === 0 ? (
-        <div className="px-5 py-5">
+        <div className="px-4 pb-4">
           <div className="rounded-md border border-dashed px-4 py-6 text-sm text-muted-foreground">
             Activity will appear here as this request and its work items change.
           </div>
         </div>
-      ) : filteredActivities.length === 0 ? (
-        <div className="px-5 py-5">
+      ) : visibleActivities.length === 0 ? (
+        <div className="px-4 pb-4">
           <div className="rounded-md border border-dashed px-4 py-6 text-sm text-muted-foreground">
             No activity matches this filter.
           </div>
         </div>
       ) : (
-        <div className="max-h-[620px] overflow-y-auto px-5 py-4">
+        <div className="px-4 pb-4">
           <div className="space-y-5">
             {groupedActivities.map((group) => (
               <section key={group.label}>
-                <div className="sticky top-0 z-10 -mx-1 mb-3 bg-background/95 px-1 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur">
+                <div className="-mx-1 mb-3 bg-muted/95 px-1 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   {group.label}
                 </div>
                 <ol className="relative flex flex-col gap-4">
@@ -1860,14 +1971,26 @@ function ActivityTimeline({ activities }: { activities: ActivityData[] }) {
               </section>
             ))}
           </div>
-          {activities.length >= 50 && (
+          {!expanded && hiddenCount > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-4 w-full justify-between"
+              onClick={() => setExpanded(true)}
+            >
+              Show full timeline
+              <span className="text-muted-foreground">{hiddenCount} older</span>
+            </Button>
+          )}
+          {expanded && activities.length >= 50 && (
             <div className="mt-5 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
               Showing the latest 50 activities.
             </div>
           )}
         </div>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -2094,7 +2217,7 @@ function ReviewSubmitPanel({
       <div>
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <SectionHeading>ADO Submission</SectionHeading>
+            <SectionHeading>Azure DevOps</SectionHeading>
             <div className="mt-2 flex items-center gap-2">
               {isSubmitted ? (
                 <CheckCircle2 className="h-4 w-4 text-primaryCol shrink-0" />
@@ -2113,10 +2236,10 @@ function ReviewSubmitPanel({
             </div>
             <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
               {isSubmitted
-                ? "This request is submitted. Any later edits are tracked as new versions."
+                ? "Submitted. Later edits are tracked as new versions."
                 : isDraftSubmitted
-                  ? "This request has been handed off internally but has not been submitted to Azure DevOps yet. Edits are still allowed."
-                  : "This request is saved locally and ready to send after the Power Automate Flow URL is configured."}
+                  ? "Handed off internally, not submitted to Azure DevOps yet."
+                  : "Saved locally. Configure the Flow URL to send it to Azure DevOps."}
             </p>
           </div>
           <AdoSubmissionStatusIndicator status={status} />
@@ -2273,24 +2396,14 @@ function ReviewSubmitPanel({
   }
 
   return (
-    <div>
+      <div>
       <div className="mb-5">
-        <StepEyebrow
-          icon={
-            readiness.isReady ? (
-              <CircleDot className="h-5 w-5 text-primaryCol shrink-0" />
-            ) : (
-              <Clock3 className="h-5 w-5 text-muted-foreground shrink-0" />
-            )
-          }
-          label="Step 3 - Submit to Azure DevOps"
-        />
-        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <SectionHeading>ADO Submission</SectionHeading>
+            <SectionHeading>Azure DevOps</SectionHeading>
             <p className="mt-1 text-sm text-muted-foreground">
               {readiness.isReady
-                ? "This request is ready to submit to Azure DevOps."
+                ? "Ready to submit."
                 : "Complete the work item requirements before submitting."}
             </p>
           </div>
@@ -2643,16 +2756,14 @@ function RequestLifecyclePanel({
   status,
   reason,
   canManage,
-  submissionStatus,
-  adoState,
   onChange,
+  action,
 }: {
   status: RequestLifecycleStatus;
   reason: string | null;
   canManage: boolean;
-  submissionStatus: WorkRequestSubmissionStatus;
-  adoState?: string | null;
   onChange: (status: RequestLifecycleStatus, reason?: string) => void;
+  action?: ReactNode;
 }) {
   const [pendingStatus, setPendingStatus] = useState<RequestLifecycleStatus | null>(null);
   const [updateReason, setUpdateReason] = useState("");
@@ -2676,10 +2787,13 @@ function RequestLifecyclePanel({
         <div className="min-w-0">
           <SectionHeading>Request Status</SectionHeading>
           <p className="mt-1 text-sm text-muted-foreground">
-            Internal status for the brand team. ADO state is shown separately.
+            Internal status for the brand team.
           </p>
         </div>
-        <RequestLifecycleBadge status={status} />
+        <div className="flex shrink-0 items-start gap-1">
+          <RequestLifecycleBadge status={status} />
+          {action}
+        </div>
       </div>
 
       {canManage && (
@@ -2723,15 +2837,14 @@ function RequestLifecyclePanel({
         </div>
       )}
 
-      <div className="rounded-lg border bg-muted/20 px-4 py-3 text-sm">
-        <StatusMetaRow label="Request status" value={REQUEST_LIFECYCLE_LABELS[status]} detail={reason} />
-        <div className="mt-3">
-          <StatusMetaRow label="ADO submission" value={SUBMISSION_STATUS_LABELS[submissionStatus]} />
+      {reason && (
+        <div className="border-t pt-3 text-sm text-muted-foreground">
+          <span className="text-xs font-semibold uppercase tracking-wide">
+            Latest note
+          </span>
+          <p className="mt-1 leading-relaxed">{reason}</p>
         </div>
-        <div className="mt-3">
-          <StatusMetaRow label="ADO state" value={<AdoStateIndicator state={adoState} />} />
-        </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -2855,6 +2968,110 @@ function WorkItemSection({
 }
 
 // ── Coupons table ─────────────────────────────────────────────────
+
+function WorkItemTableShell({
+  children,
+  minWidth = "min-w-[920px]",
+}: {
+  children: ReactNode;
+  minWidth?: string;
+}) {
+  return (
+    <div className="overflow-hidden rounded-lg border bg-background shadow-sm">
+      <div className="overflow-x-auto">
+        <table className={cn("w-full text-sm", minWidth)}>{children}</table>
+      </div>
+    </div>
+  );
+}
+
+function WorkItemTableHead({ children }: { children: ReactNode }) {
+  return (
+    <thead className="border-b bg-muted/30 text-xs uppercase tracking-wide text-muted-foreground">
+      <tr>{children}</tr>
+    </thead>
+  );
+}
+
+function WorkItemTableHeaderCell({
+  children,
+  align = "left",
+  className,
+}: {
+  children: ReactNode;
+  align?: "left" | "right";
+  className?: string;
+}) {
+  return (
+    <th
+      className={cn(
+        "px-3 py-3 font-semibold",
+        align === "right" ? "text-right" : "text-left",
+        className
+      )}
+    >
+      {children}
+    </th>
+  );
+}
+
+function WorkItemSingleRecordTable({
+  title,
+  subtitle,
+  detailLabel,
+  detailValue,
+  secondaryLabel,
+  secondaryValue,
+  actions,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  detailLabel: string;
+  detailValue: ReactNode;
+  secondaryLabel?: string;
+  secondaryValue?: ReactNode;
+  actions: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <WorkItemTableShell minWidth="min-w-[920px]">
+      <WorkItemTableHead>
+        <WorkItemTableHeaderCell>Work item</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell>Summary</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell align="right">Actions</WorkItemTableHeaderCell>
+      </WorkItemTableHead>
+      <tbody>
+        <tr className="border-b">
+          <td className="px-3 py-3">
+            <div className="font-semibold">{title}</div>
+            {subtitle && <div className="mt-0.5 text-xs text-muted-foreground">{subtitle}</div>}
+          </td>
+          <td className="px-3 py-3">
+            <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {detailLabel}
+            </div>
+            <div className="mt-1 text-sm font-medium">{detailValue}</div>
+            {secondaryLabel && secondaryValue && (
+              <div className="mt-2 text-xs text-muted-foreground">
+                <span className="font-semibold uppercase tracking-wide">{secondaryLabel}: </span>
+                {secondaryValue}
+              </div>
+            )}
+          </td>
+          <td className="px-3 py-3">
+            <div className="flex flex-wrap justify-end gap-2">{actions}</div>
+          </td>
+        </tr>
+        <tr>
+          <td colSpan={3} className="bg-muted/10 px-4 py-4">
+            <div className="space-y-4">{children}</div>
+          </td>
+        </tr>
+      </tbody>
+    </WorkItemTableShell>
+  );
+}
 
 function EditActions({
   editing,
@@ -3426,6 +3643,7 @@ function OpenStockEditList({
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
+  const [expandedSkuIds, setExpandedSkuIds] = useState<Set<number>>(() => new Set());
   const [savingId, setSavingId] = useState<number | null>(null);
   const [form, setForm] = useState<OpenStockVersionForm>({
     sku: "",
@@ -3487,6 +3705,15 @@ function OpenStockEditList({
           }))
         : [createOpenStockCultureForm("enUS")],
       changeReason: "",
+    });
+  }
+
+  function toggleExpanded(itemId: number) {
+    setExpandedSkuIds((current) => {
+      const next = new Set(current);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
     });
   }
 
@@ -3579,117 +3806,178 @@ function OpenStockEditList({
   }
 
   return (
-    <div className="space-y-4">
-      {items.map((item) => {
-        const editing = editingId === item.id;
-        const saving = savingId === item.id;
-        const productName = item.content[0]?.productName || "Untitled product";
-        const cultures = item.content.map((content) => content.culture);
-        const currentVersion = item.currentVersion ?? (item.history?.length ?? 0) + 1;
-        const statusRecord = getStatusRecord("open-stock-sku", item.id);
-        const lifecycleStatus =
-          item.status === "DRAFT"
-            ? "DRAFT"
-            : statusRecord?.status ?? getOpenStockAutoLifecycleStatus(item);
+    <div className="overflow-hidden rounded-lg border bg-background shadow-sm">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[1120px] text-sm">
+          <thead className="border-b bg-muted/30 text-xs uppercase tracking-wide text-muted-foreground">
+            <tr>
+              <th className="w-10 px-3 py-3 text-left" aria-label="Expand row" />
+              <th className="px-3 py-3 text-left font-semibold">SKU</th>
+              <th className="px-3 py-3 text-left font-semibold">Product title</th>
+              <th className="px-3 py-3 text-left font-semibold">Version</th>
+              <th className="px-3 py-3 text-left font-semibold">Item status</th>
+              <th className="px-3 py-3 text-right font-semibold">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {items.map((item) => {
+              const editing = editingId === item.id;
+              const saving = savingId === item.id;
+              const expanded = expandedSkuIds.has(item.id);
+              const productName = item.content[0]?.productName || "Untitled product";
+              const cultures = item.content.map((content) => content.culture);
+              const currentVersion = item.currentVersion ?? (item.history?.length ?? 0) + 1;
+              const statusRecord = getStatusRecord("open-stock-sku", item.id);
+              const lifecycleStatus =
+                item.status === "DRAFT"
+                  ? "DRAFT"
+                  : statusRecord?.status ?? getOpenStockAutoLifecycleStatus(item);
+              const recommendedCount = item.recommendedProducts.length;
+              const accessoryCount = item.accessories.length;
+              const hasImageReference = Boolean(
+                item.imageHeroPathUS ||
+                  item.imageGlamourPathsUS ||
+                  item.imageHeroPathCA ||
+                  item.imageGlamourPathsCA
+              );
 
-        return (
-          <div
-            key={item.id}
-            className={cn(
-              "overflow-hidden rounded-lg border bg-background shadow-sm",
-              versionPanelId === item.id && "border-primaryCol/30 ring-1 ring-primaryCol/10"
-            )}
-          >
-            <div className="border-b bg-muted/20 px-4 py-4">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                <div className="min-w-0">
-                  <div className="mb-3 flex flex-wrap items-center gap-2">
-                    <span className="inline-flex h-6 items-center rounded-full border bg-background px-2.5 text-xs font-semibold text-muted-foreground">
-                      Version {currentVersion}
-                    </span>
-                    <span className="h-4 w-px bg-border" aria-hidden="true" />
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Item status
-                    </span>
-                    <WorkItemLifecycleControl
-                      status={lifecycleStatus}
-                      canManage={canManageStatuses}
-                      onChange={(status, reason) =>
-                        onStatusChange({
-                          entityType: "open-stock-sku",
-                          entityId: item.id,
-                          status,
-                          reason,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="flex min-w-0 items-start gap-3">
-                    <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primaryCol/10 text-primaryCol">
-                      <Package className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="truncate text-base font-semibold">{productName}</h4>
-                      <p className="mt-1 font-mono text-sm text-muted-foreground">SKU {item.sku}</p>
-                    </div>
-                  </div>
-                </div>
+              return (
+                <Fragment key={item.id}>
+                  <tr className={cn("align-middle transition-colors", expanded && "bg-muted/20")}>
+                    <td className="px-3 py-3">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        aria-expanded={expanded}
+                        aria-label={`${expanded ? "Collapse" : "Expand"} ${productName}`}
+                        onClick={() => toggleExpanded(item.id)}
+                      >
+                        <ChevronRight
+                          className={cn("h-4 w-4 transition-transform", expanded && "rotate-90")}
+                        />
+                      </Button>
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="font-mono font-semibold">{item.sku || "No SKU"}</div>
+                    </td>
+                    <td className="max-w-[360px] px-3 py-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primaryCol/10 text-primaryCol">
+                          <Package className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold">{productName}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {recommendedCount} recommended, {accessoryCount} accessories
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-3 py-3">
+                      <span
+                        className="inline-flex h-6 min-w-9 items-center justify-center rounded-full border bg-background px-2 text-xs font-semibold text-muted-foreground"
+                        title={`Version ${currentVersion}`}
+                        aria-label={`Version ${currentVersion}`}
+                      >
+                        v{currentVersion}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3">
+                      <WorkItemLifecycleControl
+                        status={lifecycleStatus}
+                        canManage={canManageStatuses}
+                        onChange={(status, reason) =>
+                          onStatusChange({
+                            entityType: "open-stock-sku",
+                            entityId: item.id,
+                            status,
+                            reason,
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="flex justify-end gap-2">
+                        <Button type="button" variant="outline" size="sm" asChild>
+                          <Link href={`/workItems/openStock/${item.id}`}>
+                            <Eye className="h-3.5 w-3.5" />
+                            View
+                          </Link>
+                        </Button>
+                        <DownloadFormatDropdown
+                          pdfHref={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=pdf`}
+                          excelHref={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=xlsx`}
+                        />
+                        <Button type="button" variant="outline" size="sm" asChild>
+                          <Link href={`/workItems/openStock/new?requestId=${requestId}&duplicateFrom=${item.id}`}>
+                            <Copy className="h-3.5 w-3.5" />
+                            Duplicate
+                          </Link>
+                        </Button>
+                        <VersionButton
+                          open={versionPanelId === item.id}
+                          onToggle={() =>
+                            setVersionPanelId((current) => (current === item.id ? null : item.id))
+                          }
+                        />
+                        <EditActions
+                          editing={editing}
+                          saving={saving}
+                          emphasis
+                          label={item.status === "DRAFT" ? "Finish draft" : "New version"}
+                          onEdit={() => {
+                            startEdit(item);
+                            window.location.href = `/workItems/openStock/new?requestId=${requestId}&editId=${item.id}`;
+                          }}
+                          onCancel={() => setEditingId(null)}
+                        />
+                      </div>
+                    </td>
+                  </tr>
 
-                <div className="flex flex-wrap gap-2 lg:justify-end">
-                  <Button type="button" variant="outline" size="sm" asChild>
-                    <Link href={`/workItems/openStock/${item.id}`}>
-                      <Eye className="h-3.5 w-3.5" />
-                      View details
-                    </Link>
-                  </Button>
-                  <DownloadFormatDropdown
-                    pdfHref={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=pdf`}
-                    excelHref={`/api/workRequest/${requestId}/openStock/${item.id}/export?format=xlsx`}
-                  />
-                  <Button type="button" variant="outline" size="sm" asChild>
-                    <Link href={`/workItems/openStock/new?requestId=${requestId}&duplicateFrom=${item.id}`}>
-                      <Copy className="h-3.5 w-3.5" />
-                      Duplicate
-                    </Link>
-                  </Button>
-                  <VersionButton
-                    open={versionPanelId === item.id}
-                    onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}
-                  />
-                  <EditActions
-                    editing={editing}
-                    saving={saving}
-                    emphasis
-                    label={item.status === "DRAFT" ? "Finish draft" : "New version"}
-                    onEdit={() => {
-                      startEdit(item);
-                      window.location.href = `/workItems/openStock/new?requestId=${requestId}&editId=${item.id}`;
-                    }}
-                    onCancel={() => setEditingId(null)}
-                  />
-                </div>
-              </div>
-            </div>
+                  {expanded && (
+                    <tr className="bg-muted/10">
+                      <td colSpan={6} className="px-4 py-4">
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                          <OpenStockSummaryCell
+                            label="Markets"
+                            value={cultures.length ? cultures.map(formatCultureCode).join(", ") : "None"}
+                            className="sm:col-span-2 lg:col-span-1"
+                          />
+                          <OpenStockSummaryCell label="Recommended" value={`${recommendedCount} SKUs`} />
+                          <OpenStockSummaryCell label="Accessories" value={`${accessoryCount} SKUs`} />
+                          <OpenStockSummaryCell
+                            label="Images"
+                            value={hasImageReference ? "Paths provided" : "No paths"}
+                          />
+                          <OpenStockSummaryCell
+                            label="PDP"
+                            value={item.isPdpRequested ? "Requested" : "Not requested"}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  )}
 
-            <div className="grid gap-0 border-b sm:grid-cols-4">
-              <OpenStockSummaryCell label="SKU Number" value={item.sku} mono />
-              <OpenStockSummaryCell label="Product Title" value={productName} className="sm:col-span-2" />
-              <OpenStockSummaryCell label="Markets" value={cultures.length ? cultures.map(formatCultureCode).join(", ") : "None"} />
-            </div>
+                  {versionPanelId === item.id && (
+                    <tr>
+                      <td colSpan={6} className="border-t bg-background px-4 py-4">
+                        <WorkItemVersionPanel
+                          requestId={requestId}
+                          entityType="open-stock-sku"
+                          entityId={item.id}
+                          onReverted={onUpdated}
+                          adoUpdatesEnabled={adoUpdatesEnabled}
+                        />
+                      </td>
+                    </tr>
+                  )}
 
-            {versionPanelId === item.id && (
-              <div className="px-4 py-4">
-                <WorkItemVersionPanel
-                  requestId={requestId}
-                  entityType="open-stock-sku"
-                  entityId={item.id}
-                  onReverted={onUpdated}
-                  adoUpdatesEnabled={adoUpdatesEnabled}
-                />
-              </div>
-            )}
-            {editing && (
-              <div className="border-t bg-muted/10 px-4 py-4">
+                  {editing && (
+                    <tr>
+                      <td colSpan={6} className="border-t bg-muted/10 px-4 py-4">
                 <div className="mb-3 flex items-start justify-between gap-3">
                   <div>
                     <div className="text-base font-semibold">Create a new version</div>
@@ -3744,10 +4032,10 @@ function OpenStockEditList({
                       <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border bg-background px-3 py-3 lg:col-span-3">
                         <span className="min-w-0">
                           <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                            PDP Requested for this SKU?
+                            Detail Page Requested for this SKU?
                           </span>
                           <span className="mt-1 block text-sm text-muted-foreground">
-                            Enhanced PDP requests are submitted separately. Text Long Description remains the backup copy.
+                            Turn this on when a Detail Page Request will be submitted separately.
                           </span>
                         </span>
                         <Switch
@@ -3984,11 +4272,15 @@ function OpenStockEditList({
                     </Button>
                   </div>
                 </div>
-              </div>
-            )}
-          </div>
-        );
-      })}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -4112,7 +4404,7 @@ function OpenStockSummaryCell({
   className?: string;
 }) {
   return (
-    <div className={cn("min-w-0 border-b px-4 py-3 last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0", className)}>
+    <div className={cn("min-w-0 rounded-md border bg-background px-3 py-2.5", className)}>
       <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
       <div className={cn("mt-1 truncate text-sm font-medium", mono && "font-mono")}>{value}</div>
     </div>
@@ -4124,6 +4416,29 @@ function formatCultureCode(value: string) {
     `${language}-${region}`
   );
   return CULTURE_LABELS[hyphenated as CultureCode] ?? value;
+}
+
+function commaListToArray(value: string) {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function communicationMarketLabels(markets: string[]) {
+  return COMMUNICATION_MARKETS.filter((item) => markets.includes(item.market))
+    .map((item) => item.label)
+    .join(", ");
+}
+
+function communicationLanguageLabels(cultures: string[]) {
+  return COMMUNICATION_MARKETS.reduce<Array<{ code: string; label: string }>>((items, item) => {
+    items.push(...item.cultures);
+    return items;
+  }, [])
+    .filter((culture) => cultures.includes(culture.code))
+    .map((culture) => culture.label)
+    .join(", ");
 }
 
 function CouponsTable({
@@ -4173,21 +4488,18 @@ function CouponsTable({
   }
 
   return (
-    <div className="overflow-hidden rounded-md border">
-      <table className="w-full text-sm">
-        <thead className="bg-muted/50">
-          <tr>
-            <th className="p-3 text-left font-medium text-muted-foreground">Coupon Code</th>
-            <th className="p-3 text-left font-medium text-muted-foreground">Cultures</th>
-            <th className="p-3 text-left font-medium text-muted-foreground">Markets</th>
-            <th className="p-3 text-left font-medium text-muted-foreground">Created</th>
-            <th className="p-3 text-right font-medium text-muted-foreground">Actions</th>
-          </tr>
-        </thead>
+    <WorkItemTableShell>
+        <WorkItemTableHead>
+          <WorkItemTableHeaderCell>Coupon code</WorkItemTableHeaderCell>
+          <WorkItemTableHeaderCell>Cultures</WorkItemTableHeaderCell>
+          <WorkItemTableHeaderCell>Markets</WorkItemTableHeaderCell>
+          <WorkItemTableHeaderCell>Created</WorkItemTableHeaderCell>
+          <WorkItemTableHeaderCell align="right">Actions</WorkItemTableHeaderCell>
+        </WorkItemTableHead>
         <tbody>
           {coupons.map((c) => (
             <Fragment key={c.id}>
-              <tr className="border-t">
+              <tr className="border-b last:border-b-0">
                 <td className="p-3 font-mono font-medium">{c.couponCode}</td>
                 <td className="p-3">
                   <div className="flex flex-wrap gap-1">
@@ -4265,8 +4577,7 @@ function CouponsTable({
             </Fragment>
           ))}
         </tbody>
-      </table>
-    </div>
+    </WorkItemTableShell>
   );
 }
 
@@ -4338,21 +4649,18 @@ function WorkbookUploadsTable({
   }
 
   return (
-    <div className="overflow-hidden rounded-md border">
-      <table className="w-full text-sm">
-        <thead className="bg-muted/50">
-          <tr>
-            <th className="p-3 text-left font-medium text-muted-foreground">Latest Workbook</th>
-            <th className="p-3 text-left font-medium text-muted-foreground">Size</th>
-            <th className="p-3 text-left font-medium text-muted-foreground">Latest Upload</th>
-            <th className="p-3 text-left font-medium text-muted-foreground">Download</th>
-            <th className="p-3 text-right font-medium text-muted-foreground">Actions</th>
-          </tr>
-        </thead>
+    <WorkItemTableShell>
+        <WorkItemTableHead>
+          <WorkItemTableHeaderCell>Latest workbook</WorkItemTableHeaderCell>
+          <WorkItemTableHeaderCell>Size</WorkItemTableHeaderCell>
+          <WorkItemTableHeaderCell>Latest upload</WorkItemTableHeaderCell>
+          <WorkItemTableHeaderCell>Download</WorkItemTableHeaderCell>
+          <WorkItemTableHeaderCell align="right">Actions</WorkItemTableHeaderCell>
+        </WorkItemTableHead>
         <tbody>
           {uploads.map((u) => (
             <Fragment key={u.id}>
-              <tr className="border-t">
+              <tr className="border-b last:border-b-0">
                 <td className="p-3">
                   <div className="flex items-center gap-2">
                     <FileSpreadsheet className="h-4 w-4 text-muted-foreground shrink-0" />
@@ -4446,12 +4754,77 @@ function WorkbookUploadsTable({
             </Fragment>
           ))}
         </tbody>
-      </table>
-    </div>
+    </WorkItemTableShell>
   );
 }
 
 // ── Email request display ─────────────────────────────────────────
+
+function GrowUpdatesTable({
+  items,
+  requestId,
+  canRemove,
+  onRemove,
+}: {
+  items: GrowUpdateSummary[];
+  requestId: string;
+  canRemove: boolean;
+  onRemove: (id: number) => void;
+}) {
+  return (
+    <WorkItemTableShell minWidth="min-w-[760px]">
+      <WorkItemTableHead>
+        <WorkItemTableHeaderCell>Update</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell>Slots</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell>Updated</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell align="right">Actions</WorkItemTableHeaderCell>
+      </WorkItemTableHead>
+      <tbody>
+        {items.map((grow) => (
+          <tr key={grow.id} className="border-b last:border-b-0">
+            <td className="px-3 py-3">
+              <div className="font-semibold">GROW Update #{grow.id}</div>
+              <div className="text-xs text-muted-foreground">
+                Created {formatDate(grow.createdAt)}
+              </div>
+            </td>
+            <td className="px-3 py-3">
+              <span className="inline-flex items-center rounded-full border bg-background px-2.5 py-1 text-xs font-medium">
+                {grow.filledCount}/{grow.bannerCount} filled
+              </span>
+            </td>
+            <td className="px-3 py-3 text-xs text-muted-foreground">
+              {formatDate(grow.updatedAt)}
+            </td>
+            <td className="px-3 py-3">
+              <div className="flex flex-wrap justify-end gap-2">
+                <WorkItemExportButtons requestId={requestId} entityType="grow-update" entityId={grow.id} />
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/workItems/growUpdate/${grow.id}?requestId=${requestId}`}>
+                    Open editor
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Link>
+                </Button>
+                {canRemove && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="text-destructive hover:text-destructive"
+                    onClick={() => onRemove(grow.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remove draft
+                  </Button>
+                )}
+              </div>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </WorkItemTableShell>
+  );
+}
 
 const EMAIL_SEND_LIST_OPTIONS: string[] = [];
 const EMAIL_SEND_LIST_DATALIST_ID = "email-request-send-list-options";
@@ -4555,13 +4928,15 @@ function EmailRequestCard({
   }
 
   return (
-    <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-sm font-semibold">{email.emailName}</div>
-          <div className="text-xs text-muted-foreground">Versioned updates enabled</div>
-        </div>
-        <div className="flex flex-wrap justify-end gap-2">
+    <WorkItemSingleRecordTable
+      title={email.emailName}
+      subtitle="Versioned updates enabled"
+      detailLabel="Subject"
+      detailValue={email.subject}
+      secondaryLabel={email.sendDate ? "Send date" : undefined}
+      secondaryValue={email.sendDate ? formatDate(email.sendDate) : undefined}
+      actions={
+        <>
           <WorkItemExportButtons requestId={requestId} entityType="email-campaign" entityId={email.id} />
           <VersionButton
             open={versionsOpen}
@@ -4576,8 +4951,9 @@ function EmailRequestCard({
             }}
             onCancel={() => setEditing(false)}
           />
-        </div>
-      </div>
+        </>
+      }
+    >
 
       {versionsOpen && (
         <WorkItemVersionPanel
@@ -4628,18 +5004,22 @@ function EmailRequestCard({
               </span>
               <Input value={form.sendFrom} onChange={(event) => setForm((current) => ({ ...current, sendFrom: event.target.value }))} />
             </label>
-            <label className="block text-sm">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Markets
-              </span>
-              <Input value={form.markets} onChange={(event) => setForm((current) => ({ ...current, markets: event.target.value }))} />
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Cultures
-              </span>
-              <Input value={form.cultures} onChange={(event) => setForm((current) => ({ ...current, cultures: event.target.value }))} />
-            </label>
+            <div className="sm:col-span-2">
+              <MarketLanguageSelector
+                markets={["MX"]}
+                cultures={["es-MX"]}
+                availableMarkets={["MX"]}
+                lockedMarkets={["MX"]}
+                description="MX WhatsApp requests are locked to Mexico for now. Additional markets can be added later if this request type expands."
+                onChange={({ markets, cultures }) =>
+                  setForm((current) => ({
+                    ...current,
+                    markets: markets.join(", "),
+                    cultures: cultures.join(", "),
+                  }))
+                }
+              />
+            </div>
             <label className="block text-sm sm:col-span-2">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Send List
@@ -4716,33 +5096,14 @@ function EmailRequestCard({
       </dl>
 
       {(email.markets.length > 0 || email.cultures.length > 0) && (
-        <div className="grid grid-cols-2 gap-4 pt-3 border-t">
-          {email.markets.length > 0 && (
-            <div>
-              <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Countries</dt>
-              <div className="flex flex-wrap gap-1">
-                {email.markets.map((m) => (
-                  <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">
-                    <FlagLabel flag={getMarketFlag(m.market)}>
-                      {MARKET_LABELS[m.market] ?? m.market}
-                    </FlagLabel>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-          {email.cultures.length > 0 && (
-            <div>
-              <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Languages</dt>
-              <div className="flex flex-wrap gap-1">
-                {email.cultures.map((c) => (
-                  <span key={c.cultureCode} className="rounded-full bg-muted px-2 py-0.5 text-xs">
-                    {CULTURE_LABELS[c.cultureCode as CultureCode] ?? c.cultureCode}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+        <div className="border-t pt-3">
+          <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Markets &amp; Languages
+          </dt>
+          <MarketLanguageSummary
+            markets={email.markets.map((market) => market.market)}
+            cultures={email.cultures.map((culture) => culture.cultureCode)}
+          />
         </div>
       )}
 
@@ -4812,7 +5173,7 @@ function EmailRequestCard({
           </div>
         </div>
       )}
-    </div>
+    </WorkItemSingleRecordTable>
   );
 }
 
@@ -4922,15 +5283,15 @@ function SmsNotificationCard({
   }
 
   return (
-    <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-sm font-semibold">{sms.campaignName}</div>
-          <div className="text-xs text-muted-foreground">
-            {sms.bodyCopy.length}/{SMS_BODY_LIMIT} characters
-          </div>
-        </div>
-        <div className="flex flex-wrap justify-end gap-2">
+    <WorkItemSingleRecordTable
+      title={sms.campaignName}
+      subtitle={`${sms.bodyCopy.length}/${SMS_BODY_LIMIT} characters`}
+      detailLabel="Send list"
+      detailValue={sms.sendList || "Not specified"}
+      secondaryLabel={sms.sendDate ? "Send date" : undefined}
+      secondaryValue={sms.sendDate ? formatDateTime(sms.sendDate) : undefined}
+      actions={
+        <>
           <WorkItemExportButtons requestId={requestId} entityType="sms-notification" entityId={sms.id} />
           <VersionButton open={versionsOpen} onToggle={() => setVersionsOpen((current) => !current)} />
           <EditActions
@@ -4942,8 +5303,9 @@ function SmsNotificationCard({
             }}
             onCancel={() => setEditing(false)}
           />
-        </div>
-      </div>
+        </>
+      }
+    >
 
       {versionsOpen && (
         <WorkItemVersionPanel
@@ -4974,14 +5336,19 @@ function SmsNotificationCard({
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">SMS Needed</span>
               <Input value={form.smsNeeded} onChange={(event) => setForm((current) => ({ ...current, smsNeeded: event.target.value }))} />
             </label>
-            <label className="block text-sm">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Markets</span>
-              <Input value={form.markets} onChange={(event) => setForm((current) => ({ ...current, markets: event.target.value }))} />
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Cultures</span>
-              <Input value={form.cultures} onChange={(event) => setForm((current) => ({ ...current, cultures: event.target.value }))} />
-            </label>
+            <div className="sm:col-span-2">
+              <MarketLanguageSelector
+                markets={commaListToArray(form.markets)}
+                cultures={commaListToArray(form.cultures)}
+                onChange={({ markets, cultures }) =>
+                  setForm((current) => ({
+                    ...current,
+                    markets: markets.join(", "),
+                    cultures: cultures.join(", "),
+                  }))
+                }
+              />
+            </div>
             <label className="block text-sm sm:col-span-2">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Send List</span>
               <Input
@@ -5055,31 +5422,14 @@ function SmsNotificationCard({
       </dl>
 
       {(sms.markets.length > 0 || sms.cultures.length > 0) && (
-        <div className="grid grid-cols-2 gap-4 border-t pt-3">
-          {sms.markets.length > 0 && (
-            <div>
-              <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Countries</dt>
-              <div className="flex flex-wrap gap-1">
-                {sms.markets.map((m) => (
-                  <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">
-                    <FlagLabel flag={getMarketFlag(m.market)}>{MARKET_LABELS[m.market] ?? m.market}</FlagLabel>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-          {sms.cultures.length > 0 && (
-            <div>
-              <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Languages</dt>
-              <div className="flex flex-wrap gap-1">
-                {sms.cultures.map((c) => (
-                  <span key={c.cultureCode} className="rounded-full bg-muted px-2 py-0.5 text-xs">
-                    {CULTURE_LABELS[c.cultureCode as CultureCode] ?? c.cultureCode}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+        <div className="border-t pt-3">
+          <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Markets &amp; Languages
+          </dt>
+          <MarketLanguageSummary
+            markets={sms.markets.map((market) => market.market)}
+            cultures={sms.cultures.map((culture) => culture.cultureCode)}
+          />
         </div>
       )}
 
@@ -5130,7 +5480,7 @@ function SmsNotificationCard({
           </div>
         </div>
       )}
-    </div>
+    </WorkItemSingleRecordTable>
   );
 }
 
@@ -5219,8 +5569,8 @@ function WhatsappRequestCard({
       body.append("requestorName", form.requestorName);
       body.append("messageTitle", form.messageTitle);
       body.append("messageName", form.messageName);
-      body.append("country", form.country);
-      body.append("language", form.language);
+      body.append("country", "Mexico");
+      body.append("language", "Spanish");
       body.append("departmentBilled", form.departmentBilled);
       body.append("sendList", form.sendList);
       body.append("attributes", form.attributes);
@@ -5233,8 +5583,8 @@ function WhatsappRequestCard({
       body.append("linkTo", form.linkTo);
       body.append("acceptedKeywords", form.acceptedKeywords);
       body.append("internalNotes", form.internalNotes);
-      body.append("markets", JSON.stringify(form.markets.split(",").map((value) => value.trim()).filter(Boolean)));
-      body.append("cultures", JSON.stringify(form.cultures.split(",").map((value) => value.trim()).filter(Boolean)));
+      body.append("markets", JSON.stringify(["MX"]));
+      body.append("cultures", JSON.stringify(["es-MX"]));
       body.append("changeReason", form.changeReason);
       Array.from(sendListFileRef.current?.files ?? []).forEach((file) =>
         body.append("sendListFiles", file)
@@ -5266,15 +5616,15 @@ function WhatsappRequestCard({
   }
 
   return (
-    <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-sm font-semibold">{whatsapp.messageName}</div>
-          <div className="text-xs text-muted-foreground">
-            {whatsapp.messageTitle || "MX WhatsApp Request Form"}
-          </div>
-        </div>
-        <div className="flex flex-wrap justify-end gap-2">
+    <WorkItemSingleRecordTable
+      title={whatsapp.messageName}
+      subtitle={whatsapp.messageTitle || "MX WhatsApp Request Form"}
+      detailLabel="Send list"
+      detailValue={whatsapp.sendList || "Not specified"}
+      secondaryLabel={whatsapp.sendDate ? "Send date" : undefined}
+      secondaryValue={whatsapp.sendDate ? formatDate(whatsapp.sendDate) : undefined}
+      actions={
+        <>
           <WorkItemExportButtons requestId={requestId} entityType="whatsapp-request" entityId={whatsapp.id} />
           <VersionButton open={versionsOpen} onToggle={() => setVersionsOpen((current) => !current)} />
           <EditActions
@@ -5286,8 +5636,9 @@ function WhatsappRequestCard({
             }}
             onCancel={() => setEditing(false)}
           />
-        </div>
-      </div>
+        </>
+      }
+    >
 
       {versionsOpen && (
         <WorkItemVersionPanel
@@ -5319,14 +5670,6 @@ function WhatsappRequestCard({
               <Input value={form.messageTitle} onChange={(event) => setForm((current) => ({ ...current, messageTitle: event.target.value }))} />
             </label>
             <label className="block text-sm">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Country</span>
-              <Input value={form.country} onChange={(event) => setForm((current) => ({ ...current, country: event.target.value }))} />
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Language</span>
-              <Input value={form.language} onChange={(event) => setForm((current) => ({ ...current, language: event.target.value }))} />
-            </label>
-            <label className="block text-sm">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Department Billed</span>
               <Input value={form.departmentBilled} onChange={(event) => setForm((current) => ({ ...current, departmentBilled: event.target.value }))} />
             </label>
@@ -5339,14 +5682,21 @@ function WhatsappRequestCard({
                 ))}
               </datalist>
             </label>
-            <label className="block text-sm">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Markets</span>
-              <Input value={form.markets} onChange={(event) => setForm((current) => ({ ...current, markets: event.target.value }))} />
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Cultures</span>
-              <Input value={form.cultures} onChange={(event) => setForm((current) => ({ ...current, cultures: event.target.value }))} />
-            </label>
+            <div className="sm:col-span-2">
+              <MarketLanguageSelector
+                markets={commaListToArray(form.markets)}
+                cultures={commaListToArray(form.cultures)}
+                onChange={({ markets, cultures }) =>
+                  setForm((current) => ({
+                    ...current,
+                    markets: markets.join(", "),
+                    cultures: cultures.join(", "),
+                    country: communicationMarketLabels(markets) || current.country,
+                    language: communicationLanguageLabels(cultures) || current.language,
+                  }))
+                }
+              />
+            </div>
             <label className="block text-sm sm:col-span-2">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Attributes</span>
               <Input value={form.attributes} onChange={(event) => setForm((current) => ({ ...current, attributes: event.target.value }))} />
@@ -5417,39 +5767,20 @@ function WhatsappRequestCard({
         {whatsapp.sendDate && <DetailField label="Send Date" value={formatDate(whatsapp.sendDate)} />}
         {whatsapp.requestorName && <DetailField label="Requestor" value={whatsapp.requestorName} />}
         {whatsapp.messageTitle && <DetailField label="Message Title" value={whatsapp.messageTitle} />}
-        {whatsapp.country && <DetailField label="Country" value={whatsapp.country} />}
-        {whatsapp.language && <DetailField label="Language" value={whatsapp.language} />}
         {whatsapp.departmentBilled && <DetailField label="Department Billed" value={whatsapp.departmentBilled} />}
         {whatsapp.sendList && <DetailField label="Send List" value={whatsapp.sendList} />}
         {whatsapp.attributes && <DetailField label="Attributes" value={whatsapp.attributes} />}
       </dl>
 
       {(whatsapp.markets.length > 0 || whatsapp.cultures.length > 0) && (
-        <div className="grid grid-cols-2 gap-4 border-t pt-3">
-          {whatsapp.markets.length > 0 && (
-            <div>
-              <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Countries</dt>
-              <div className="flex flex-wrap gap-1">
-                {whatsapp.markets.map((m) => (
-                  <span key={m.market} className="rounded-full bg-muted px-2 py-0.5 text-xs">
-                    <FlagLabel flag={getMarketFlag(m.market)}>{MARKET_LABELS[m.market] ?? m.market}</FlagLabel>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-          {whatsapp.cultures.length > 0 && (
-            <div>
-              <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Languages</dt>
-              <div className="flex flex-wrap gap-1">
-                {whatsapp.cultures.map((c) => (
-                  <span key={c.cultureCode} className="rounded-full bg-muted px-2 py-0.5 text-xs">
-                    {CULTURE_LABELS[c.cultureCode as CultureCode] ?? c.cultureCode}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+        <div className="border-t pt-3">
+          <dt className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Markets &amp; Languages
+          </dt>
+          <MarketLanguageSummary
+            markets={whatsapp.markets.map((market) => market.market)}
+            cultures={whatsapp.cultures.map((culture) => culture.cultureCode)}
+          />
         </div>
       )}
 
@@ -5513,7 +5844,7 @@ function WhatsappRequestCard({
           </div>
         </div>
       )}
-    </div>
+    </WorkItemSingleRecordTable>
   );
 }
 
@@ -5530,6 +5861,7 @@ function GeneralWebRequestsList({
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set());
   const [savingId, setSavingId] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState({
@@ -5579,46 +5911,92 @@ function GeneralWebRequestsList({
     }
   }
 
+  function toggleExpanded(itemId: number) {
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
+  }
+
   return (
-    <div className="space-y-4">
-      {items.map((item) => {
-        const imagePathList = splitImagePaths(item.imagePaths);
-        return (
-          <div key={item.id} className="rounded-lg border bg-muted/20 p-4">
-            <div className="mb-4 flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold">{item.title}</div>
-                <div className="text-xs text-muted-foreground">
-                  {item.attachments.length} attachment{item.attachments.length === 1 ? "" : "s"} - updated {formatDate(item.updatedAt)}
-                </div>
-              </div>
-              <div className="flex flex-wrap justify-end gap-2">
-                <WorkItemExportButtons requestId={requestId} entityType="general-web-request" entityId={item.id} />
-                <VersionButton
-                  open={versionPanelId === item.id}
-                  onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}
-                />
-                <EditActions
-                  editing={editingId === item.id}
-                  saving={savingId === item.id}
-                  onEdit={() => startEdit(item)}
-                  onCancel={() => setEditingId(null)}
-                />
-              </div>
-            </div>
+    <WorkItemTableShell minWidth="min-w-[920px]">
+      <WorkItemTableHead>
+        <WorkItemTableHeaderCell className="w-10">
+          <span className="sr-only">Expand</span>
+        </WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell>Request</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell>Attachments</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell>Updated</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell align="right">Actions</WorkItemTableHeaderCell>
+      </WorkItemTableHead>
+      <tbody>
+        {items.map((item) => {
+          const imagePathList = splitImagePaths(item.imagePaths);
+          const expanded = expandedIds.has(item.id);
+          return (
+            <Fragment key={item.id}>
+              <tr className={cn("border-b transition-colors", expanded && "bg-muted/20")}>
+                <td className="px-3 py-3">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    aria-expanded={expanded}
+                    aria-label={`${expanded ? "Collapse" : "Expand"} ${item.title}`}
+                    onClick={() => toggleExpanded(item.id)}
+                  >
+                    <ChevronRight className={cn("h-4 w-4 transition-transform", expanded && "rotate-90")} />
+                  </Button>
+                </td>
+                <td className="px-3 py-3">
+                  <div className="font-semibold">{item.title}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {imagePathList.length} image path{imagePathList.length === 1 ? "" : "s"}
+                  </div>
+                </td>
+                <td className="px-3 py-3">
+                  <span className="inline-flex items-center rounded-full border bg-background px-2.5 py-1 text-xs font-medium">
+                    {item.attachments.length}
+                  </span>
+                </td>
+                <td className="px-3 py-3 text-xs text-muted-foreground">{formatDate(item.updatedAt)}</td>
+                <td className="px-3 py-3">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <WorkItemExportButtons requestId={requestId} entityType="general-web-request" entityId={item.id} />
+                    <VersionButton
+                      open={versionPanelId === item.id}
+                      onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}
+                    />
+                    <EditActions
+                      editing={editingId === item.id}
+                      saving={savingId === item.id}
+                      onEdit={() => startEdit(item)}
+                      onCancel={() => setEditingId(null)}
+                    />
+                  </div>
+                </td>
+              </tr>
 
-            {versionPanelId === item.id && (
-              <WorkItemVersionPanel
-                requestId={requestId}
-                entityType="general-web-request"
-                entityId={item.id}
-                onReverted={onUpdated}
-                adoUpdatesEnabled={adoUpdatesEnabled}
-              />
-            )}
+              {versionPanelId === item.id && (
+                <tr className="border-b bg-background">
+                  <td colSpan={5} className="px-4 py-4">
+                    <WorkItemVersionPanel
+                      requestId={requestId}
+                      entityType="general-web-request"
+                      entityId={item.id}
+                      onReverted={onUpdated}
+                      adoUpdatesEnabled={adoUpdatesEnabled}
+                    />
+                  </td>
+                </tr>
+              )}
 
-            {editingId === item.id && (
-              <div className="mb-4 rounded-md border bg-background p-3">
+              {editingId === item.id && (
+                <tr className="border-b bg-muted/10">
+                  <td colSpan={5} className="px-4 py-4">
                 <div className="grid gap-3">
                   <label className="block text-sm">
                     <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -5664,67 +6042,457 @@ function GeneralWebRequestsList({
                     </Button>
                   </div>
                 </div>
-              </div>
-            )}
-
-            <div className="space-y-4">
-              {item.detailsHtml && (
-                <div className="rounded-md border bg-background px-3 py-3">
-                  <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Details
-                  </dt>
-                  <RichTextDisplay html={item.detailsHtml} />
-                </div>
+                  </td>
+                </tr>
               )}
 
-              {imagePathList.length > 0 && (
-                <div className="rounded-md border bg-background px-3 py-3">
-                  <dt className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Image Paths
-                  </dt>
-                  <div className="flex flex-col gap-1.5">
-                    {imagePathList.map((path) => (
-                      <code key={path} className="break-all rounded bg-muted px-2 py-1 text-xs">
-                        {path}
-                      </code>
-                    ))}
-                  </div>
-                </div>
-              )}
+              {expanded && (
+                <tr className="border-b bg-muted/10">
+                  <td colSpan={5} className="px-4 py-4">
+                    <div className="space-y-4">
+                      {item.detailsHtml && (
+                        <div className="rounded-md border bg-background px-3 py-3">
+                          <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Details
+                          </dt>
+                          <RichTextDisplay html={item.detailsHtml} />
+                        </div>
+                      )}
 
-              {item.attachments.length > 0 && (
-                <div className="rounded-md border bg-background">
-                  <div className="flex items-center gap-2 border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <Paperclip className="h-3.5 w-3.5" />
-                    Attachments
-                  </div>
-                  <div className="divide-y">
-                    {item.attachments.map((attachment) => (
-                      <div key={attachment.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-                        <div className="min-w-0">
-                          <div className="break-all font-medium">{attachment.fileName}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {formatBytes(attachment.sizeBytes)} - uploaded {formatDate(attachment.uploadedAt)}
+                      {imagePathList.length > 0 && (
+                        <div className="rounded-md border bg-background px-3 py-3">
+                          <dt className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Image Paths
+                          </dt>
+                          <div className="flex flex-col gap-1.5">
+                            {imagePathList.map((path) => (
+                              <code key={path} className="break-all rounded bg-muted px-2 py-1 text-xs">
+                                {path}
+                              </code>
+                            ))}
                           </div>
                         </div>
-                        <a
-                          href={`/api/workRequest/${requestId}/generalWeb/${item.id}/attachments/${attachment.id}/download`}
-                          className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Download
-                        </a>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                      )}
+
+                      {item.attachments.length > 0 && (
+                        <div className="rounded-md border bg-background">
+                          <div className="flex items-center gap-2 border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            <Paperclip className="h-3.5 w-3.5" />
+                            Attachments
+                          </div>
+                          <div className="divide-y">
+                            {item.attachments.map((attachment) => (
+                              <div key={attachment.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                                <div className="min-w-0">
+                                  <div className="break-all font-medium">{attachment.fileName}</div>
+                                  <div className="text-xs text-muted-foreground">
+                                    {formatBytes(attachment.sizeBytes)} - uploaded {formatDate(attachment.uploadedAt)}
+                                  </div>
+                                </div>
+                                <a
+                                  href={`/api/workRequest/${requestId}/generalWeb/${item.id}/attachments/${attachment.id}/download`}
+                                  className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  Download
+                                </a>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                </tr>
               )}
-            </div>
-          </div>
-        );
-      })}
+            </Fragment>
+          );
+        })}
+      </tbody>
+    </WorkItemTableShell>
+  );
+}
+
+function PdpRequestsList({
+  items,
+  requestId,
+  onUpdated,
+  adoUpdatesEnabled,
+}: {
+  items: PdpRequestData[];
+  requestId: string;
+  onUpdated: () => void;
+  adoUpdatesEnabled: boolean;
+}) {
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set());
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [form, setForm] = useState({
+    title: "",
+    sku: "",
+    productName: "",
+    requestType: "",
+    markets: "",
+    cultures: "",
+    existingPdpUrl: "",
+    referenceUrl: "",
+    designLink: "",
+    useSameAsUs: false,
+    pageSectionsHtml: "",
+    notes: "",
+    changeReason: "",
+  });
+
+  function startEdit(item: PdpRequestData) {
+    setEditingId(item.id);
+    setForm({
+      title: item.title,
+      sku: item.sku ?? "",
+      productName: item.productName ?? "",
+      requestType: item.requestType ?? "",
+      markets: parseStoredList(item.markets).join(", "),
+      cultures: parseStoredList(item.cultures).join(", "),
+      existingPdpUrl: item.existingPdpUrl ?? "",
+      referenceUrl: item.referenceUrl ?? "",
+      designLink: item.designLink ?? "",
+      useSameAsUs: item.useSameAsUs,
+      pageSectionsHtml: item.pageSectionsHtml ?? "",
+      notes: item.notes ?? "",
+      changeReason: "",
+    });
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  async function save(item: PdpRequestData) {
+    setSavingId(item.id);
+    try {
+      const body = new FormData();
+      body.append("title", form.title);
+      body.append("sku", form.sku);
+      body.append("productName", form.productName);
+      body.append("requestType", form.requestType);
+      body.append("markets", JSON.stringify(splitImagePaths(form.markets)));
+      body.append("cultures", JSON.stringify(splitImagePaths(form.cultures)));
+      body.append("existingPdpUrl", form.existingPdpUrl);
+      body.append("referenceUrl", form.referenceUrl);
+      body.append("designLink", form.designLink);
+      body.append("useSameAsUs", String(form.useSameAsUs));
+      body.append("pageSectionsHtml", form.pageSectionsHtml);
+      body.append("notes", form.notes);
+      body.append("changeReason", form.changeReason);
+      Array.from(fileRef.current?.files ?? []).forEach((file) => body.append("files", file));
+
+      const response = await fetch(`/api/workRequest/${requestId}/pdpRequest/${item.id}`, {
+        method: "PUT",
+        body,
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(typeof result?.error === "string" ? result.error : "Unable to update detail page request");
+      }
+
+      toast.success(getVersionSavedToast(adoUpdatesEnabled));
+      setEditingId(null);
+      onUpdated();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to update detail page request.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  function toggleExpanded(itemId: number) {
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
+  }
+
+  return (
+    <WorkItemTableShell minWidth="min-w-[980px]">
+      <WorkItemTableHead>
+        <WorkItemTableHeaderCell className="w-10">
+          <span className="sr-only">Expand</span>
+        </WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell>SKU / Product</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell>Scope</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell>Attachments</WorkItemTableHeaderCell>
+        <WorkItemTableHeaderCell align="right">Actions</WorkItemTableHeaderCell>
+      </WorkItemTableHead>
+      <tbody>
+        {items.map((item) => {
+          const expanded = expandedIds.has(item.id);
+          const markets = parseStoredList(item.markets);
+          const cultures = parseStoredList(item.cultures);
+          return (
+            <Fragment key={item.id}>
+              <tr className={cn("border-b transition-colors", expanded && "bg-muted/20")}>
+                <td className="px-3 py-3">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    aria-expanded={expanded}
+                    aria-label={`${expanded ? "Collapse" : "Expand"} ${item.title}`}
+                    onClick={() => toggleExpanded(item.id)}
+                  >
+                    <ChevronRight className={cn("h-4 w-4 transition-transform", expanded && "rotate-90")} />
+                  </Button>
+                </td>
+                <td className="px-3 py-3">
+                  <div className="font-semibold">{item.productName || item.title}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {item.sku ? `SKU ${item.sku}` : item.title}
+                  </div>
+                </td>
+                <td className="px-3 py-3 text-sm">
+                  <div>{item.requestType || "Detail Page Request"}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {[...markets, ...cultures].slice(0, 4).join(", ") || "No markets selected"}
+                  </div>
+                </td>
+                <td className="px-3 py-3">
+                  <span className="inline-flex items-center rounded-full border bg-background px-2.5 py-1 text-xs font-medium">
+                    {item.attachments.length}
+                  </span>
+                </td>
+                <td className="px-3 py-3">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <WorkItemExportButtons requestId={requestId} entityType="pdp-request" entityId={item.id} />
+                    <VersionButton
+                      open={versionPanelId === item.id}
+                      onToggle={() => setVersionPanelId((current) => (current === item.id ? null : item.id))}
+                    />
+                    <EditActions
+                      editing={editingId === item.id}
+                      saving={savingId === item.id}
+                      onEdit={() => startEdit(item)}
+                      onCancel={() => setEditingId(null)}
+                    />
+                  </div>
+                </td>
+              </tr>
+
+              {versionPanelId === item.id && (
+                <tr className="border-b bg-background">
+                  <td colSpan={5} className="px-4 py-4">
+                    <WorkItemVersionPanel
+                      requestId={requestId}
+                      entityType="pdp-request"
+                      entityId={item.id}
+                      onReverted={onUpdated}
+                      adoUpdatesEnabled={adoUpdatesEnabled}
+                    />
+                  </td>
+                </tr>
+              )}
+
+              {editingId === item.id && (
+                <tr className="border-b bg-muted/10">
+                  <td colSpan={5} className="px-4 py-4">
+                    <div className="grid gap-4">
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <label className="block text-sm md:col-span-2">
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Title
+                          </span>
+                          <Input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} />
+                        </label>
+                        <label className="block text-sm">
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            SKU
+                          </span>
+                          <Input value={form.sku} onChange={(event) => setForm((current) => ({ ...current, sku: event.target.value }))} />
+                        </label>
+                        <label className="block text-sm">
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Product Name
+                          </span>
+                          <Input value={form.productName} onChange={(event) => setForm((current) => ({ ...current, productName: event.target.value }))} />
+                        </label>
+                        <label className="block text-sm">
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Request Type
+                          </span>
+                          <Input value={form.requestType} onChange={(event) => setForm((current) => ({ ...current, requestType: event.target.value }))} />
+                        </label>
+                        <label className="flex items-center gap-2 self-end text-sm">
+                          <input
+                            type="checkbox"
+                            checked={form.useSameAsUs}
+                            onChange={(event) => setForm((current) => ({ ...current, useSameAsUs: event.target.checked }))}
+                          />
+                          Same general layout as the US detail page
+                        </label>
+                      </div>
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <label className="block text-sm">
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Markets
+                          </span>
+                          <Input value={form.markets} onChange={(event) => setForm((current) => ({ ...current, markets: event.target.value }))} placeholder="United States, Canada" />
+                        </label>
+                        <label className="block text-sm">
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Cultures
+                          </span>
+                          <Input value={form.cultures} onChange={(event) => setForm((current) => ({ ...current, cultures: event.target.value }))} placeholder="enUS, enCA" />
+                        </label>
+                      </div>
+                      <div className="grid gap-3 md:grid-cols-3">
+                        <label className="block text-sm">
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Existing Detail Page URL
+                          </span>
+                          <Input value={form.existingPdpUrl} onChange={(event) => setForm((current) => ({ ...current, existingPdpUrl: event.target.value }))} />
+                        </label>
+                        <label className="block text-sm">
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Reference URL
+                          </span>
+                          <Input value={form.referenceUrl} onChange={(event) => setForm((current) => ({ ...current, referenceUrl: event.target.value }))} />
+                        </label>
+                        <label className="block text-sm">
+                          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Supporting Link
+                          </span>
+                          <Input value={form.designLink} onChange={(event) => setForm((current) => ({ ...current, designLink: event.target.value }))} />
+                        </label>
+                      </div>
+                      <div>
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          Detail Page Brief
+                        </span>
+                        <RichTextEditor value={form.pageSectionsHtml} onChange={(value) => setForm((current) => ({ ...current, pageSectionsHtml: value }))} />
+                      </div>
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          Notes
+                        </span>
+                        <Textarea value={form.notes} onChange={(event) => setForm((current) => ({ ...current, notes: event.target.value }))} className="min-h-20" />
+                      </label>
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          Add Attachments
+                        </span>
+                        <input
+                          ref={fileRef}
+                          type="file"
+                          multiple
+                          className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-muted/80 transition-colors"
+                        />
+                        <span className="mt-1.5 block text-xs text-muted-foreground">
+                          Existing attachments stay available. New files are added to this version.
+                        </span>
+                      </label>
+                      <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
+                      <div>
+                        <Button type="button" className="bg-primaryCol text-white" disabled={savingId === item.id} onClick={() => save(item)}>
+                          Save version
+                        </Button>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              )}
+
+              {expanded && (
+                <tr className="border-b bg-muted/10">
+                  <td colSpan={5} className="px-4 py-4">
+                    <div className="space-y-4">
+                      <dl className="grid gap-3 rounded-md border bg-background p-3 text-sm md:grid-cols-3">
+                        <DetailTerm label="Request Type" value={item.requestType} />
+                        <DetailTerm label="Markets" value={markets.join(", ")} />
+                        <DetailTerm label="Cultures" value={cultures.join(", ")} />
+                        <DetailTerm label="Same as US" value={item.useSameAsUs ? "Yes" : "No"} />
+                        <DetailTerm label="Existing Detail Page" value={item.existingPdpUrl} />
+                        <DetailTerm label="Reference" value={item.referenceUrl} />
+                        <DetailTerm label="Supporting Link" value={item.designLink} />
+                      </dl>
+
+                      {item.pageSectionsHtml && (
+                        <div className="rounded-md border bg-background px-3 py-3">
+                          <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Detail Page Brief
+                          </dt>
+                          <RichTextDisplay html={item.pageSectionsHtml} />
+                        </div>
+                      )}
+
+                      {item.notes && (
+                        <div className="rounded-md border bg-background px-3 py-3">
+                          <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Notes
+                          </dt>
+                          <p className="whitespace-pre-wrap text-sm">{item.notes}</p>
+                        </div>
+                      )}
+
+                      {item.attachments.length > 0 && (
+                        <div className="rounded-md border bg-background">
+                          <div className="flex items-center gap-2 border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            <Paperclip className="h-3.5 w-3.5" />
+                            Attachments
+                          </div>
+                          <div className="divide-y">
+                            {item.attachments.map((attachment) => (
+                              <div key={attachment.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                                <div className="min-w-0">
+                                  <div className="break-all font-medium">{attachment.fileName}</div>
+                                  <div className="text-xs text-muted-foreground">
+                                    {formatBytes(attachment.sizeBytes)} - uploaded {formatDate(attachment.uploadedAt)}
+                                  </div>
+                                </div>
+                                <a
+                                  href={`/api/workRequest/${requestId}/pdpRequest/${item.id}/attachments/${attachment.id}/download`}
+                                  className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  Download
+                                </a>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          );
+        })}
+      </tbody>
+    </WorkItemTableShell>
+  );
+}
+
+function DetailTerm({ label, value }: { label: string; value?: string | null }) {
+  if (!value) return null;
+  return (
+    <div>
+      <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</dt>
+      <dd className="mt-1 break-words">{value}</dd>
     </div>
   );
+}
+
+function parseStoredList(value: string | null | undefined) {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    if (Array.isArray(parsed)) {
+      return parsed.map((item) => String(item).trim()).filter(Boolean);
+    }
+  } catch {
+    // Support comma/newline values from edits or older records.
+  }
+  return splitImagePaths(value);
 }
 
 function splitImagePaths(value: string | null | undefined) {

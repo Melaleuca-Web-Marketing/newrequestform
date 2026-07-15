@@ -21,6 +21,7 @@ export default async function Home() {
           workRequestItems: true,
           coupons: true,
           generalWebRequests: true,
+          pdpRequests: true,
           growUpdates: true,
         },
       },
@@ -75,6 +76,7 @@ export default async function Home() {
         smsNotifications: smsNotification ? 1 : 0,
         whatsappRequests: whatsappRequest ? 1 : 0,
         generalWebRequests: _count.generalWebRequests,
+        pdpRequests: _count.pdpRequests,
         growUpdates: _count.growUpdates,
         total:
           _count.workRequestItems +
@@ -85,6 +87,7 @@ export default async function Home() {
           (smsNotification ? 1 : 0) +
           (whatsappRequest ? 1 : 0) +
           _count.generalWebRequests +
+          _count.pdpRequests +
           _count.growUpdates,
       };
       const pendingSyncCount =
@@ -121,6 +124,7 @@ function formatItemSummary(counts: DashboardRequest["itemCounts"]) {
     counts.emailRequests > 0 && `${counts.emailRequests} Email`,
     counts.smsNotifications > 0 && `${counts.smsNotifications} SMS`,
     counts.whatsappRequests > 0 && `${counts.whatsappRequests} WhatsApp`,
+    counts.pdpRequests > 0 && `${counts.pdpRequests} Detail Page Request${counts.pdpRequests === 1 ? "" : "s"}`,
     counts.generalWebRequests > 0 && `${counts.generalWebRequests} General Web`,
     counts.growUpdates > 0 && `${counts.growUpdates} GROW Update${counts.growUpdates === 1 ? "" : "s"}`,
   ].filter(Boolean);

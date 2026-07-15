@@ -31,6 +31,10 @@ export const GROW_PAGES: { key: GrowPageKey; label: string }[] = [
 
 export const GROW_LOCALES = [
   { code: "en-US", label: "US - English", short: "US-EN" },
+  { code: "es-US", label: "US - Spanish", short: "US-ES" },
+  { code: "en-CA", label: "Canada - English", short: "CA-EN" },
+  { code: "fr-CA", label: "Canada - French", short: "CA-FR" },
+  { code: "es-MX", label: "Mexico - Spanish", short: "MX-ES" },
 ] as const;
 
 export type GrowLocale = (typeof GROW_LOCALES)[number]["code"];

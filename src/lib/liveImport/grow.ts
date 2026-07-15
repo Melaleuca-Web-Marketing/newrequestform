@@ -209,6 +209,7 @@ export async function scrapeGrowLiveBaseline(): Promise<GrowLiveImportResult> {
 
   return {
     importedAt: new Date().toISOString(),
+    source: "live",
     pages: {
       HOME: homeMapped,
       UPDATE_CENTER: updateMapped,

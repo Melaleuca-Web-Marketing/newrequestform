@@ -395,6 +395,16 @@ function buildRevisionSnapshotForPayload({
         snapshot: snapshot as Record<string, unknown>,
         requestId,
         appBaseUrl,
+        route: "generalWeb",
+      });
+    }
+
+    if (revision.entityType === "pdp-request" && snapshot && typeof snapshot === "object") {
+      return buildGeneralWebSnapshotForPayload({
+        snapshot: snapshot as Record<string, unknown>,
+        requestId,
+        appBaseUrl,
+        route: "pdpRequest",
       });
     }
 
@@ -428,10 +438,12 @@ function buildGeneralWebSnapshotForPayload({
   snapshot,
   requestId,
   appBaseUrl,
+  route,
 }: {
   snapshot: Record<string, unknown>;
   requestId: number;
   appBaseUrl: string;
+  route: "generalWeb" | "pdpRequest";
 }) {
   const detailsHtml = typeof snapshot.detailsHtml === "string" ? snapshot.detailsHtml : null;
   const entityId = typeof snapshot.id === "number" || typeof snapshot.id === "string" ? String(snapshot.id) : "";
@@ -453,7 +465,7 @@ function buildGeneralWebSnapshotForPayload({
           ...safeAttachment,
           downloadUrl:
             entityId && (typeof attachmentId === "number" || typeof attachmentId === "string")
-              ? `${appBaseUrl}/api/workRequest/${requestId}/generalWeb/${entityId}/attachments/${attachmentId}/download`
+              ? `${appBaseUrl}/api/workRequest/${requestId}/${route}/${entityId}/attachments/${attachmentId}/download`
               : null,
         };
       })

@@ -10,6 +10,11 @@ import {
   UNIT_DROPDOWN_OPTIONS,
   YES_NO_DROPDOWN_OPTIONS,
 } from "@/lib/openStock/excelTemplate";
+import {
+  decodeProductFacetSelections,
+  encodeProductFacetSelections,
+  formatProductFacetSelections,
+} from "@/lib/openStock/categoryFacets";
 import { richTextToPlainText } from "@/lib/richText";
 import { formatPrice, toTitleCase } from "@/lib/textUtils";
 
@@ -80,11 +85,11 @@ function summaryRows({ item, currentVersion }: ExportContext) {
     ["Current Version", `Version ${currentVersion}`],
     ["Stamp", item.stamp ? toTitleCase(item.stamp) : "None"],
     ["Off Sale Messaging", item.offSaleMessage ? toTitleCase(item.offSaleMessage) : "None"],
-    ["PDP Requested", item.isPdpRequested ? "Yes" : "No"],
-    ["PDP Work Request", item.pdpWorkRequest || ""],
+    ["Detail Page Requested", item.isPdpRequested ? "Yes" : "No"],
+    ["Detail Page Work Request", item.pdpWorkRequest || ""],
     ["Notes", item.notes || ""],
     ["Suggested Categories", item.categorySuggestions || ""],
-    ["Dietary Need Facets", item.dietaryNeedFacets || ""],
+    ["Product Facets", formatProductFacetSelections(item.dietaryNeedFacets)],
     ["US Image SKUs", item.imageSkusUS || ""],
     ["US Hero Image Path", item.imageHeroPathUS || ""],
     ["US Glamour Image Paths", item.imageGlamourPathsUS || ""],
@@ -299,7 +304,9 @@ function importTemplateValues(item: OpenStockExportRecord): Record<string, strin
     recommendedProducts: item.recommendedProducts.map((entry) => entry.recommendedSku).join(", "),
     accessories: item.accessories.map((entry) => entry.accessorySku).join(", "),
     categorySuggestions: item.categorySuggestions || "",
-    dietaryNeedFacets: item.dietaryNeedFacets || "",
+    dietaryNeedFacets: encodeProductFacetSelections(
+      decodeProductFacetSelections(item.dietaryNeedFacets)
+    ).join(", "),
     imageSkusUS: item.imageSkusUS || "",
     imageHeroPathUS: item.imageHeroPathUS || "",
     imageGlamourPathsUS: item.imageGlamourPathsUS || "",
@@ -384,7 +391,7 @@ function buildPdfLines(context: ExportContext) {
   lines.push({ text: `Accessories: ${item.accessories.map((entry) => entry.accessorySku).join(", ") || "None"}` });
   lines.push({ text: "Categories & Facets", bold: true, gap: true });
   lines.push({ text: `Suggested Categories: ${item.categorySuggestions?.replace(/\r?\n/g, ", ") || "None"}` });
-  lines.push({ text: `Dietary Need Facets: ${item.dietaryNeedFacets?.replace(/\r?\n/g, ", ") || "None"}` });
+  lines.push({ text: `Product Facets: ${formatProductFacetSelections(item.dietaryNeedFacets).replace(/\r?\n/g, "; ") || "None"}` });
   return lines;
 }
 

@@ -10,46 +10,12 @@ import RichTextEditor from "@/components/ui/rich-text-editor";
 import { ArrowLeft, ChevronRight, Mail, Plus, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { ALL_MARKETS, MARKET_LABELS, CULTURE_LABELS, type CultureCode } from "@/lib/cultures";
-import { FlagLabel } from "@/components/ui/flag-label";
-import { getMarketFlag, type FlagInfo } from "@/lib/flags";
-import { cn } from "@/lib/utils";
-
-const AVAILABLE_CULTURES: CultureCode[] = [
-  "en-US", "es-US", "en-CA", "fr-CA", "es-MX",
-];
+import { MarketLanguageSelector } from "@/components/communications/MarketLanguageSelector";
 
 type Asset = { imagePath: string; linkTo: string };
 
 const SEND_LIST_OPTIONS: string[] = [];
 const SEND_LIST_DATALIST_ID = "email-send-list-options";
-
-function CheckChip({
-  label,
-  flag,
-  checked,
-  onToggle,
-}: {
-  label: string;
-  flag?: FlagInfo | null;
-  checked: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      className={cn(
-        "rounded-full border px-3 py-1 text-sm font-medium transition-colors",
-        checked
-          ? "border-primaryCol bg-primaryCol text-white"
-          : "border-border bg-background text-foreground hover:bg-muted"
-      )}
-    >
-      <FlagLabel flag={flag}>{label}</FlagLabel>
-    </button>
-  );
-}
 
 export default function NewEmailRequestPage() {
   return (
@@ -85,12 +51,6 @@ function NewEmailRequestContent() {
   const [cultures, setCultures] = useState<string[]>([]);
   const [assets, setAssets] = useState<Asset[]>([{ imagePath: "", linkTo: "" }]);
 
-  function toggleMarket(m: string) {
-    setMarkets((prev) => prev.includes(m) ? prev.filter((x) => x !== m) : [...prev, m]);
-  }
-  function toggleCulture(c: string) {
-    setCultures((prev) => prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]);
-  }
   function setAssetField(idx: number, field: keyof Asset, value: string) {
     setAssets((prev) => prev.map((a, i) => i === idx ? { ...a, [field]: value } : a));
   }
@@ -191,36 +151,14 @@ function NewEmailRequestContent() {
       <div className="flex flex-col gap-5">
         {/* Markets & Languages */}
         <Card className="px-6 py-5">
-          <h2 className="font-semibold text-base mb-4">Markets &amp; Languages</h2>
-          <div className="grid gap-6 md:grid-cols-2">
-            <div>
-              <p className="text-sm font-medium mb-2">Countries</p>
-              <div className="flex flex-wrap gap-2">
-                {ALL_MARKETS.map((m) => (
-                  <CheckChip
-                    key={m}
-                    label={MARKET_LABELS[m] ?? m}
-                    flag={getMarketFlag(m)}
-                    checked={markets.includes(m)}
-                    onToggle={() => toggleMarket(m)}
-                  />
-                ))}
-              </div>
-            </div>
-            <div>
-              <p className="text-sm font-medium mb-2">Languages</p>
-              <div className="flex flex-wrap gap-2">
-                {AVAILABLE_CULTURES.map((c) => (
-                  <CheckChip
-                    key={c}
-                    label={CULTURE_LABELS[c] ?? c}
-                    checked={cultures.includes(c)}
-                    onToggle={() => toggleCulture(c)}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
+          <MarketLanguageSelector
+            markets={markets}
+            cultures={cultures}
+            onChange={({ markets: nextMarkets, cultures: nextCultures }) => {
+              setMarkets(nextMarkets);
+              setCultures(nextCultures);
+            }}
+          />
         </Card>
 
         {/* Core details */}

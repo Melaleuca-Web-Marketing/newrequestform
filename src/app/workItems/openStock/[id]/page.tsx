@@ -19,6 +19,7 @@ import { formatDate } from "@/lib/dateUtils";
 import { sanitizeRichTextHtml } from "@/lib/richText";
 import { cn } from "@/lib/utils";
 import { formatPrice, toTitleCase } from "@/lib/textUtils";
+import { summarizeProductFacetSelections } from "@/lib/openStock/categoryFacets";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -140,8 +141,8 @@ export default async function OpenStockInfo({ params }: PageProps) {
                 <DetailItem label="Product Title" value={productName} />
                 <DetailItem label="Stamp" value={skuData.stamp ? toTitleCase(skuData.stamp) : "None"} />
                 <DetailItem label="Off Sale Messaging" value={skuData.offSaleMessage ? toTitleCase(skuData.offSaleMessage) : "None"} />
-                <DetailItem label="PDP Requested" value={skuData.isPdpRequested ? "Yes" : "No"} />
-                <DetailItem label="PDP Work Request" value={skuData.pdpWorkRequest || "Not requested"} />
+                <DetailItem label="Detail Page Requested" value={skuData.isPdpRequested ? "Yes" : "No"} />
+                <DetailItem label="Detail Page Work Request" value={skuData.pdpWorkRequest || "Not requested"} />
                 <DetailItem label="Current Version" value={`Version ${currentVersion}`} />
               </div>
               {skuData.notes && (
@@ -197,8 +198,8 @@ export default async function OpenStockInfo({ params }: PageProps) {
                   mono={false}
                 />
                 <SkuList
-                  title="Dietary Need"
-                  items={splitOpenStockList(skuData.dietaryNeedFacets)}
+                  title="Product Facets"
+                  items={summarizeProductFacetSelections(skuData.dietaryNeedFacets)}
                   mono={false}
                 />
               </div>

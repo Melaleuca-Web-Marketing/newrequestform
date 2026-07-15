@@ -170,6 +170,7 @@ model WorkRequest {
   smsNotification    SmsNotification?
   whatsappRequest    WhatsappRequest?
   generalWebRequests GeneralWebRequest[]
+  pdpRequests        PdpRequest[]
   growUpdates        GrowUpdate[]
   activities         WorkRequestActivity[]
   revisions          WorkItemRevision[]
@@ -373,6 +374,47 @@ model GeneralWebRequestAttachment {
   generalWebRequest   GeneralWebRequest @relation(fields: [generalWebRequestId], references: [id], onDelete: Cascade)
 
   @@index([generalWebRequestId])
+  @@index([uploadedAt])
+}
+
+model PdpRequest {
+  id                 Int                    @id @default(autoincrement())
+  workRequestId      Int
+  title              String
+  sku                String?
+  productName        String?
+  requestType        String?
+  markets            String?
+  cultures           String?
+  existingPdpUrl     String?
+  referenceUrl       String?
+  designLink         String?
+  useSameAsUs        Boolean                @default(false)
+  componentChecklist String?
+  pageSectionsHtml   String?
+  assetInstructions  String?
+  notes              String?
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  workRequest        WorkRequest            @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  attachments        PdpRequestAttachment[]
+
+  @@index([workRequestId])
+  @@index([createdAt])
+  @@index([sku])
+}
+
+model PdpRequestAttachment {
+  id            Int        @id @default(autoincrement())
+  pdpRequestId  Int
+  fileName      String
+  mimeType      String
+  sizeBytes     Int
+  storagePath   String
+  uploadedAt    DateTime   @default(now())
+  pdpRequest    PdpRequest @relation(fields: [pdpRequestId], references: [id], onDelete: Cascade)
+
+  @@index([pdpRequestId])
   @@index([uploadedAt])
 }
 

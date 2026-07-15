@@ -16,6 +16,12 @@ export const WORK_ITEM_REQUEST_TYPES: WorkItemRequestTypeDefinition[] = [
     href: (id) => `/workItems/openStock/new?requestId=${id}`,
   },
   {
+    id: "pdp-request",
+    label: "Detail Page Request",
+    channel: "Product Store",
+    href: (id) => `/workItems/pdpRequest/new?requestId=${id}`,
+  },
+  {
     id: "coupon-promo",
     label: "Coupon",
     channel: "Product Store",
@@ -69,7 +75,7 @@ export const WORK_ITEM_REQUEST_CATEGORIES: {
 }[] = [
   {
     label: "Product Store",
-    itemIds: ["open-stock-sku", "coupon-promo", "upload-promo"],
+    itemIds: ["open-stock-sku", "pdp-request", "coupon-promo", "upload-promo"],
   },
   {
     label: "Communications",

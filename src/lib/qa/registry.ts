@@ -12,6 +12,8 @@ import {
   startInPast,
 } from "./checks/dates";
 import {
+  canadaImperialUom,
+  canadaSavingsNeedsReview,
   nonNumericSavings,
   nonNumericUom,
   veryHighSavings,
@@ -60,6 +62,8 @@ export const ALL_CHECKS: QaCheck[] = [
   nonNumericSavings,
   veryHighSavings,
   nonNumericUom,
+  canadaImperialUom,
+  canadaSavingsNeedsReview,
   zeroSavings,
   // Related SKUs
   recommendedMinimum,

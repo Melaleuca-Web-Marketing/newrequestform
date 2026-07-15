@@ -1,4 +1,5 @@
 import { sanitizeRichTextHtml } from "@/lib/richText";
+import { formatProductFacetSelections } from "@/lib/openStock/categoryFacets";
 
 export type AdoWorkItemSummary = {
   type: string;
@@ -49,6 +50,8 @@ function renderWorkItemDataHtml(type: string, data: unknown): string {
       return renderWhatsappRequestHtml(record);
     case "general-web-request":
       return renderGeneralWebHtml(record);
+    case "pdp-request":
+      return renderPdpRequestHtml(record);
     case "grow-update":
       return renderGrowUpdateHtml(record);
     case "coupon-promo":
@@ -68,12 +71,12 @@ function renderOpenStockHtml(data: Record<string, unknown>) {
     ["SKU", data.sku],
     ["Stamp", data.stamp],
     ["Off Sale Messaging", data.offSaleMessage],
-    ["PDP Requested", data.isPdpRequested],
-    ["PDP Build Request", data.pdpWorkRequest],
+    ["Detail Page Requested", data.isPdpRequested],
+    ["Detail Page Work Request", data.pdpWorkRequest],
     ["Recommended SKUs", listText(data.recommendedProducts)],
     ["Accessory SKUs", listText(data.accessories)],
     ["Suggested Categories", listText(data.categorySuggestions)],
-    ["Dietary Need Facets", listText(data.dietaryNeedFacets)],
+    ["Product Facets", formatProductFacetSelections(listValues(data.dietaryNeedFacets))],
     ["Notes", data.notes],
   ]);
 
@@ -195,6 +198,27 @@ function renderGeneralWebHtml(data: Record<string, unknown>) {
       ["Image Paths", listText(data.imagePaths)],
     ]),
     details ? `<p><strong>Details:</strong></p><div>${details}</div>` : "",
+    renderAttachments(data.attachments),
+  ].join("");
+}
+
+function renderPdpRequestHtml(data: Record<string, unknown>) {
+  const sections = htmlText(data.pageSectionsHtml) || escapeHtml(readString(data.pageSectionsText) || "");
+  return [
+    renderRows([
+      ["Title", data.title],
+      ["SKU", data.sku],
+      ["Product Name", data.productName],
+      ["Request Type", data.requestType],
+      ["Markets", listText(data.markets)],
+      ["Cultures", listText(data.cultures)],
+      ["Same as US Layout", data.useSameAsUs],
+      ["Existing Detail Page URL", data.existingPdpUrl],
+      ["Reference URL", data.referenceUrl],
+      ["Supporting Link", data.designLink],
+      ["Notes", data.notes],
+    ]),
+    sections ? `<p><strong>Detail Page Brief:</strong></p><div>${sections}</div>` : "",
     renderAttachments(data.attachments),
   ].join("");
 }
@@ -337,10 +361,19 @@ function linkHtml(value: unknown) {
 }
 
 function listText(value: unknown) {
-  const values = asArray(value)
+  return listValues(value).join(", ");
+}
+
+function listValues(value: unknown) {
+  if (typeof value === "string") {
+    return value
+      .split(/\r?\n|,/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return asArray(value)
     .map((item) => readString(item))
     .filter((item): item is string => Boolean(item));
-  return values.join(", ");
 }
 
 function summarizeArray(value: unknown) {

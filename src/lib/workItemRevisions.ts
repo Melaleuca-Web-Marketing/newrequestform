@@ -13,6 +13,7 @@ export type WorkItemRevisionEntityType =
   | "sms-notification"
   | "whatsapp-request"
   | "general-web-request"
+  | "pdp-request"
   | "grow-update";
 
 export type CreateWorkItemRevisionInput = {

@@ -11,52 +11,12 @@ import { ArrowLeft, ChevronRight, MessageSquare, Upload } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
-  ALL_MARKETS,
-  CULTURE_LABELS,
-  MARKET_LABELS,
-  type CultureCode,
-} from "@/lib/cultures";
-import { FlagLabel } from "@/components/ui/flag-label";
-import { getMarketFlag, type FlagInfo } from "@/lib/flags";
-import { cn } from "@/lib/utils";
-
-const AVAILABLE_CULTURES: CultureCode[] = [
-  "en-US",
-  "es-US",
-  "en-CA",
-  "fr-CA",
-  "es-MX",
-];
+  COMMUNICATION_MARKETS,
+  MarketLanguageSelector,
+} from "@/components/communications/MarketLanguageSelector";
 
 const SEND_LIST_OPTIONS = ["All"];
 const SEND_LIST_DATALIST_ID = "whatsapp-send-list-options";
-
-function CheckChip({
-  label,
-  flag,
-  checked,
-  onToggle,
-}: {
-  label: string;
-  flag?: FlagInfo | null;
-  checked: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      className={cn(
-        "rounded-full border px-3 py-1 text-sm font-medium transition-colors",
-        checked
-          ? "border-primaryCol bg-primaryCol text-white"
-          : "border-border bg-background text-foreground hover:bg-muted"
-      )}
-    >
-      <FlagLabel flag={flag}>{label}</FlagLabel>
-    </button>
-  );
-}
 
 export default function NewWhatsappRequestPage() {
   return (
@@ -81,8 +41,8 @@ function NewWhatsappRequestContent() {
   const [requestorName, setRequestorName] = useState("");
   const [messageTitle, setMessageTitle] = useState("");
   const [messageName, setMessageName] = useState("");
-  const [country, setCountry] = useState("Mexico");
-  const [language, setLanguage] = useState("Spanish");
+  const country = "Mexico";
+  const language = "Spanish";
   const [departmentBilled, setDepartmentBilled] = useState("Mexico");
   const [sendList, setSendList] = useState("All");
   const [attributes, setAttributes] = useState("");
@@ -99,20 +59,24 @@ function NewWhatsappRequestContent() {
   const [markets, setMarkets] = useState<string[]>(["MX"]);
   const [cultures, setCultures] = useState<string[]>(["es-MX"]);
 
-  function toggleMarket(m: string) {
-    setMarkets((prev) =>
-      prev.includes(m) ? prev.filter((x) => x !== m) : [...prev, m]
-    );
-  }
-
-  function toggleCulture(c: string) {
-    setCultures((prev) =>
-      prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]
-    );
-  }
-
   function handleSendListFiles(files: FileList | null) {
     setSendListFiles(Array.from(files ?? []));
+  }
+
+  function selectedMarketLabels() {
+    return COMMUNICATION_MARKETS.filter((item) => markets.includes(item.market))
+      .map((item) => item.label)
+      .join(", ");
+  }
+
+  function selectedLanguageLabels() {
+    return COMMUNICATION_MARKETS.reduce<Array<{ code: string; label: string }>>((items, item) => {
+      items.push(...item.cultures);
+      return items;
+    }, [])
+      .filter((culture) => cultures.includes(culture.code))
+      .map((culture) => culture.label)
+      .join(", ");
   }
 
   async function submit() {
@@ -136,8 +100,8 @@ function NewWhatsappRequestContent() {
       body.append("requestorName", requestorName || "");
       body.append("messageTitle", messageTitle || "");
       body.append("messageName", messageName.trim());
-      body.append("country", country || "");
-      body.append("language", language || "");
+      body.append("country", selectedMarketLabels() || country || "");
+      body.append("language", selectedLanguageLabels() || language || "");
       body.append("departmentBilled", departmentBilled || "");
       body.append("sendList", sendList || "");
       body.append("attributes", attributes || "");
@@ -150,8 +114,8 @@ function NewWhatsappRequestContent() {
       body.append("linkTo", linkTo || "");
       body.append("acceptedKeywords", acceptedKeywords || "");
       body.append("internalNotes", internalNotes || "");
-      body.append("markets", JSON.stringify(markets));
-      body.append("cultures", JSON.stringify(cultures));
+      body.append("markets", JSON.stringify(["MX"]));
+      body.append("cultures", JSON.stringify(["es-MX"]));
       sendListFiles.forEach((file) => body.append("sendListFiles", file));
 
       const res = await fetch(`/api/workRequest/${requestId}/whatsappRequest`, {
@@ -205,36 +169,17 @@ function NewWhatsappRequestContent() {
 
       <div className="flex flex-col gap-5">
         <Card className="px-6 py-5">
-          <h2 className="mb-4 text-base font-semibold">Markets &amp; Languages</h2>
-          <div className="grid gap-6 md:grid-cols-2">
-            <div>
-              <p className="mb-2 text-sm font-medium">Countries</p>
-              <div className="flex flex-wrap gap-2">
-                {ALL_MARKETS.map((m) => (
-                  <CheckChip
-                    key={m}
-                    label={MARKET_LABELS[m] ?? m}
-                    flag={getMarketFlag(m)}
-                    checked={markets.includes(m)}
-                    onToggle={() => toggleMarket(m)}
-                  />
-                ))}
-              </div>
-            </div>
-            <div>
-              <p className="mb-2 text-sm font-medium">Languages</p>
-              <div className="flex flex-wrap gap-2">
-                {AVAILABLE_CULTURES.map((c) => (
-                  <CheckChip
-                    key={c}
-                    label={CULTURE_LABELS[c] ?? c}
-                    checked={cultures.includes(c)}
-                    onToggle={() => toggleCulture(c)}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
+          <MarketLanguageSelector
+            markets={markets}
+            cultures={cultures}
+            availableMarkets={["MX"]}
+            lockedMarkets={["MX"]}
+            description="MX WhatsApp requests are locked to Mexico for now. Additional markets can be added later if this request type expands."
+            onChange={({ markets: nextMarkets, cultures: nextCultures }) => {
+              setMarkets(nextMarkets);
+              setCultures(nextCultures);
+            }}
+          />
         </Card>
 
         <Card className="px-6 py-5">
@@ -282,18 +227,6 @@ function NewWhatsappRequestContent() {
                 onChange={(e) => setMessageName(e.target.value)}
                 placeholder="e.g., MX_WhatsApp_OrderReminder_0730_2026"
               />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium" htmlFor="country">
-                Country
-              </label>
-              <Input id="country" value={country} onChange={(e) => setCountry(e.target.value)} />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium" htmlFor="language">
-                Language
-              </label>
-              <Input id="language" value={language} onChange={(e) => setLanguage(e.target.value)} />
             </div>
             <div>
               <label className="mb-1.5 block text-sm font-medium" htmlFor="department-billed">

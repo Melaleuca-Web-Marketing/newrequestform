@@ -100,7 +100,10 @@ export function serializeGrowUpdate(item: GrowUpdateWithBanners): GrowUpdateDTO 
         linkDirection: b.linkDirection,
         imageInfo: b.imageInfo,
         imagePath: b.imagePath,
-        content: Object.fromEntries(b.content.map((c) => [c.locale, c.text ?? ""])),
+        content: {
+          ...Object.fromEntries(GROW_LOCALE_CODES.map((locale) => [locale, ""])),
+          ...Object.fromEntries(b.content.map((c) => [c.locale, c.text ?? ""])),
+        },
       })),
   };
 }

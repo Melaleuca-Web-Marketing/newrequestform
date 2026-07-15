@@ -32,6 +32,7 @@ type CreateWorkRequestPayload = {
 
 const QUICK_DRAFT_WORK_ITEM_TYPES = new Set([
   "open-stock-sku",
+  "pdp-request",
   "coupon-promo",
   "upload-promo",
   "email",

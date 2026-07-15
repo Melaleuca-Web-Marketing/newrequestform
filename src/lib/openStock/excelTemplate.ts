@@ -1,4 +1,5 @@
 import type { OpenStockSKUFormData } from "@/components/openStock/OpenStockTypes";
+import { encodeProductFacetSelections, decodeProductFacetSelections } from "@/lib/openStock/categoryFacets";
 import { UNIT_OF_MEASURE_TITLES } from "@/lib/openStock/constants";
 
 /**
@@ -71,7 +72,7 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { header: "Long Description", key: "longDescription", kind: "field", width: 50, help: "Required. Default full product description." },
   { header: "Long Description (Canada)", key: "longDescriptionenCA", kind: "field", width: 50, help: "Only if different from the default long description." },
   { header: "Long Description (Mexico)", key: "longDescriptionesMX", kind: "field", width: 50, help: "Only if different from the default long description." },
-  { header: "PDP Requested for this SKU?", key: "isPdpRequested", kind: "boolean", width: 18, help: "Choose Yes if an enhanced PDP will be requested separately. Text Long Description is still required." },
+  { header: "Detail Page Requested for this SKU?", key: "isPdpRequested", kind: "boolean", width: 22, help: "Choose Yes if a Detail Page Request will be submitted separately." },
 
   { header: "Savings (US)", key: "savingsAmountenUS", kind: "number", width: 12, help: "Discount amount, e.g. 5.00" },
   { header: "Savings (Canada)", key: "savingsAmountenCA", kind: "number", width: 14 , help: "Discount amount in CAD." },
@@ -94,7 +95,7 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { header: "Recommended Products", key: "recommendedProducts", kind: "list", width: 24, help: "Enter a minimum of 12 product SKU numbers, comma-separated." },
   { header: "Accessories", key: "accessories", kind: "list", width: 24, help: "Comma-separated SKU numbers." },
   { header: "Suggested Categories", key: "categorySuggestions", kind: "list", width: 34, help: "Optional. Comma-separated category or subcategory suggestions." },
-  { header: "Dietary Need Facets", key: "dietaryNeedFacets", kind: "list", width: 28, help: "Optional. Comma-separated Dietary Need values." },
+  { header: "Product Facets", key: "dietaryNeedFacets", kind: "list", width: 40, help: "Optional. Comma-separated facet refiners as Facet > Refiner. Example: Dietary Need > Vegan, Flavor > Vanilla." },
 
   { header: "Image SKUs (US)", key: "imageSkusUS", kind: "field", width: 18, help: "SKUs featured in the image." },
   { header: "Hero Image Path (US)", key: "imageHeroPathUS", kind: "field", width: 50, help: "\\\\melaleuca.net\\… path." },
@@ -277,7 +278,12 @@ export function rowToImportPayload(
 
   for (const col of IMPORT_COLUMNS) {
     const raw = getCell(col.header);
-    const str = cellToString(raw);
+    const str =
+      col.key === "dietaryNeedFacets"
+        ? cellToString(raw) || cellToString(getCell("Dietary Need Facets"))
+        : col.key === "isPdpRequested"
+          ? cellToString(raw) || cellToString(getCell("PDP Requested for this SKU?"))
+          : cellToString(raw);
 
     switch (col.kind) {
       case "field":
@@ -338,7 +344,9 @@ export function rowToImportPayload(
         if (col.key === "recommendedProducts") recommendedProducts.push(...items);
         else if (col.key === "accessories") accessories.push(...items);
         else if (col.key === "categorySuggestions") categorySuggestions.push(...items);
-        else if (col.key === "dietaryNeedFacets") dietaryNeedFacets.push(...items);
+        else if (col.key === "dietaryNeedFacets") {
+          dietaryNeedFacets.push(...encodeProductFacetSelections(decodeProductFacetSelections(items)));
+        }
         break;
       }
     }

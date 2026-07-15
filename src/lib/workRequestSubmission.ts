@@ -9,6 +9,7 @@ import {
   renderSubmittedWorkItemsHtml,
   type AdoWorkItemSummary,
 } from "@/lib/adoWorkItemHtml";
+import { parsePdpList } from "@/lib/pdpRequestFiles";
 
 export type SubmissionReadiness = {
   isReady: boolean;
@@ -21,6 +22,7 @@ export type SubmissionReadiness = {
     smsNotifications: number;
     whatsappRequests: number;
     generalWebRequests: number;
+    pdpRequests: number;
     growUpdates: number;
     total: number;
   };
@@ -61,6 +63,7 @@ export type SubmissionPayload = {
       | "sms-notification"
       | "whatsapp-request"
       | "general-web-request"
+      | "pdp-request"
       | "grow-update";
     summary: string;
     data: unknown;
@@ -107,6 +110,9 @@ export async function loadWorkRequestForSubmission(workRequestId: number) {
       },
       promoUploads: true,
       generalWebRequests: {
+        include: { attachments: { orderBy: { uploadedAt: "desc" } } },
+      },
+      pdpRequests: {
         include: { attachments: { orderBy: { uploadedAt: "desc" } } },
       },
       growUpdates: {
@@ -159,6 +165,7 @@ export function getSubmissionReadiness(
     smsNotifications: request.smsNotification ? 1 : 0,
     whatsappRequests: request.whatsappRequest ? 1 : 0,
     generalWebRequests: request.generalWebRequests.length,
+    pdpRequests: request.pdpRequests.length,
     growUpdates: request.growUpdates.length,
     total:
       openStockItems.length +
@@ -169,6 +176,7 @@ export function getSubmissionReadiness(
       (request.smsNotification ? 1 : 0) +
       (request.whatsappRequest ? 1 : 0) +
       request.generalWebRequests.length +
+      request.pdpRequests.length +
       request.growUpdates.length,
   };
 
@@ -225,6 +233,10 @@ export function getSubmissionReadiness(
 
   request.generalWebRequests.forEach((item) => {
     if (!item.title.trim()) errors.push("Each General Web Request needs a title.");
+  });
+
+  request.pdpRequests.forEach((item) => {
+    if (!item.title.trim()) errors.push("Each Detail Page Request needs a title.");
   });
 
   request.growUpdates.forEach((grow) => {
@@ -465,6 +477,36 @@ export function buildSubmissionPayload(
         updatedAt: item.updatedAt.toISOString(),
       },
     })),
+    ...request.pdpRequests.map((item) => ({
+      type: "pdp-request" as const,
+      summary: `Detail Page Request ${item.sku || item.title}`,
+      data: {
+        title: item.title,
+        sku: item.sku,
+        productName: item.productName,
+        requestType: item.requestType,
+        markets: parsePdpList(item.markets),
+        cultures: parsePdpList(item.cultures),
+        existingPdpUrl: item.existingPdpUrl,
+        referenceUrl: item.referenceUrl,
+        designLink: item.designLink,
+        useSameAsUs: item.useSameAsUs,
+        pageSectionsHtml: sanitizeRichTextHtml(item.pageSectionsHtml) || null,
+        pageSectionsText: richTextToPlainText(item.pageSectionsHtml) || null,
+        pageSectionImages: extractRichTextImages(item.pageSectionsHtml),
+        notes: item.notes,
+        attachments: item.attachments.map((attachment) => ({
+          id: attachment.id,
+          fileName: attachment.fileName,
+          mimeType: attachment.mimeType,
+          sizeBytes: attachment.sizeBytes,
+          downloadUrl: `${appBaseUrl}/api/workRequest/${request.id}/pdpRequest/${item.id}/attachments/${attachment.id}/download`,
+          uploadedAt: attachment.uploadedAt.toISOString(),
+        })),
+        createdAt: item.createdAt.toISOString(),
+        updatedAt: item.updatedAt.toISOString(),
+      },
+    })),
     ...request.growUpdates.map((grow) => ({
       type: "grow-update" as const,
       summary: `GROW Update (${grow.banners.length} slots)`,
@@ -628,6 +670,7 @@ function getSubmissionRequestTypes(request: WorkRequestSubmissionData) {
   if (request.smsNotification) types.push("SMS Notification");
   if (request.whatsappRequest) types.push("MX WhatsApp Request Form");
   if (request.generalWebRequests.length > 0) types.push("General Web Request");
+  if (request.pdpRequests.length > 0) types.push("Detail Page Request");
   if (request.growUpdates.length > 0) types.push("GROW Update");
 
   return types;

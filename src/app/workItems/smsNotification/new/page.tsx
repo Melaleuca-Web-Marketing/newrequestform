@@ -10,54 +10,12 @@ import { Spinner } from "@/components/ui/spinner";
 import { ArrowLeft, ChevronRight, MessageSquare, Upload } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
-import {
-  ALL_MARKETS,
-  CULTURE_LABELS,
-  MARKET_LABELS,
-  type CultureCode,
-} from "@/lib/cultures";
-import { FlagLabel } from "@/components/ui/flag-label";
-import { getMarketFlag, type FlagInfo } from "@/lib/flags";
+import { MarketLanguageSelector } from "@/components/communications/MarketLanguageSelector";
 import { cn } from "@/lib/utils";
-
-const AVAILABLE_CULTURES: CultureCode[] = [
-  "en-US",
-  "es-US",
-  "en-CA",
-  "fr-CA",
-  "es-MX",
-];
 
 const SEND_LIST_OPTIONS: string[] = [];
 const SEND_LIST_DATALIST_ID = "sms-send-list-options";
 const SMS_BODY_LIMIT = 160;
-
-function CheckChip({
-  label,
-  flag,
-  checked,
-  onToggle,
-}: {
-  label: string;
-  flag?: FlagInfo | null;
-  checked: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      className={cn(
-        "rounded-full border px-3 py-1 text-sm font-medium transition-colors",
-        checked
-          ? "border-primaryCol bg-primaryCol text-white"
-          : "border-border bg-background text-foreground hover:bg-muted"
-      )}
-    >
-      <FlagLabel flag={flag}>{label}</FlagLabel>
-    </button>
-  );
-}
 
 export default function NewSmsNotificationPage() {
   return (
@@ -92,18 +50,6 @@ function NewSmsNotificationContent() {
   const [cultures, setCultures] = useState<string[]>([]);
 
   const charactersRemaining = SMS_BODY_LIMIT - bodyCopy.length;
-
-  function toggleMarket(m: string) {
-    setMarkets((prev) =>
-      prev.includes(m) ? prev.filter((x) => x !== m) : [...prev, m]
-    );
-  }
-
-  function toggleCulture(c: string) {
-    setCultures((prev) =>
-      prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]
-    );
-  }
 
   function handleSendListFiles(files: FileList | null) {
     setSendListFiles(Array.from(files ?? []));
@@ -194,36 +140,14 @@ function NewSmsNotificationContent() {
 
       <div className="flex flex-col gap-5">
         <Card className="px-6 py-5">
-          <h2 className="mb-4 text-base font-semibold">Markets &amp; Languages</h2>
-          <div className="grid gap-6 md:grid-cols-2">
-            <div>
-              <p className="mb-2 text-sm font-medium">Countries</p>
-              <div className="flex flex-wrap gap-2">
-                {ALL_MARKETS.map((m) => (
-                  <CheckChip
-                    key={m}
-                    label={MARKET_LABELS[m] ?? m}
-                    flag={getMarketFlag(m)}
-                    checked={markets.includes(m)}
-                    onToggle={() => toggleMarket(m)}
-                  />
-                ))}
-              </div>
-            </div>
-            <div>
-              <p className="mb-2 text-sm font-medium">Languages</p>
-              <div className="flex flex-wrap gap-2">
-                {AVAILABLE_CULTURES.map((c) => (
-                  <CheckChip
-                    key={c}
-                    label={CULTURE_LABELS[c] ?? c}
-                    checked={cultures.includes(c)}
-                    onToggle={() => toggleCulture(c)}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
+          <MarketLanguageSelector
+            markets={markets}
+            cultures={cultures}
+            onChange={({ markets: nextMarkets, cultures: nextCultures }) => {
+              setMarkets(nextMarkets);
+              setCultures(nextCultures);
+            }}
+          />
         </Card>
 
         <Card className="px-6 py-5">

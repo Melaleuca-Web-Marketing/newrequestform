@@ -16,6 +16,7 @@ const ENTITY_LABELS: Record<string, string> = {
   "sms-notification": "SMS Notification",
   "whatsapp-request": "MX WhatsApp Request Form",
   "general-web-request": "General Web Request",
+  "pdp-request": "Detail Page Request",
   "grow-update": "GROW Update",
 };
 
@@ -84,6 +85,13 @@ async function itemBelongsToRequest({
     case "general-web-request":
       return Boolean(
         await prisma.generalWebRequest.findFirst({
+          where: { id, workRequestId },
+          select: { id: true },
+        })
+      );
+    case "pdp-request":
+      return Boolean(
+        await prisma.pdpRequest.findFirst({
           where: { id, workRequestId },
           select: { id: true },
         })

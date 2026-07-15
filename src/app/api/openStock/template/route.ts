@@ -129,8 +129,8 @@ export async function GET() {
         errorStyle: "error",
         errorTitle: "Choose Yes or No",
         error: "Select Yes or No from the dropdown.",
-        promptTitle: "PDP Requested",
-        prompt: "Choose Yes if an enhanced PDP will be requested separately.",
+        promptTitle: "Detail Page Requested",
+        prompt: "Choose Yes if a Detail Page Request will be submitted separately.",
         formulae: [listFormula("E", YES_NO_DROPDOWN_OPTIONS.length)],
       };
     }

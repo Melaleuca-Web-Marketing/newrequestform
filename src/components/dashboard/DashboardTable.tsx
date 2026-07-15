@@ -72,6 +72,7 @@ const ITEM_TYPE_FILTERS: {
   label: string;
 }[] = [
   { id: "open-stock-sku", key: "openStock", label: "Open Stock" },
+  { id: "pdp-request", key: "pdpRequests", label: "Detail Pages" },
   { id: "coupon-promo", key: "coupons", label: "Coupons" },
   { id: "upload-promo", key: "promoUploads", label: "Incrementals" },
   { id: "email", key: "emailRequests", label: "Email" },
@@ -87,6 +88,7 @@ const PAGE_SIZE = 25;
 
 const QUICK_ADD_ICONS: Record<WorkItemTypeId, LucideIcon> = {
   "open-stock-sku": Package,
+  "pdp-request": FileText,
   "coupon-promo": Tag,
   "upload-promo": Upload,
   email: Mail,

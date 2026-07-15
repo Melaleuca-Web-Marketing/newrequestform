@@ -6,6 +6,7 @@ export const WORK_ITEM_TYPE_IDS = [
   "open-stock-sku",
   "coupon-promo",
   "upload-promo",
+  "pdp-request",
   "email",
   "sms",
   "whatsapp",
@@ -59,6 +60,7 @@ function normalizeDepartmentId(value: unknown): DepartmentId | "" {
 
 const PRODUCT_STORE_WORK_ITEMS: WorkItemTypeId[] = [
   "open-stock-sku",
+  "pdp-request",
   "coupon-promo",
   "upload-promo",
 ];

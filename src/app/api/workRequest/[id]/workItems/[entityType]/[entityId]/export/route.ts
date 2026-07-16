@@ -203,6 +203,7 @@ async function buildSmsDocument(workRequestId: number, entityId: number): Promis
       workRequest: true,
       markets: true,
       cultures: true,
+      messageVariants: { orderBy: { market: "asc" } },
       sendListAttachments: { orderBy: { uploadedAt: "asc" } },
     },
   });
@@ -233,6 +234,22 @@ async function buildSmsDocument(workRequestId: number, entityId: number): Promis
           ["CTA / Link / Open Behavior", item.ctaLink],
         ],
         tables: [
+          ...(item.messageVariants.length
+            ? [
+                {
+                  title: "Market-Specific Message Content",
+                  columns: ["Market", "Title", "Subtitle", "Body Copy", "Character Count", "CTA / Link / Open Behavior"],
+                  rows: item.messageVariants.map((variant) => [
+                    marketLabel(variant.market),
+                    variant.title,
+                    variant.subtitle,
+                    variant.bodyCopy,
+                    `${variant.bodyCopy.length}/160`,
+                    variant.ctaLink,
+                  ]),
+                },
+              ]
+            : []),
           {
             title: "Send List Attachments",
             columns: ["File Name", "Mime Type", "Size", "Uploaded"],

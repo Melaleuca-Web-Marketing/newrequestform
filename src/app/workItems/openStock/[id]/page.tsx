@@ -84,7 +84,7 @@ export default async function OpenStockInfo({ params }: PageProps) {
                 {request ? `Request #${request.id}` : "Work Request"}
               </Link>
               <span>/</span>
-              <span>Open Stock SKU</span>
+              <span>SKU Request</span>
             </div>
             <div className="flex min-w-0 items-start gap-4">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primaryCol/10 text-primaryCol">

@@ -13,18 +13,24 @@ export interface QaFinding {
   field?: string; // optional form field (future: focus/scroll)
 }
 
-/** Minimal catalog row shape the checks rely on (subset of CatalogIndex). */
-export interface QaCatalogRow {
-  sku: string;
-  productTitle?: string | null;
-  imagePath?: string | null;
-  imageId?: string | null;
-}
-
 /** One text field to spell-check, keyed so findings can map back to a step. */
 export interface QaSpellField {
   key: string; // e.g. "productName", "shortDescriptionenUS", "longDescription"
   text: string;
+}
+
+export interface QaSpellCheckIssue {
+  word: string;
+  suggestions: string[];
+}
+
+export interface QaSpellCheckResponse {
+  /**
+   * Backward-compatible shape used by older consumers: unrecognized words per
+   * field key, in the order requested.
+   */
+  results: Record<string, string[]>;
+  issues?: Record<string, QaSpellCheckIssue[]>;
 }
 
 export interface QaSkuSetupDatedRow {
@@ -77,13 +83,10 @@ export interface QaContext {
   plainLongDescription: string; // precomputed richTextToPlainText(...)
   today: Date; // injectable for tests
 
-  /** Async catalog lookup; injected so checks stay framework-agnostic. */
-  lookupCatalog: (skus: string[]) => Promise<Record<string, QaCatalogRow>>;
   /**
-   * Async spell-check; injected (runs server-side in v1). Returns the
-   * unrecognized words per field key, in the order requested.
+   * Async spelling/grammar check; injected (runs server-side in v1).
    */
-  checkSpelling: (fields: QaSpellField[]) => Promise<Record<string, string[]>>;
+  checkSpelling: (fields: QaSpellField[]) => Promise<QaSpellCheckResponse>;
   /** Async ProductService lookup for SKU setup validation. */
   checkSkuSetup: (sku: string, cultures: string[]) => Promise<QaSkuSetupResult | null>;
 }

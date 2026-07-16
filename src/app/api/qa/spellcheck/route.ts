@@ -12,7 +12,7 @@ const Body = z.object({
     .max(20),
 });
 
-type Speller = { correct: (word: string) => boolean };
+type Speller = { correct: (word: string) => boolean; suggest?: (word: string) => string[] };
 
 // Only the base English dictionary is cached per process — heavy to build.
 // The brand allow-list is loaded from the DB per request so curated terms
@@ -72,17 +72,26 @@ export async function POST(req: Request) {
     brandTerms.has(word.toLowerCase()) || speller.correct(word);
 
   const results: Record<string, string[]> = {};
+  const issues: Record<string, Array<{ word: string; suggestions: string[] }>> = {};
   for (const field of parsed.data.fields) {
     const seen = new Set<string>();
     const misspelled: string[] = [];
+    const fieldIssues: Array<{ word: string; suggestions: string[] }> = [];
     for (const token of tokenizeWords(field.text)) {
       const key = token.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      if (!isCorrect(token)) misspelled.push(token);
+      if (!isCorrect(token)) {
+        misspelled.push(token);
+        fieldIssues.push({
+          word: token,
+          suggestions: speller.suggest?.(token).slice(0, 5) ?? [],
+        });
+      }
     }
     results[field.key] = misspelled;
+    issues[field.key] = fieldIssues;
   }
 
-  return NextResponse.json({ results }, { status: 200 });
+  return NextResponse.json({ results, issues }, { status: 200 });
 }

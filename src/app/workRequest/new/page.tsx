@@ -84,7 +84,7 @@ const STEPS = [
 ];
 
 const TIPS = [
-  { icon: FileText, text: "A descriptive title (e.g. 'NA March Open Stock')" },
+  { icon: FileText, text: "A descriptive title (e.g. 'NA March SKU Requests')" },
   { icon: User, text: "Your name and Melaleuca email address" },
   { icon: CalendarDays, text: "A go-live date if the request is time-sensitive" },
   { icon: Package, text: "Details ready for the work item you choose" },
@@ -426,7 +426,7 @@ export default function NewWorkRequest() {
                     <FieldLabel htmlFor="title">Request Title *</FieldLabel>
                     <Input
                       id="title"
-                      placeholder="NA March 1 Open Stock SKUs"
+                      placeholder="NA March 1 SKU Requests"
                       {...register("title", { required: "Title is required" })}
                     />
                     <FieldError

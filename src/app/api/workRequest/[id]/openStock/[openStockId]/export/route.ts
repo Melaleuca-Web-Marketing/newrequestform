@@ -24,7 +24,7 @@ export async function GET(
     }
 
     if (!(await canAccessWorkRequestId(workRequestId))) {
-      return NextResponse.json({ error: "Open Stock item not found" }, { status: 404 });
+      return NextResponse.json({ error: "SKU Request not found" }, { status: 404 });
     }
 
     const item = await prisma.openStock.findFirst({
@@ -45,7 +45,7 @@ export async function GET(
     });
 
     if (!item) {
-      return NextResponse.json({ error: "Open Stock item not found" }, { status: 404 });
+      return NextResponse.json({ error: "SKU Request not found" }, { status: 404 });
     }
 
     const latestRevision = await prisma.workItemRevision.aggregate({
@@ -74,7 +74,7 @@ export async function GET(
       },
     });
   } catch (error) {
-    console.error("Open Stock export error:", error);
+    console.error("SKU Request export error:", error);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }

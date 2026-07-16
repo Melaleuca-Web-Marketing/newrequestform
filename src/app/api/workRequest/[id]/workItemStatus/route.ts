@@ -8,7 +8,7 @@ import {
 } from "@/lib/statusLifecycle";
 
 const ENTITY_LABELS: Record<string, string> = {
-  "open-stock-sku": "Open Stock SKU",
+  "open-stock-sku": "SKU Request",
   "coupon-promo": "Coupon / Promo",
   "coupon-promo-workbook": "Coupon / Promo workbook",
   "upload-promo": "Incremental promo workbook",

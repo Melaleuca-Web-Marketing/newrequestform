@@ -130,6 +130,7 @@ export async function loadWorkRequestForSubmission(workRequestId: number) {
         include: {
           markets: true,
           cultures: true,
+          messageVariants: { orderBy: { market: "asc" } },
           sendListAttachments: { orderBy: { uploadedAt: "desc" } },
         },
       },
@@ -186,13 +187,13 @@ export function getSubmissionReadiness(
   if (itemCounts.total === 0) errors.push("Add at least one work item before submitting.");
 
   openStockItems.forEach((sku) => {
-    if (!sku.sku.trim()) errors.push("Each Open Stock SKU needs a SKU value.");
+    if (!sku.sku.trim()) errors.push("Each SKU Request needs a SKU value.");
     if (sku.content.length === 0) {
-      errors.push(`Open Stock SKU ${sku.sku || sku.id} needs at least one culture entry.`);
+      errors.push(`SKU Request ${sku.sku || sku.id} needs at least one culture entry.`);
     }
     sku.content.forEach((culture) => {
       if (!culture.productName.trim()) {
-        errors.push(`Open Stock SKU ${sku.sku || sku.id} is missing a product name for ${culture.culture}.`);
+        errors.push(`SKU Request ${sku.sku || sku.id} is missing a product name for ${culture.culture}.`);
       }
     });
   });
@@ -282,7 +283,7 @@ export function buildSubmissionPayload(
   const workItems: SubmissionWorkItem[] = [
     ...openStockItems.map((sku) => ({
       type: "open-stock-sku" as const,
-      summary: `Open Stock SKU ${sku.sku}`,
+      summary: `SKU Request ${sku.sku}`,
       data: {
         sku: sku.sku,
         stamp: sku.stamp,
@@ -406,6 +407,14 @@ export function buildSubmissionPayload(
               ctaLink: request.smsNotification.ctaLink,
               markets: request.smsNotification.markets.map((market) => market.market),
               cultures: request.smsNotification.cultures.map((culture) => culture.cultureCode),
+              messageVariants: request.smsNotification.messageVariants.map((variant) => ({
+                market: variant.market,
+                title: variant.title,
+                subtitle: variant.subtitle,
+                bodyCopy: variant.bodyCopy,
+                characterCount: variant.bodyCopy.length,
+                ctaLink: variant.ctaLink,
+              })),
               sendListAttachments: request.smsNotification.sendListAttachments.map((attachment) => ({
                 id: attachment.id,
                 fileName: attachment.fileName,
@@ -663,7 +672,7 @@ function getSubmissionRequestTypes(request: WorkRequestSubmissionData) {
   const incrementalPromoUploads = request.promoUploads.filter((upload) => upload.kind === "INCREMENTAL_PROMO");
   const hasOpenStock = request.workRequestItems.some((item) => Boolean(item.sku));
 
-  if (hasOpenStock) types.push("Open Stock SKU");
+  if (hasOpenStock) types.push("SKU Request");
   if (request.coupons.length > 0 || couponWorkbookUploads.length > 0) types.push("Coupon / Promo");
   if (incrementalPromoUploads.length > 0) types.push("Incremental Promo");
   if (request.emailRequest) types.push("Email");

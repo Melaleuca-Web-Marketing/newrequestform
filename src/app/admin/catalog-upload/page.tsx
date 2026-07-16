@@ -86,7 +86,7 @@ export default function CatalogUploadPage() {
         <div>
           <h1 className="text-2xl font-bold">Catalog Index Upload</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Upload the SKU catalog source used by Open Stock recommended products,
+            Upload the SKU catalog source used by SKU Request Form recommended products,
             accessories, preview images, and related SKU QA checks.
           </p>
         </div>

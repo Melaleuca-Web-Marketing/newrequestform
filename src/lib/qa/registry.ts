@@ -2,7 +2,9 @@ import type { QaCheck } from "./types";
 import {
   caShortDescriptionEmpty,
   imagesMissing,
+  onSaleStartMissing,
   savingsPerMarket,
+  unitOfMeasureMissing,
   uomPairMismatch,
 } from "./checks/completeness";
 import {
@@ -21,9 +23,7 @@ import {
 } from "./checks/pricing";
 import {
   accessoryMaximum,
-  notInCatalog,
   recommendedMaximum,
-  recommendedMinimum,
   selfReference,
 } from "./checks/relatedSkus";
 import {
@@ -50,6 +50,8 @@ export const ALL_CHECKS: QaCheck[] = [
   caShortDescriptionEmpty,
   imagesMissing,
   savingsPerMarket,
+  onSaleStartMissing,
+  unitOfMeasureMissing,
   uomPairMismatch,
   // External SKU setup
   globalProductSetup,
@@ -66,10 +68,8 @@ export const ALL_CHECKS: QaCheck[] = [
   canadaSavingsNeedsReview,
   zeroSavings,
   // Related SKUs
-  recommendedMinimum,
   recommendedMaximum,
   accessoryMaximum,
-  notInCatalog,
   selfReference,
   // Image / packaging paths
   notUnc,

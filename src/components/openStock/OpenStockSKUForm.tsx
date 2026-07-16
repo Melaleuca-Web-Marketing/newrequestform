@@ -55,7 +55,12 @@ import QaPanel from "./QaPanel";
 import LiveImportPanel from "./LiveImportPanel";
 import { buildQaContext } from "@/lib/qa/context";
 import { runQaChecks } from "@/lib/qa/engine";
-import type { QaResult, QaCatalogRow, QaSkuSetupResult, QaSpellField } from "@/lib/qa/types";
+import type {
+  QaResult,
+  QaSkuSetupResult,
+  QaSpellCheckResponse,
+  QaSpellField,
+} from "@/lib/qa/types";
 import type { ImportPayload } from "@/lib/openStock/excelTemplate";
 import {
   addMonths,
@@ -152,7 +157,7 @@ const STEPS: {
   {
     label: "Markets",
     subtitle: "Where will this product be sold?",
-    hint: "Select all countries where this SKU will be available. You'll set market-specific pricing and sale dates in the Pricing step.",
+    hint: "Select all countries where this SKU will be available. You'll set displayed savings amounts and availability dates in the Savings & Availability step.",
     validateFields: ["cultures"],
   },
   {
@@ -170,7 +175,7 @@ const STEPS: {
   {
     label: "Savings & Availability",
     subtitle: "Market-specific savings and sale dates.",
-    hint: "All fields are optional — leave any blank if it doesn't apply. Unit of Measure controls how the size displays on the page (e.g. '8 fl oz'). Savings Amount is the discount amount shown at checkout.",
+    hint: "Unit of Measure and On Sale Start are needed before the SKU is complete. Savings Amount is the discount amount shown on the product page; leave it blank when no savings should display.",
     validateFields: [
       "onSaleDateenUS",
       "offSaleDateenUS",
@@ -208,23 +213,34 @@ const STEPS: {
 
 /* ── Small helpers ───────────────────────────────────────────────────────── */
 const SHORT_DESCRIPTION_SOFT_LIMIT = 180;
+const RECOMMENDED_PRODUCTS_TARGET = 12;
 const RECOMMENDED_PRODUCTS_SOFT_MAX = 20;
 const ACCESSORIES_SOFT_MAX = 3;
 
 function FieldLabel({
   children,
   optional,
+  required,
+  completionRequired,
   htmlFor,
 }: {
   children: React.ReactNode;
   optional?: boolean;
+  required?: boolean;
+  completionRequired?: boolean;
   htmlFor?: string;
 }) {
   return (
     <label htmlFor={htmlFor} className="block text-sm font-medium mb-1.5">
       {children}
+      {required && <span className="ml-1 text-destructive">*</span>}
       {optional && (
         <span className="ml-1.5 text-xs font-normal text-muted-foreground">(optional)</span>
+      )}
+      {completionRequired && (
+        <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+          (required to complete)
+        </span>
       )}
     </label>
   );
@@ -251,6 +267,21 @@ function SoftLimitCounter({
       )}
     >
       {count}/{limit} {unit}
+    </span>
+  );
+}
+
+function RecommendedProductsCounter({ count }: { count: number }) {
+  const statusClass =
+    count < RECOMMENDED_PRODUCTS_TARGET || count > RECOMMENDED_PRODUCTS_SOFT_MAX
+      ? "bg-destructive/10 text-destructive"
+      : count === RECOMMENDED_PRODUCTS_TARGET
+        ? "bg-primaryCol/10 text-primaryCol"
+        : "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300";
+
+  return (
+    <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", statusClass)}>
+      {count}/{RECOMMENDED_PRODUCTS_TARGET} SKUs
     </span>
   );
 }
@@ -769,7 +800,7 @@ function MarketDetailBlock({
 
       {/* Unit of measure */}
       <div>
-        <FieldLabel optional htmlFor={uomValueField}>Unit of Measure</FieldLabel>
+        <FieldLabel completionRequired htmlFor={uomValueField}>Unit of Measure</FieldLabel>
         <p className="text-xs text-muted-foreground mb-2">
           How the size displays on the page — e.g.,{" "}
           <span className="font-medium">8 fl oz</span> or{" "}
@@ -862,7 +893,7 @@ function MarketDetailBlock({
       {/* Sale dates */}
       <div>
         <div className="mb-2 flex items-center justify-between gap-3">
-          <FieldLabel optional>On Sale Start / End</FieldLabel>
+          <FieldLabel>Sale Dates</FieldLabel>
           <div className="flex items-center gap-3">
             {(onSaleValue || offSaleValue) && (
               <button
@@ -930,7 +961,10 @@ function MarketDetailBlock({
         </div>
         <div className={cn("grid gap-3", ongoing ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2")}>
           <div>
-            <p className="text-xs text-muted-foreground mb-1">On sale start</p>
+            <p className="text-xs font-medium text-muted-foreground mb-1">
+              On sale start
+              <span className="ml-1 font-normal">(required to complete)</span>
+            </p>
             <Controller
               control={control}
               name={onSaleField}
@@ -1043,6 +1077,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     control,
     setValue,
     getValues,
+    setError,
     setFocus,
     watch,
     reset,
@@ -1218,7 +1253,13 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     data: OpenStockSKUFormData,
     options: { status?: string; changeReason: string }
   ) => {
-    const content = (data.cultures ?? []).map((culture) => ({
+    const contentCultures =
+      data.cultures?.length
+        ? data.cultures
+        : options.status === "DRAFT"
+          ? (["enUS"] as OpenStockSKUFormData["cultures"])
+          : [];
+    const content = contentCultures.map((culture) => ({
       culture,
       productName: data.productName ?? "",
       shortDescription:
@@ -1281,8 +1322,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
                   status: editingStatus === "DRAFT" ? "NEW" : undefined,
                   changeReason:
                     editingStatus === "DRAFT"
-                      ? "Open Stock SKU draft completed from SKU form"
-                      : "Open Stock SKU updated from SKU form",
+                      ? "SKU Request draft completed from SKU Request Form"
+                      : "SKU Request updated from SKU Request Form",
                 })
               : { data, recommendedProducts, accessories, categorySuggestions, dietaryNeedFacets: productFacetValues }
           ),
@@ -1317,11 +1358,26 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   }
 
   const saveDraft = useCallback(async () => {
+    const data = getValues();
+    if (!data.productName?.trim()) {
+      setError("productName", {
+        type: "required",
+        message: "Product Name is required before saving a draft.",
+      });
+      formRef.current
+        ?.querySelector<HTMLElement>('[data-fp-section="1"]')
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setTimeout(() => setFocus("productName"), 50);
+      setSaveState("error");
+      setSaveMessage("Product Name is required before saving a draft.");
+      toast.error("Product Name is required before saving a draft.");
+      return false;
+    }
+
     setSubmitting(true);
     setSaveState("saving");
     setSaveMessage("Saving draft...");
     try {
-      const data = getValues();
       const res = await fetch(
         editingOpenStockId
           ? `/api/workRequest/${workRequestId}/openStock/${editingOpenStockId}`
@@ -1333,7 +1389,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             editingOpenStockId
               ? buildUpdatePayload(data, {
                   status: "DRAFT",
-                  changeReason: "Open Stock SKU draft saved from SKU form",
+                  changeReason: "SKU Request draft saved from SKU Request Form",
                 })
               : {
                   mode: "draft",
@@ -1364,7 +1420,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     } finally {
       setSubmitting(false);
     }
-  }, [accessories, buildUpdatePayload, categorySuggestions, editingOpenStockId, getValues, productFacetValues, recommendedProducts, router, workRequestId]);
+  }, [accessories, buildUpdatePayload, categorySuggestions, editingOpenStockId, getValues, productFacetValues, recommendedProducts, router, setError, setFocus, workRequestId]);
 
   useImperativeHandle(ref, () => ({ saveDraft }), [saveDraft]);
 
@@ -1623,23 +1679,14 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
         ongoingByCulture,
         separateCAShortDescription,
         separateCAImages,
-        lookupCatalog: (skus): Promise<Record<string, QaCatalogRow>> =>
-          fetch("/api/catalog/lookup", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ skus }),
-          })
-            .then((r) => (r.ok ? r.json() : {}))
-            .catch(() => ({})),
-        checkSpelling: (fields: QaSpellField[]): Promise<Record<string, string[]>> =>
+        checkSpelling: (fields: QaSpellField[]): Promise<QaSpellCheckResponse> =>
           fetch("/api/qa/spellcheck", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ fields }),
           })
             .then((r) => (r.ok ? r.json() : { results: {} }))
-            .then((json) => json.results ?? {})
-            .catch(() => ({})),
+            .catch(() => ({ results: {} })),
         checkSkuSetup: (sku, cultures): Promise<QaSkuSetupResult | null> =>
           fetch("/api/qa/sku-setup", {
             method: "POST",
@@ -1770,15 +1817,15 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     >
       {/* ── Import from Excel ──────────────────────────────────────────────── */}
       <div className="mb-4 rounded-xl border bg-muted/30 px-4 py-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
+        <div className="flex flex-col gap-3">
+          <div className="min-w-0">
             <p className="text-sm font-semibold">Start from existing data</p>
-            <p className="text-xs text-muted-foreground">
+            <p className="max-w-2xl text-xs text-muted-foreground">
               Use a spreadsheet template or optionally pull content from a live SKU, then review and save.
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button asChild variant="outline" size="sm">
+          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
+            <Button asChild variant="outline" size="sm" className="justify-center whitespace-nowrap">
               <a href="/api/openStock/template">
                 <Download className="mr-1 h-3.5 w-3.5" />
                 Download template
@@ -1788,6 +1835,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
               type="button"
               variant="outline"
               size="sm"
+              className="justify-center whitespace-nowrap"
               disabled={importing}
               onClick={() => fileInputRef.current?.click()}
             >
@@ -1802,6 +1850,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
               type="button"
               variant="outline"
               size="sm"
+              className="justify-center whitespace-nowrap"
               onClick={() => setLiveImportOpenToken((current) => current + 1)}
             >
               <Search className="mr-1 h-3.5 w-3.5" />
@@ -1881,13 +1930,16 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
         <div data-fp-section={1} className="scroll-mt-4 space-y-4 rounded-xl border bg-background p-5">
           <FormSectionHeader step={1} />
             <div>
-              <FieldLabel htmlFor="skuNumber">SKU Number</FieldLabel>
+              <FieldLabel completionRequired htmlFor="skuNumber">SKU Number</FieldLabel>
               <Input
                 id="skuNumber"
                 placeholder="e.g. 60113"
                 aria-invalid={!!errors.skuNumber}
                 {...register("skuNumber")}
               />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Needed before the SKU is complete. Drafts can be saved while waiting for the SKU number.
+              </p>
               <FieldError message={errors.skuNumber?.message} />
               {isDuplicateSku && (
                 <p className="mt-1 flex items-center gap-1 text-xs text-amber-600 dark:text-amber-500">
@@ -1897,13 +1949,16 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
               )}
             </div>
             <div>
-              <FieldLabel htmlFor="productName">Product Name</FieldLabel>
+              <FieldLabel required htmlFor="productName">Product Name</FieldLabel>
               <Input
                 id="productName"
                 placeholder="e.g. Renew Intensive Skin Therapy"
                 aria-invalid={!!errors.productName}
                 {...register("productName")}
               />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Required to save either a draft or a completed SKU request.
+              </p>
               <FieldError message={errors.productName?.message} />
             </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -1959,7 +2014,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <FieldLabel htmlFor="shortDescriptionenUS">Short Description</FieldLabel>
+                  <FieldLabel completionRequired htmlFor="shortDescriptionenUS">Short Description</FieldLabel>
                   <SoftLimitCounter
                     count={shortDescriptionenUS.length}
                     limit={SHORT_DESCRIPTION_SOFT_LIMIT}
@@ -1994,6 +2049,9 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
                 aria-invalid={!!errors.shortDescriptionenUS}
                 {...register("shortDescriptionenUS")}
               />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Needed before the SKU is complete. Drafts can be saved while copy is still pending.
+              </p>
               <FieldError message={errors.shortDescriptionenUS?.message} />
 
               {separateCAShortDescription && bothUSandCA && (
@@ -2018,7 +2076,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
 
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-3">
-                <FieldLabel>Text Long Description</FieldLabel>
+                <FieldLabel completionRequired>Text Long Description</FieldLabel>
                 {marketLongDescriptionCultures.length > 0 && (
                   <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
                     <Switch
@@ -2050,6 +2108,9 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
                   />
                 )}
               />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Needed before the SKU is complete. Drafts can be saved while copy is still pending.
+              </p>
               <FieldError message={errors.longDescription?.message} />
 
               {separateMarketLongDescriptions && marketLongDescriptionCultures.length > 0 && (
@@ -2170,14 +2231,10 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             <div data-field="recommendedProducts">
               <div className="flex flex-wrap items-center gap-2">
                 <FieldLabel htmlFor="recommendedProducts">Recommended Products</FieldLabel>
-                <SoftLimitCounter
-                  count={recommendedProducts.length}
-                  limit={RECOMMENDED_PRODUCTS_SOFT_MAX}
-                  unit="SKUs"
-                />
+                <RecommendedProductsCounter count={recommendedProducts.length} />
               </div>
               <p className="text-xs text-muted-foreground mb-2">
-                Enter a minimum of 12 product SKU numbers. Recommended soft max is 20.
+                Enter a minimum of 12 product SKU numbers.
               </p>
               <SkuChipInput
                 id="recommendedProducts"

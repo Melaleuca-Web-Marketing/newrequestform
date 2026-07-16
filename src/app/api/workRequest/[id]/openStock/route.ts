@@ -84,25 +84,43 @@ export async function POST(
     } = body ?? {};
     const formData = data ?? {};
     const isDraft = mode === "draft";
+    const productName = typeof formData?.productName === "string" ? formData.productName.trim() : "";
+    const skuNumber = typeof formData?.skuNumber === "string" ? formData.skuNumber.trim() : "";
+    const shortDescriptionenUS =
+      typeof formData?.shortDescriptionenUS === "string" ? formData.shortDescriptionenUS.trim() : "";
+    const longDescription =
+      typeof formData?.longDescription === "string" ? formData.longDescription.trim() : "";
+
+    if (!productName) {
+      return NextResponse.json(
+        { message: "Product Name is required before saving an SKU Request draft" },
+        { status: 400 }
+      );
+    }
 
     if (
       !isDraft &&
-      (!formData?.skuNumber ||
-        !formData?.productName ||
+      (!skuNumber ||
+        !shortDescriptionenUS ||
+        !longDescription ||
         !Array.isArray(formData?.cultures) ||
         formData.cultures.length === 0)
     ) {
       return NextResponse.json(
-        { message: "skuNumber, productName, and at least one culture are required" },
+        {
+          message:
+            "SKU Number, Product Name, Short Description, Text Long Description, and at least one market are required",
+        },
         { status: 400 }
       );
     }
 
     const cultures: string[] = Array.isArray(formData?.cultures) ? formData.cultures : [];
+    const contentCultures = cultures.length ? cultures : isDraft ? ["enUS"] : [];
 
-    const cultureContexts = cultures.map((culture: string) => ({
+    const cultureContexts = contentCultures.map((culture: string) => ({
       culture: culture as Culture,
-      productName: (formData.productName as string | undefined) || "",
+      productName,
       shortDescription:
         (formData[`shortDescription${culture}`] as string | undefined) ||
         (formData.shortDescriptionenUS as string | undefined) ||
@@ -172,7 +190,7 @@ export async function POST(
           entityType: "open-stock-sku",
           entityId: created.id,
           snapshot: created,
-          changeReason: isDraft ? "Initial Open Stock SKU draft" : "Initial Open Stock SKU",
+          changeReason: isDraft ? "Initial SKU Request draft" : "Initial SKU Request",
         },
         tx
       );
@@ -183,7 +201,7 @@ export async function POST(
           action: "work-item.created",
           entityType: "open-stock-sku",
           entityId: created.id,
-          title: isDraft ? "Open Stock SKU draft saved" : "Open Stock SKU added",
+          title: isDraft ? "SKU Request draft saved" : "SKU Request added",
           description: isDraft
             ? "Draft saved"
             : String(formData.skuNumber),

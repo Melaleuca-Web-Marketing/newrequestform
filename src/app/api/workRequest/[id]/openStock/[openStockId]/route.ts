@@ -85,6 +85,23 @@ export async function PUT(
 
     const body = await req.json();
     const changeReason = normalizeRevisionReason(body?.changeReason);
+    const requestedStatus =
+      typeof body?.status === "string" && OPEN_STOCK_STATUSES.has(body.status)
+        ? body.status
+        : undefined;
+
+    if (Array.isArray(body?.content)) {
+      const hasProductName = body.content.some(
+        (content: { productName?: unknown }) =>
+          typeof content.productName === "string" && content.productName.trim()
+      );
+      if (!hasProductName) {
+        return NextResponse.json(
+          { error: "Product Name is required before saving an SKU Request draft" },
+          { status: 400 }
+        );
+      }
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       const existing = await tx.openStock.findFirst({
@@ -122,10 +139,7 @@ export async function PUT(
         body?.offSaleMessage === null || OFF_SALE_MESSAGES.has(body?.offSaleMessage)
           ? body.offSaleMessage
           : undefined;
-      const status =
-        typeof body?.status === "string" && OPEN_STOCK_STATUSES.has(body.status)
-          ? body.status
-          : undefined;
+      const status = requestedStatus;
 
       const next = await tx.openStock.update({
         where: { id: itemId },
@@ -229,7 +243,7 @@ export async function PUT(
           action: "work-item.updated",
           entityType: "open-stock-sku",
           entityId: itemId,
-          title: "Open Stock SKU updated",
+          title: "SKU Request updated",
           description: `${next.sku} saved as version ${revision.version}`,
           metadata: {
             sku: next.sku,
@@ -244,12 +258,12 @@ export async function PUT(
     });
 
     if (!updated) {
-      return NextResponse.json({ error: "Open Stock item not found" }, { status: 404 });
+      return NextResponse.json({ error: "SKU Request not found" }, { status: 404 });
     }
 
     return NextResponse.json(serializeOpenStock(updated));
   } catch (error) {
-    console.error("Update Open Stock item error:", error);
+    console.error("Update SKU Request error:", error);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }

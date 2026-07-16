@@ -12,6 +12,8 @@ import {
   storeSmsSendListAttachment,
 } from "@/lib/smsNotificationFiles";
 
+const MARKET_VALUES = ["US", "CA", "MX", "GB", "IE", "NL", "DE", "PL", "LT"] as const;
+
 const nullifyEmpty = z
   .string()
   .optional()
@@ -32,7 +34,7 @@ const Body = z.object({
   subtitle: nullifyEmpty,
   ctaLink: nullifyEmpty,
   markets: z
-    .array(z.enum(["US", "CA", "MX", "GB", "IE", "NL", "DE", "PL", "LT"]))
+    .array(z.enum(MARKET_VALUES))
     .default([])
     .transform((arr) => Array.from(new Set(arr))),
   cultures: z
@@ -41,6 +43,15 @@ const Body = z.object({
     .transform((arr) =>
       Array.from(new Set(arr.map((s) => s.trim()).filter(Boolean)))
     ),
+  messageVariants: z
+    .array(z.object({
+      market: z.enum(MARKET_VALUES),
+      title: nullifyEmpty,
+      subtitle: nullifyEmpty,
+      bodyCopy: z.string().max(160, "SMS body copy must be 160 characters or fewer"),
+      ctaLink: nullifyEmpty,
+    }))
+    .optional(),
   changeReason: nullifyEmpty,
 });
 
@@ -60,6 +71,27 @@ function getSendListFiles(form: FormData) {
     .filter((value): value is File => value instanceof File && value.size > 0);
 }
 
+function cleanMessageVariants(
+  variants: z.infer<typeof Body>["messageVariants"],
+  markets: z.infer<typeof Body>["markets"]
+) {
+  const selectedMarkets = new Set(markets);
+  const seenMarkets = new Set<string>();
+
+  return (variants ?? [])
+    .map((variant) => ({
+      ...variant,
+      bodyCopy: variant.bodyCopy.trim(),
+    }))
+    .filter((variant) => {
+      if (!selectedMarkets.has(variant.market) || seenMarkets.has(variant.market) || !variant.bodyCopy) {
+        return false;
+      }
+      seenMarkets.add(variant.market);
+      return true;
+    });
+}
+
 async function parseRequest(req: Request) {
   const contentType = req.headers.get("content-type") ?? "";
   if (contentType.includes("multipart/form-data")) {
@@ -77,6 +109,9 @@ async function parseRequest(req: Request) {
         ctaLink: form.get("ctaLink"),
         markets: parseJsonArray(form.get("markets")),
         cultures: parseJsonArray(form.get("cultures")),
+        ...(form.has("messageVariants")
+          ? { messageVariants: parseJsonArray(form.get("messageVariants")) }
+          : {}),
         changeReason: form.get("changeReason"),
       },
       sendListFiles: getSendListFiles(form),
@@ -110,6 +145,7 @@ export async function GET(
     include: {
       markets: true,
       cultures: true,
+      messageVariants: { orderBy: { market: "asc" } },
       sendListAttachments: { orderBy: { uploadedAt: "desc" } },
     },
   });
@@ -150,6 +186,7 @@ export async function POST(
     }
 
     const d = parsed.data;
+    const messageVariants = cleanMessageVariants(d.messageVariants, d.markets);
     const storedSendListFiles = await Promise.all(
       requestPayload.sendListFiles.map((file) =>
         storeSmsSendListAttachment({ workRequestId, file })
@@ -171,6 +208,15 @@ export async function POST(
           ctaLink: d.ctaLink,
           markets: { createMany: { data: d.markets.map((m) => ({ market: m })) } },
           cultures: { createMany: { data: d.cultures.map((c) => ({ cultureCode: c })) } },
+          messageVariants: {
+            create: messageVariants.map((variant) => ({
+              market: variant.market,
+              title: variant.title,
+              subtitle: variant.subtitle,
+              bodyCopy: variant.bodyCopy,
+              ctaLink: variant.ctaLink,
+            })),
+          },
           sendListAttachments: {
             create: storedSendListFiles.map((file) => ({
               fileName: file.fileName,
@@ -183,6 +229,7 @@ export async function POST(
         include: {
           markets: true,
           cultures: true,
+          messageVariants: { orderBy: { market: "asc" } },
           sendListAttachments: { orderBy: { uploadedAt: "desc" } },
         },
       });
@@ -210,6 +257,7 @@ export async function POST(
             markets: sms.markets.map((market) => market.market),
             cultures: sms.cultures.map((culture) => culture.cultureCode),
             characterCount: sms.bodyCopy.length,
+            messageVariantCount: sms.messageVariants.length,
             sendListAttachmentCount: sms.sendListAttachments.length,
             version: revision.version,
           },
@@ -249,6 +297,8 @@ export async function PUT(
 
     const d = parsed.data;
     const changeReason = normalizeRevisionReason(d.changeReason);
+    const shouldUpdateMessageVariants = d.messageVariants !== undefined;
+    const messageVariants = cleanMessageVariants(d.messageVariants, d.markets);
     const storedSendListFiles = await Promise.all(
       requestPayload.sendListFiles.map((file) =>
         storeSmsSendListAttachment({ workRequestId, file })
@@ -282,6 +332,20 @@ export async function PUT(
             deleteMany: {},
             createMany: { data: d.cultures.map((cultureCode) => ({ cultureCode })) },
           },
+          ...(shouldUpdateMessageVariants
+            ? {
+                messageVariants: {
+                  deleteMany: {},
+                  create: messageVariants.map((variant) => ({
+                    market: variant.market,
+                    title: variant.title,
+                    subtitle: variant.subtitle,
+                    bodyCopy: variant.bodyCopy,
+                    ctaLink: variant.ctaLink,
+                  })),
+                },
+              }
+            : {}),
           ...(storedSendListFiles.length
             ? {
                 sendListAttachments: {
@@ -298,6 +362,7 @@ export async function PUT(
         include: {
           markets: true,
           cultures: true,
+          messageVariants: { orderBy: { market: "asc" } },
           sendListAttachments: { orderBy: { uploadedAt: "desc" } },
         },
       });
@@ -325,6 +390,7 @@ export async function PUT(
             version: revision.version,
             changeReason,
             characterCount: next.bodyCopy.length,
+            messageVariantCount: next.messageVariants.length,
             addedSendListAttachmentCount: storedSendListFiles.length,
           },
         },

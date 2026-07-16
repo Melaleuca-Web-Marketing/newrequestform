@@ -39,13 +39,13 @@ export const OpenStockSKUFormSchema = z.object({
     .enum(CULTURE_VALUES)
     .array()
     .min(1, "At least one culture must be selected"),
-  skuNumber: z.string().min(1, "SKU Number is required"),
-  productName: z.string().min(1, "Product Name is required"),
+  skuNumber: z.string().trim().min(1, "SKU Number is required"),
+  productName: z.string().trim().min(1, "Product Name is required"),
   stamp: z.enum(STAMP_VALUES).optional(),
   offSaleMessage: z.enum(OFF_SALE_MESSAGE_VALUES).optional(),
-  shortDescriptionenUS: z.string().min(1, "Short description is required"),
+  shortDescriptionenUS: z.string().trim().min(1, "Short description is required"),
   shortDescriptionenCA: z.string().optional(),
-  longDescription: z.string().min(1, "Text Long Description is required"),
+  longDescription: z.string().trim().min(1, "Text Long Description is required"),
   longDescriptionenCA: z.string().optional(),
   longDescriptionesMX: z.string().optional(),
   isPdpRequested: z.boolean().optional(),

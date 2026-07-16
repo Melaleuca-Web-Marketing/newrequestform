@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { toast } from "sonner";
 import {
   AlertCircle,
   AlertTriangle,
@@ -58,12 +60,110 @@ function summaryLine(result: QaResult): string {
   return parts.join(", ") || "All checks passed.";
 }
 
+function findingKey(finding: QaFinding) {
+  return [
+    finding.checkId,
+    finding.field ?? "",
+    finding.message,
+    finding.detail ?? "",
+    finding.stepIndex ?? "",
+  ].join("|");
+}
+
+function spellingWords(finding: QaFinding): string[] {
+  if (finding.checkId !== "spelling.misspellings" || !finding.detail) return [];
+  const seen = new Set<string>();
+  return finding.detail
+    .split(";")
+    .map((part) => part.replace(/\s*\(suggestions:.*\)$/i, "").trim())
+    .filter((word) => /^[A-Za-z][A-Za-z'-]*$/.test(word))
+    .filter((word) => {
+      const key = word.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+function SpellingActions({
+  finding,
+  onIgnore,
+  onRerun,
+}: {
+  finding: QaFinding;
+  onIgnore: () => void;
+  onRerun: () => void;
+}) {
+  const words = spellingWords(finding);
+  const [addingWord, setAddingWord] = useState<string | null>(null);
+
+  if (!words.length) return null;
+
+  async function addWord(word: string) {
+    if (addingWord) return;
+    setAddingWord(word);
+    try {
+      const res = await fetch("/api/qa/brand-terms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ term: word, createdBy: "SKU Request QA" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok && res.status !== 409) {
+        throw new Error(json.error || `Failed (HTTP ${res.status})`);
+      }
+      toast.success(
+        res.status === 409
+          ? `"${word}" is already in the brand dictionary.`
+          : `Added "${word}" to the brand dictionary.`
+      );
+      onRerun();
+    } catch (err) {
+      toast.error((err as Error)?.message || "Could not add the word.");
+    } finally {
+      setAddingWord(null);
+    }
+  }
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {words.map((word) => (
+        <Button
+          key={word}
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          disabled={!!addingWord}
+          onClick={() => addWord(word)}
+        >
+          {addingWord === word && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+          Add &quot;{word}&quot;
+        </Button>
+      ))}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 px-2 text-xs text-muted-foreground"
+        onClick={onIgnore}
+      >
+        Ignore
+      </Button>
+    </div>
+  );
+}
+
 function FindingRow({
   finding,
   onGoToStep,
+  onIgnore,
+  onRerun,
 }: {
   finding: QaFinding;
   onGoToStep: (step: number) => void;
+  onIgnore: () => void;
+  onRerun: () => void;
 }) {
   const meta = SEVERITY_META[finding.severity];
   const Icon = meta.icon;
@@ -75,6 +175,7 @@ function FindingRow({
         {finding.detail && (
           <p className="mt-0.5 text-xs text-muted-foreground break-words">{finding.detail}</p>
         )}
+        <SpellingActions finding={finding} onIgnore={onIgnore} onRerun={onRerun} />
       </div>
       {finding.stepIndex != null && (
         <Button
@@ -224,10 +325,14 @@ function FindingGroup({
   severity,
   findings,
   onGoToStep,
+  onIgnore,
+  onRerun,
 }: {
   severity: QaSeverity;
   findings: QaFinding[];
   onGoToStep: (step: number) => void;
+  onIgnore: (finding: QaFinding) => void;
+  onRerun: () => void;
 }) {
   const meta = SEVERITY_META[severity];
   const Icon = meta.icon;
@@ -244,6 +349,8 @@ function FindingGroup({
             key={`${finding.checkId}-${i}`}
             finding={finding}
             onGoToStep={onGoToStep}
+            onIgnore={() => onIgnore(finding)}
+            onRerun={onRerun}
           />
         ))}
       </div>
@@ -254,9 +361,11 @@ function FindingGroup({
 function SkuSetupValidationSection({
   findings,
   onGoToStep,
+  onRerun,
 }: {
   findings: QaFinding[];
   onGoToStep: (step: number) => void;
+  onRerun: () => void;
 }) {
   const issueFindings = findings.filter((finding) => !isPassFinding(finding));
   const passFindings = findings.filter(isPassFinding);
@@ -287,6 +396,8 @@ function SkuSetupValidationSection({
                 key={`${finding.checkId}-${i}`}
                 finding={{ ...finding, severity: "warning" }}
                 onGoToStep={onGoToStep}
+                onIgnore={() => {}}
+                onRerun={onRerun}
               />
             ))}
             {passFindings.map((finding, i) => (
@@ -322,9 +433,28 @@ export default function QaPanel({
   onRerun: () => void;
   onGoToStep: (step: number) => void;
 }) {
+  const [ignoredFindingKeys, setIgnoredFindingKeys] = useState<Set<string>>(new Set());
   const skuSetupFindings = result?.findings.filter(isSkuSetupFinding) ?? [];
   const nonSkuSetupFindings =
-    result?.findings.filter((finding) => !isSkuSetupFinding(finding) && !isPassFinding(finding)) ?? [];
+    result?.findings.filter(
+      (finding) =>
+        !isSkuSetupFinding(finding) &&
+        !isPassFinding(finding) &&
+        !ignoredFindingKeys.has(findingKey(finding))
+    ) ?? [];
+
+  function ignoreFinding(finding: QaFinding) {
+    setIgnoredFindingKeys((current) => {
+      const next = new Set(current);
+      next.add(findingKey(finding));
+      return next;
+    });
+  }
+
+  function rerunChecks() {
+    setIgnoredFindingKeys(new Set());
+    onRerun();
+  }
 
   return (
     <div className="space-y-4">
@@ -351,7 +481,7 @@ export default function QaPanel({
           variant="outline"
           size="sm"
           className="shrink-0 gap-1.5"
-          onClick={onRerun}
+          onClick={rerunChecks}
           disabled={running}
         >
           <RefreshCw className={cn("h-3.5 w-3.5", running && "animate-spin")} />
@@ -377,6 +507,8 @@ export default function QaPanel({
                 severity={severity}
                 findings={items}
                 onGoToStep={onGoToStep}
+                onIgnore={ignoreFinding}
+                onRerun={rerunChecks}
               />
             );
           })}
@@ -384,6 +516,7 @@ export default function QaPanel({
           <SkuSetupValidationSection
             findings={skuSetupFindings}
             onGoToStep={onGoToStep}
+            onRerun={rerunChecks}
           />
 
           {(["warning", "info"] as QaSeverity[]).map((severity) => {
@@ -395,6 +528,8 @@ export default function QaPanel({
                 severity={severity}
                 findings={items}
                 onGoToStep={onGoToStep}
+                onIgnore={ignoreFinding}
+                onRerun={rerunChecks}
               />
             );
           })}

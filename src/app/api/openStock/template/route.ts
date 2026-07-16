@@ -116,7 +116,7 @@ export async function GET() {
         errorTitle: "Choose a unit",
         error: "Select a unit from the dropdown or leave blank.",
         promptTitle: "Unit",
-        prompt: "Choose the unit shown in the Open Stock form.",
+        prompt: "Choose the unit shown in the SKU Request Form.",
         formulae: [listFormula("D", UNIT_DROPDOWN_OPTIONS.length)],
       };
     }

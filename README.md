@@ -52,7 +52,7 @@ npm run dev:3001
 
 ### Live SKU Import
 
-The Open Stock SKU form can import current production PDP content from a logged-in Melaleuca browser session. This imports product-owned content such as name, descriptions, stamp, unit of measure, and hero image; pricing is intentionally excluded. Credential-based import runs in one disposable server-side Playwright session: open a visible Chromium window, sign in, scrape the SKU, then close the browser.
+The SKU Request Form can import current production PDP content from a logged-in Melaleuca browser session. This imports product-owned content such as name, descriptions, stamp, unit of measure, and hero image; pricing is intentionally excluded. Credential-based import runs in one disposable server-side Playwright session: open a visible Chromium window, sign in, scrape the SKU, then close the browser.
 
 Install the Chromium browser once:
 

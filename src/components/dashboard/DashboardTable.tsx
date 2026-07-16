@@ -71,7 +71,7 @@ const ITEM_TYPE_FILTERS: {
   key: ItemCountKey;
   label: string;
 }[] = [
-  { id: "open-stock-sku", key: "openStock", label: "Open Stock" },
+  { id: "open-stock-sku", key: "openStock", label: "SKU Request" },
   { id: "pdp-request", key: "pdpRequests", label: "Detail Pages" },
   { id: "coupon-promo", key: "coupons", label: "Coupons" },
   { id: "upload-promo", key: "promoUploads", label: "Incrementals" },

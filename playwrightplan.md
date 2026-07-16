@@ -1,8 +1,8 @@
-# Live SKU Import — scrape a logged-in PDP to pre-fill the Open Stock form
+# Live SKU Import — scrape a logged-in PDP to pre-fill the SKU Request Form
 
 ## Context
 
-Open Stock requests today start from a blank form even when the SKU already exists live on the site. This tool lets a user type a SKU number and pull the **current production content** (name, descriptions, price→savings, stamp, unit of measure, image) into the Open Stock SKU form as a starting point for the request.
+SKU Requests today start from a blank form even when the SKU already exists live on the site. This tool lets a user type a SKU number and pull the **current production content** (name, descriptions, price→savings, stamp, unit of measure, image) into the SKU Request Form as a starting point for the request.
 
 The site (melaleuca.com) requires login and sits behind Cloudflare bot management, so headless automation gets challenged. The approach: **server-side Playwright launched headed (`headless: false`) with human-interactive login**. A real visible Chromium opens; the user logs in themselves (and solves any Cloudflare challenge) once; the app then reuses that authenticated browser to navigate to the SKU's PDP and scrape it. No credentials are stored or sent to the app, and nothing circumvents bot detection — the human completes any challenge in the visible window.
 
@@ -53,7 +53,7 @@ Flow:
 ## Verification
 
 - `npm install`, `npx playwright install chromium`; `npx tsc --noEmit`; `npm run lint`; `npm run build` (confirm Playwright stays server-side, not in the route/client bundle).
-- Manual end-to-end (dev server with a display): open a new Open Stock SKU → **Connect to Melaleuca** (headed Chromium opens) → log in → status flips to Connected → **Import SKU 60113** → confirm product name / short / long / stamp / UOM / savings prefill and the preview updates → review + save.
+- Manual end-to-end (dev server with a display): open a new SKU Request → **Connect to Melaleuca** (headed Chromium opens) → log in → status flips to Connected → **Import SKU 60113** → confirm product name / short / long / stamp / UOM / savings prefill and the preview updates → review + save.
 - Pure unit check for `parseSku.ts` with a captured raw-HTML fixture (asserts the selector→field mapping and HTML sanitization) — runnable without a browser via the existing `tsx` dev dep.
 
 ## Risks / notes

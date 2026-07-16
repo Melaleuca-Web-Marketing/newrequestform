@@ -143,6 +143,7 @@ function NewOpenStockContent() {
         uomTitleCA: data.unitOfMeasureTitleenCA ?? "",
         savingsUS: data.savingsAmountenUS ?? null,
         savingsCA: data.savingsAmountenCA ?? null,
+        savingsMX: data.savingsAmountesMX ?? null,
         recommendations: extras.recommendedProducts
           .map((s) => s.trim())
           .filter(Boolean)
@@ -166,11 +167,11 @@ function NewOpenStockContent() {
             <h1 className="text-2xl font-bold">
               {isEditMode
                 ? sourceStatus === "DRAFT"
-                  ? "Finish Open Stock SKU Draft"
-                  : "New Open Stock SKU Version"
+                  ? "Finish SKU Request Draft"
+                  : "New SKU Request Version"
                 : duplicateFrom
-                  ? "Duplicate Open Stock SKU"
-                  : "New Open Stock SKU"}
+                  ? "Duplicate SKU Request"
+                  : "New SKU Request"}
             </h1>
             {duplicateFrom && (
               <p className="mt-1 text-sm text-muted-foreground">

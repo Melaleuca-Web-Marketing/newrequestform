@@ -163,7 +163,7 @@ export async function POST(
               action: "work-item.reverted",
               entityType: revision.entityType,
               entityId,
-              title: "Open Stock SKU reverted",
+              title: "SKU Request reverted",
               description: `${next.sku} restored from version ${revision.version}`,
               metadata: {
                 sku: next.sku,
@@ -463,6 +463,25 @@ export async function POST(
                   .filter(Boolean)
                   .map((cultureCode) => ({ cultureCode })),
               },
+              messageVariants: {
+                deleteMany: {},
+                create: listEntries(snapshot.messageVariants)
+                  .map((entry) => ({
+                    market: text((entry as SnapshotRecord).market),
+                    title: nullableText((entry as SnapshotRecord).title),
+                    subtitle: nullableText((entry as SnapshotRecord).subtitle),
+                    bodyCopy: text((entry as SnapshotRecord).bodyCopy),
+                    ctaLink: nullableText((entry as SnapshotRecord).ctaLink),
+                  }))
+                  .filter((entry) => MARKETS.has(entry.market) && entry.bodyCopy)
+                  .map((entry) => ({
+                    market: entry.market as Market,
+                    title: entry.title,
+                    subtitle: entry.subtitle,
+                    bodyCopy: entry.bodyCopy,
+                    ctaLink: entry.ctaLink,
+                  })),
+              },
               sendListAttachments: {
                 deleteMany: {},
                 create: list(snapshot.sendListAttachments)
@@ -479,6 +498,7 @@ export async function POST(
             include: {
               markets: true,
               cultures: true,
+              messageVariants: { orderBy: { market: "asc" } },
               sendListAttachments: { orderBy: { uploadedAt: "desc" } },
             },
           });

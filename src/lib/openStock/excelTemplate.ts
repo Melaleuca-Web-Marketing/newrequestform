@@ -3,7 +3,7 @@ import { encodeProductFacetSelections, decodeProductFacetSelections } from "@/li
 import { UNIT_OF_MEASURE_TITLES } from "@/lib/openStock/constants";
 
 /**
- * Canonical Excel column definitions for the Open Stock import template.
+ * Canonical Excel column definitions for the SKU Request Form import template.
  * Both the template generator and the import parser read this list, so the
  * sheet and the parser can never drift out of sync.
  *
@@ -74,23 +74,23 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { header: "Long Description (Mexico)", key: "longDescriptionesMX", kind: "field", width: 50, help: "Only if different from the default long description." },
   { header: "Detail Page Requested for this SKU?", key: "isPdpRequested", kind: "boolean", width: 22, help: "Choose Yes if a Detail Page Request will be submitted separately." },
 
-  { header: "Savings (US)", key: "savingsAmountenUS", kind: "number", width: 12, help: "Discount amount, e.g. 5.00" },
-  { header: "Savings (Canada)", key: "savingsAmountenCA", kind: "number", width: 14 , help: "Discount amount in CAD." },
-  { header: "Savings (Mexico)", key: "savingsAmountesMX", kind: "number", width: 14, help: "Discount amount in MXN." },
+  { header: "Savings (US)", key: "savingsAmountenUS", kind: "number", width: 12, help: "Discount amount shown on the product page, e.g. 5.00" },
+  { header: "Savings (Canada)", key: "savingsAmountenCA", kind: "number", width: 14 , help: "Discount amount shown on the product page in CAD." },
+  { header: "Savings (Mexico)", key: "savingsAmountesMX", kind: "number", width: 14, help: "Discount amount shown on the product page in MXN." },
 
-  { header: "On Sale Start (US)", key: "onSaleDateenUS", kind: "date", width: 16, help: "YYYY-MM-DD or a date cell." },
+  { header: "On Sale Start (US)", key: "onSaleDateenUS", kind: "date", width: 16, help: "Required to complete. YYYY-MM-DD or a date cell." },
   { header: "On Sale End (US)", key: "offSaleDateenUS", kind: "date", width: 16, help: "Leave blank if ongoing." },
-  { header: "On Sale Start (Canada)", key: "onSaleDateenCA", kind: "date", width: 18, help: "YYYY-MM-DD or a date cell." },
+  { header: "On Sale Start (Canada)", key: "onSaleDateenCA", kind: "date", width: 18, help: "Required to complete. YYYY-MM-DD or a date cell." },
   { header: "On Sale End (Canada)", key: "offSaleDateenCA", kind: "date", width: 18, help: "Leave blank if ongoing." },
-  { header: "On Sale Start (Mexico)", key: "onSaleDateesMX", kind: "date", width: 18, help: "YYYY-MM-DD or a date cell." },
+  { header: "On Sale Start (Mexico)", key: "onSaleDateesMX", kind: "date", width: 18, help: "Required to complete. YYYY-MM-DD or a date cell." },
   { header: "On Sale End (Mexico)", key: "offSaleDateesMX", kind: "date", width: 18, help: "Leave blank if ongoing." },
 
-  { header: "Unit Value (US)", key: "unitOfMeasureValueenUS", kind: "field", width: 12, help: 'Number for the size, e.g. 8' },
-  { header: "Unit (US)", key: "unitOfMeasureTitleenUS", kind: "field", width: 12, help: 'e.g. fl oz, capsules' },
-  { header: "Unit Value (Canada)", key: "unitOfMeasureValueenCA", kind: "field", width: 14, help: "Size number for Canada." },
-  { header: "Unit (Canada)", key: "unitOfMeasureTitleenCA", kind: "field", width: 14, help: "Unit for Canada." },
-  { header: "Unit Value (Mexico)", key: "unitOfMeasureValueesMX", kind: "field", width: 14, help: "Size number for Mexico." },
-  { header: "Unit (Mexico)", key: "unitOfMeasureTitleesMX", kind: "field", width: 14, help: "Unit for Mexico." },
+  { header: "Unit Value (US)", key: "unitOfMeasureValueenUS", kind: "field", width: 12, help: 'Required to complete. Number for the size, e.g. 8' },
+  { header: "Unit (US)", key: "unitOfMeasureTitleenUS", kind: "field", width: 12, help: 'Required to complete. e.g. fl oz, capsules' },
+  { header: "Unit Value (Canada)", key: "unitOfMeasureValueenCA", kind: "field", width: 14, help: "Required to complete. Size number for Canada." },
+  { header: "Unit (Canada)", key: "unitOfMeasureTitleenCA", kind: "field", width: 14, help: "Required to complete. Unit for Canada." },
+  { header: "Unit Value (Mexico)", key: "unitOfMeasureValueesMX", kind: "field", width: 14, help: "Required to complete. Size number for Mexico." },
+  { header: "Unit (Mexico)", key: "unitOfMeasureTitleesMX", kind: "field", width: 14, help: "Required to complete. Unit for Mexico." },
 
   { header: "Recommended Products", key: "recommendedProducts", kind: "list", width: 24, help: "Enter a minimum of 12 product SKU numbers, comma-separated." },
   { header: "Accessories", key: "accessories", kind: "list", width: 24, help: "Comma-separated SKU numbers." },

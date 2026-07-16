@@ -88,7 +88,7 @@ export default function BrandDictionaryPage() {
       <div className="mb-5">
         <h1 className="text-2xl font-bold">Brand Dictionary</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Words here are treated as correctly spelled by the Open Stock QA spell
+          Words here are treated as correctly spelled by the SKU Request QA spell
           check. Add product names, ingredients, and brand terms so they aren&apos;t
           flagged. Changes take effect immediately.
         </p>

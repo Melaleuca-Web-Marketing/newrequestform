@@ -124,8 +124,8 @@ type RequestType = {
 const REQUEST_TYPES: RequestType[] = [
   {
     id: "open-stock-sku",
-    label: "Open Stock SKU",
-    shortLabel: "Open Stock SKU",
+    label: "SKU Request",
+    shortLabel: "SKU Request",
     description: "Add new SKUs to the product catalog across any market or culture.",
     plainDescription:
       "Use this when you need to add a new product to the website — including its name, description, pricing, and any promotional details for each market.",
@@ -277,6 +277,14 @@ type SmsNotificationData = {
   ctaLink?: string | null;
   markets: { market: string }[];
   cultures: { cultureCode: string }[];
+  messageVariants: {
+    id: number;
+    market: string;
+    title?: string | null;
+    subtitle?: string | null;
+    bodyCopy: string;
+    ctaLink?: string | null;
+  }[];
   sendListAttachments: {
     id: number;
     fileName: string;
@@ -1575,7 +1583,7 @@ export default function WorkRequestPageClient({
           {hasItems ? (
             <div className="flex flex-col gap-6">
               {(skuData?.length ?? 0) > 0 && (
-                <WorkItemSection label="Open Stock SKUs" icon={Package} count={skuData!.length}>
+                <WorkItemSection label="SKU Requests" icon={Package} count={skuData!.length}>
                   <OpenStockEditList
                     items={skuData!}
                     requestId={id}
@@ -3794,12 +3802,12 @@ function OpenStockEditList({
         }),
       });
 
-      if (!response.ok) throw new Error("Unable to update Open Stock item");
+      if (!response.ok) throw new Error("Unable to update SKU Request");
       toast.success(getVersionSavedToast(adoUpdatesEnabled));
       setEditingId(null);
       onUpdated();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to update Open Stock item.");
+      toast.error(error instanceof Error ? error.message : "Unable to update SKU Request.");
     } finally {
       setSavingId(null);
     }
@@ -3990,7 +3998,7 @@ function OpenStockEditList({
                 <div className="space-y-4">
                   <VersionEditorSection
                     title="Core SKU details"
-                    description="Fields that apply across every market for this Open Stock SKU."
+                    description="Fields that apply across every market for this SKU Request."
                   >
                     <div className="grid gap-3 lg:grid-cols-3">
                       <VersionTextField
@@ -4260,7 +4268,7 @@ function OpenStockEditList({
 
                   <div className="sticky bottom-0 z-10 -mx-4 flex flex-col gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs text-muted-foreground">
-                      Saving creates version {currentVersion + 1} for this Open Stock SKU.
+                      Saving creates version {currentVersion + 1} for this SKU Request.
                     </p>
                     <Button
                       type="button"
@@ -5210,10 +5218,30 @@ function SmsNotificationCard({
     ctaLink: sms.ctaLink ?? "",
     markets: sms.markets.map((market) => market.market).join(", "),
     cultures: sms.cultures.map((culture) => culture.cultureCode).join(", "),
+    messageVariants: sms.messageVariants.map((variant) => ({
+      market: variant.market,
+      title: variant.title ?? "",
+      subtitle: variant.subtitle ?? "",
+      bodyCopy: variant.bodyCopy,
+      ctaLink: variant.ctaLink ?? "",
+    })),
     changeReason: "",
   });
 
   const charactersRemaining = SMS_BODY_LIMIT - form.bodyCopy.length;
+
+  function setVariantField(
+    market: string,
+    field: "title" | "subtitle" | "bodyCopy" | "ctaLink",
+    value: string
+  ) {
+    setForm((current) => ({
+      ...current,
+      messageVariants: current.messageVariants.map((variant) =>
+        variant.market === market ? { ...variant, [field]: value } : variant
+      ),
+    }));
+  }
 
   function resetForm() {
     setForm({
@@ -5228,6 +5256,13 @@ function SmsNotificationCard({
       ctaLink: sms.ctaLink ?? "",
       markets: sms.markets.map((market) => market.market).join(", "),
       cultures: sms.cultures.map((culture) => culture.cultureCode).join(", "),
+      messageVariants: sms.messageVariants.map((variant) => ({
+        market: variant.market,
+        title: variant.title ?? "",
+        subtitle: variant.subtitle ?? "",
+        bodyCopy: variant.bodyCopy,
+        ctaLink: variant.ctaLink ?? "",
+      })),
       changeReason: "",
     });
   }
@@ -5235,6 +5270,11 @@ function SmsNotificationCard({
   async function save() {
     if (form.bodyCopy.length > SMS_BODY_LIMIT) {
       toast.error(`Body copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
+      return;
+    }
+    const overLimitVariant = form.messageVariants.find((variant) => variant.bodyCopy.length > SMS_BODY_LIMIT);
+    if (overLimitVariant) {
+      toast.error(`${MARKET_LABELS[overLimitVariant.market] ?? overLimitVariant.market} body copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
       return;
     }
 
@@ -5252,6 +5292,17 @@ function SmsNotificationCard({
       body.append("ctaLink", form.ctaLink);
       body.append("markets", JSON.stringify(form.markets.split(",").map((value) => value.trim()).filter(Boolean)));
       body.append("cultures", JSON.stringify(form.cultures.split(",").map((value) => value.trim()).filter(Boolean)));
+      body.append("messageVariants", JSON.stringify(
+        form.messageVariants
+          .filter((variant) => variant.market && variant.bodyCopy.trim())
+          .map((variant) => ({
+            market: variant.market,
+            title: variant.title.trim() || null,
+            subtitle: variant.subtitle.trim() || null,
+            bodyCopy: variant.bodyCopy.trim(),
+            ctaLink: variant.ctaLink.trim() || null,
+          }))
+      ));
       body.append("changeReason", form.changeReason);
       Array.from(sendListFileRef.current?.files ?? []).forEach((file) =>
         body.append("sendListFiles", file)
@@ -5341,11 +5392,18 @@ function SmsNotificationCard({
                 markets={commaListToArray(form.markets)}
                 cultures={commaListToArray(form.cultures)}
                 onChange={({ markets, cultures }) =>
-                  setForm((current) => ({
-                    ...current,
-                    markets: markets.join(", "),
-                    cultures: cultures.join(", "),
-                  }))
+                  setForm((current) => {
+                    const nextVariants = markets.map((market) => {
+                      const existing = current.messageVariants.find((variant) => variant.market === market);
+                      return existing ?? { market, title: "", subtitle: "", bodyCopy: "", ctaLink: "" };
+                    });
+                    return {
+                      ...current,
+                      markets: markets.join(", "),
+                      cultures: cultures.join(", "),
+                      messageVariants: nextVariants,
+                    };
+                  })
                 }
               />
             </div>
@@ -5400,6 +5458,47 @@ function SmsNotificationCard({
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">CTA / Link / Open Behavior</span>
               <Input value={form.ctaLink} onChange={(event) => setForm((current) => ({ ...current, ctaLink: event.target.value }))} />
             </label>
+            {form.messageVariants.length > 0 && (
+              <div className="sm:col-span-2 rounded-md border bg-muted/20 p-3">
+                <div className="mb-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Market-Specific Message Content</p>
+                  <p className="text-xs text-muted-foreground">Optional overrides for selected markets. Leave a market body blank to use the shared body copy.</p>
+                </div>
+                <div className="flex flex-col gap-3">
+                  {form.messageVariants.map((variant) => {
+                    const variantCharactersRemaining = SMS_BODY_LIMIT - variant.bodyCopy.length;
+                    return (
+                      <div key={variant.market} className="rounded-md border bg-background p-3">
+                        <p className="mb-3 text-sm font-medium">{MARKET_LABELS[variant.market] ?? variant.market}</p>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="block text-sm">
+                            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Title</span>
+                            <Input value={variant.title} onChange={(event) => setVariantField(variant.market, "title", event.target.value)} />
+                          </label>
+                          <label className="block text-sm">
+                            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Subtitle</span>
+                            <Input value={variant.subtitle} onChange={(event) => setVariantField(variant.market, "subtitle", event.target.value)} />
+                          </label>
+                          <label className="block text-sm sm:col-span-2">
+                            <span className="mb-1 flex items-center justify-between gap-3">
+                              <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Body Copy</span>
+                              <span className={cn("text-xs font-medium", variantCharactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>
+                                {variant.bodyCopy.length}/{SMS_BODY_LIMIT}
+                              </span>
+                            </span>
+                            <Textarea value={variant.bodyCopy} onChange={(event) => setVariantField(variant.market, "bodyCopy", event.target.value)} className="min-h-24" />
+                          </label>
+                          <label className="block text-sm sm:col-span-2">
+                            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">CTA / Link / Open Behavior</span>
+                            <Input value={variant.ctaLink} onChange={(event) => setVariantField(variant.market, "ctaLink", event.target.value)} />
+                          </label>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="sm:col-span-2">
               <ChangeReasonField value={form.changeReason} onChange={(value) => setForm((current) => ({ ...current, changeReason: value }))} />
             </div>
@@ -5454,6 +5553,23 @@ function SmsNotificationCard({
           <div>
             <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">CTA / Link / Open Behavior</dt>
             <dd className="break-all text-sm">{sms.ctaLink}</dd>
+          </div>
+        )}
+        {sms.messageVariants.length > 0 && (
+          <div>
+            <dt className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Market-Specific Message Content</dt>
+            <div className="grid gap-3 md:grid-cols-2">
+              {sms.messageVariants.map((variant) => (
+                <div key={variant.id} className="rounded-md border bg-background p-3">
+                  <p className="text-sm font-medium">{MARKET_LABELS[variant.market] ?? variant.market}</p>
+                  {variant.title && <p className="mt-2 text-sm font-semibold">{variant.title}</p>}
+                  {variant.subtitle && <p className="text-xs text-muted-foreground">{variant.subtitle}</p>}
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{variant.bodyCopy}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{variant.bodyCopy.length}/{SMS_BODY_LIMIT} characters</p>
+                  {variant.ctaLink && <p className="mt-2 break-all text-xs text-primaryCol">{variant.ctaLink}</p>}
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>

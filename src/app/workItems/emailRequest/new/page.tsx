@@ -1,16 +1,39 @@
 "use client";
 
 import { useSearchParams, useRouter } from "next/navigation";
-import { useMemo, useState, Suspense } from "react";
-import { Card } from "@/components/ui/card";
+import { useMemo, useRef, useState, Suspense } from "react";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import RichTextEditor from "@/components/ui/rich-text-editor";
-import { ArrowLeft, ChevronRight, Mail, Plus, Upload, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  FileUp,
+  Mail,
+  Plus,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { MarketLanguageSelector } from "@/components/communications/MarketLanguageSelector";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
 
 type Asset = { imagePath: string; linkTo: string };
 
@@ -28,6 +51,7 @@ export default function NewEmailRequestPage() {
 function NewEmailRequestContent() {
   const sp = useSearchParams();
   const router = useRouter();
+  const sendListFileInputRef = useRef<HTMLInputElement>(null);
 
   const requestId = useMemo(() => {
     const raw = sp.get("requestId");
@@ -51,6 +75,12 @@ function NewEmailRequestContent() {
   const [cultures, setCultures] = useState<string[]>([]);
   const [assets, setAssets] = useState<Asset[]>([{ imagePath: "", linkTo: "" }]);
 
+  const selectedSendListSummary = useMemo(() => {
+    if (sendListFiles.length === 0) return "No file selected";
+    if (sendListFiles.length === 1) return sendListFiles[0].name;
+    return `${sendListFiles.length} files selected`;
+  }, [sendListFiles]);
+
   function setAssetField(idx: number, field: keyof Asset, value: string) {
     setAssets((prev) => prev.map((a, i) => i === idx ? { ...a, [field]: value } : a));
   }
@@ -64,7 +94,7 @@ function NewEmailRequestContent() {
 
   async function submit() {
     if (!requestId) {
-      toast.error("Missing request ID — please navigate from a work request.");
+      toast.error("Missing request ID - please navigate from a work request.");
       return;
     }
     if (!emailName.trim()) { toast.error("Email name is required."); return; }
@@ -116,7 +146,7 @@ function NewEmailRequestContent() {
   }
 
   return (
-    <main className="px-6 max-w-4xl mx-auto py-10">
+    <main className="px-6 max-w-5xl mx-auto py-10">
       {/* Breadcrumb */}
       <div className="flex items-center gap-1.5 text-sm text-muted-foreground mb-6">
         <Link href="/" className="flex items-center gap-1 hover:text-foreground transition-colors">
@@ -150,151 +180,266 @@ function NewEmailRequestContent() {
 
       <div className="flex flex-col gap-5">
         {/* Markets & Languages */}
-        <Card className="px-6 py-5">
-          <MarketLanguageSelector
-            markets={markets}
-            cultures={cultures}
-            onChange={({ markets: nextMarkets, cultures: nextCultures }) => {
-              setMarkets(nextMarkets);
-              setCultures(nextCultures);
-            }}
-          />
+        <Card>
+          <CardContent>
+            <MarketLanguageSelector
+              markets={markets}
+              cultures={cultures}
+              onChange={({ markets: nextMarkets, cultures: nextCultures }) => {
+                setMarkets(nextMarkets);
+                setCultures(nextCultures);
+              }}
+            />
+          </CardContent>
         </Card>
 
         {/* Core details */}
-        <Card className="px-6 py-5">
-          <h2 className="font-semibold text-base mb-4">Email Details</h2>
-          <div className="grid gap-4 md:grid-cols-4">
-            <div>
-              <label className="block text-sm font-medium mb-1.5" htmlFor="send-date">Send Date</label>
-              <Input id="send-date" type="date" value={sendDate} onChange={(e) => setSendDate(e.target.value)} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1.5" htmlFor="requestor-name">Requestor&apos;s Name</label>
-              <Input id="requestor-name" value={requestorName} onChange={(e) => setRequestorName(e.target.value)} />
-            </div>
-            <div className="md:col-span-2">
-              <label className="block text-sm font-medium mb-1.5" htmlFor="email-name">
-                Name of Email <span className="text-destructive">*</span>
-              </label>
-              <Input id="email-name" value={emailName} onChange={(e) => setEmailName(e.target.value)} placeholder="e.g., March Open Stock Announcement" />
-            </div>
-          </div>
+        <Card>
+          <CardHeader className="border-b">
+            <CardTitle>Email Details</CardTitle>
+            <CardDescription>Campaign identity, sender, and audience setup.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-6 pt-6">
+            <FieldSet>
+              <FieldLegend>Basics</FieldLegend>
+              <FieldGroup className="grid gap-4 md:grid-cols-4">
+                <Field className="md:col-span-2">
+                  <FieldLabel htmlFor="email-name">
+                    Name of Email <span className="text-destructive">*</span>
+                  </FieldLabel>
+                  <Input
+                    id="email-name"
+                    value={emailName}
+                    onChange={(e) => setEmailName(e.target.value)}
+                    placeholder="e.g., March SKU Request Announcement"
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="send-date">Send Date</FieldLabel>
+                  <Input
+                    id="send-date"
+                    type="date"
+                    value={sendDate}
+                    onChange={(e) => setSendDate(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="requestor-name">Requestor&apos;s Name</FieldLabel>
+                  <Input
+                    id="requestor-name"
+                    value={requestorName}
+                    onChange={(e) => setRequestorName(e.target.value)}
+                  />
+                </Field>
+              </FieldGroup>
+            </FieldSet>
 
-          <div className="grid gap-4 md:grid-cols-3 mt-4">
-            <div>
-              <label className="block text-sm font-medium mb-1.5" htmlFor="dept-billed">Department Billed</label>
-              <Input id="dept-billed" value={deptBilled} onChange={(e) => setDeptBilled(e.target.value)} />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1.5" htmlFor="send-list">Send List</label>
-              <Input
-                id="send-list"
-                list={SEND_LIST_DATALIST_ID}
-                value={sendList}
-                onChange={(e) => setSendList(e.target.value)}
-                placeholder="Search or enter a send list"
-              />
-              <datalist id={SEND_LIST_DATALIST_ID}>
-                {SEND_LIST_OPTIONS.map((option) => (
-                  <option key={option} value={option} />
-                ))}
-              </datalist>
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1.5" htmlFor="send-from">Send From</label>
-              <Input id="send-from" value={sendFrom} onChange={(e) => setSendFrom(e.target.value)} placeholder="Display name" />
-            </div>
-            <div className="md:col-span-3">
-              <label className="block text-sm font-medium mb-1.5" htmlFor="send-list-files">
-                Targeted Send List Upload
-              </label>
-              <input
-                id="send-list-files"
-                type="file"
-                multiple
-                accept=".csv,.xlsx,.xls,.doc,.docx,.pdf,.txt"
-                className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-muted/80 transition-colors"
-                onChange={(event) => handleSendListFiles(event.currentTarget.files)}
-              />
-              <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Upload className="h-3.5 w-3.5" />
-                Optional. Upload a document or spreadsheet when this should go to a targeted/custom list.
-                {sendListFiles.length > 0 && ` ${sendListFiles.length} file${sendListFiles.length === 1 ? "" : "s"} selected.`}
-              </p>
-            </div>
-          </div>
+            <FieldSet>
+              <FieldLegend>Audience</FieldLegend>
+              <FieldGroup className="grid gap-4 md:grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="dept-billed">Department Billed</FieldLabel>
+                  <Input
+                    id="dept-billed"
+                    value={deptBilled}
+                    onChange={(e) => setDeptBilled(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="send-from">Send From</FieldLabel>
+                  <Input
+                    id="send-from"
+                    value={sendFrom}
+                    onChange={(e) => setSendFrom(e.target.value)}
+                    placeholder="Display name"
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="send-list">Send List</FieldLabel>
+                  <Input
+                    id="send-list"
+                    list={SEND_LIST_DATALIST_ID}
+                    value={sendList}
+                    onChange={(e) => setSendList(e.target.value)}
+                    placeholder="Search or enter a send list"
+                  />
+                  <datalist id={SEND_LIST_DATALIST_ID}>
+                    {SEND_LIST_OPTIONS.map((option) => (
+                      <option key={option} value={option} />
+                    ))}
+                  </datalist>
+                </Field>
+                <Field className="md:col-span-3">
+                  <FieldLabel htmlFor="send-list-files">Targeted Send List Upload</FieldLabel>
+                  <input
+                    ref={sendListFileInputRef}
+                    id="send-list-files"
+                    type="file"
+                    multiple
+                    accept=".csv,.xlsx,.xls,.doc,.docx,.pdf,.txt"
+                    className="sr-only"
+                    onChange={(event) => handleSendListFiles(event.currentTarget.files)}
+                  />
+                  <div className="flex flex-col gap-3 rounded-md border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-background">
+                        <FileUp className="size-4 text-muted-foreground" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{selectedSendListSummary}</p>
+                        <FieldDescription className="text-xs">
+                          CSV, Excel, Word, PDF, or text files.
+                        </FieldDescription>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => sendListFileInputRef.current?.click()}
+                    >
+                      <Upload data-icon="inline-start" />
+                      Choose Files
+                    </Button>
+                  </div>
+                </Field>
+              </FieldGroup>
+            </FieldSet>
+          </CardContent>
         </Card>
 
         {/* Content */}
-        <Card className="px-6 py-5">
-          <h2 className="font-semibold text-base mb-4">Content</h2>
-          <div className="flex flex-col gap-4">
-            <div>
-              <label className="block text-sm font-medium mb-1.5" htmlFor="subject">
-                Subject Line <span className="text-destructive">*</span>
-              </label>
-              <Input id="subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Email subject line" />
+        <Card>
+          <CardHeader className="border-b">
+            <CardTitle>Content</CardTitle>
+            <CardDescription>Subject, inbox preview text, and email body.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-5 pt-6">
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+              <FieldGroup className="grid gap-4">
+                <Field>
+                  <FieldLabel htmlFor="subject">
+                    Subject Line <span className="text-destructive">*</span>
+                  </FieldLabel>
+                  <Input
+                    id="subject"
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    placeholder="Email subject line"
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="preheader">Pre-header</FieldLabel>
+                  <Input
+                    id="preheader"
+                    value={preheader}
+                    onChange={(e) => setPreheader(e.target.value)}
+                    placeholder="Preview text shown in inbox"
+                  />
+                </Field>
+              </FieldGroup>
+
+              <div className="rounded-md border bg-muted/25 p-4">
+                <div className="mb-3 flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Inbox Preview</span>
+                  <Mail className="size-4" />
+                </div>
+                <div className="flex items-start gap-3">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primaryCol text-sm font-semibold text-white">
+                    {(sendFrom || requestorName || "M").trim().charAt(0).toUpperCase()}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{sendFrom || "Display name"}</p>
+                    <p className="truncate text-sm font-semibold">
+                      {subject || "Email subject line"}
+                    </p>
+                    <p className="line-clamp-2 text-xs text-muted-foreground">
+                      {preheader || "Preview text shown in inbox"}
+                    </p>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="block text-sm font-medium mb-1.5" htmlFor="preheader">Pre-header</label>
-              <Input id="preheader" value={preheader} onChange={(e) => setPreheader(e.target.value)} placeholder="Preview text shown in inbox" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1.5" htmlFor="body-copy">Body Copy</label>
+
+            <Field>
+              <FieldLabel htmlFor="body-copy">Body Copy</FieldLabel>
               <RichTextEditor
                 value={bodyCopy}
                 onChange={setBodyCopy}
                 placeholder="Main body text, links, images, and formatting"
+                className="[&_.tiptap]:min-h-[220px]"
               />
-            </div>
-          </div>
+            </Field>
+          </CardContent>
         </Card>
 
         {/* Assets */}
-        <Card className="px-6 py-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="font-semibold text-base">Images &amp; Links</h2>
-              <p className="text-sm text-muted-foreground mt-0.5">Image paths and URLs for this email request.</p>
+        <Card>
+          <CardHeader className="border-b">
+            <CardTitle>Images &amp; Links</CardTitle>
+            <CardDescription>Image paths and URLs for this email request.</CardDescription>
+            <CardAction>
+              <Button type="button" variant="outline" size="sm" onClick={addAsset}>
+                <Plus data-icon="inline-start" />
+                Add Row
+              </Button>
+            </CardAction>
+          </CardHeader>
+          <CardContent className="pt-6">
+            <div className="hidden grid-cols-[2rem_minmax(0,1fr)_minmax(0,1fr)_2.5rem] gap-3 px-3 pb-2 text-xs font-medium uppercase text-muted-foreground md:grid">
+              <span>#</span>
+              <span>Image Path</span>
+              <span>Link URL</span>
+              <span className="sr-only">Remove</span>
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={addAsset}>
-              <Plus className="h-3.5 w-3.5" />
-              Add Row
-            </Button>
-          </div>
-          <div className="flex flex-col gap-2">
-            {assets.map((a, i) => (
-              <div key={i} className="grid gap-2 md:grid-cols-[1fr_1fr_auto] items-center">
-                <Input
-                  placeholder="Image path (e.g., /images/banner.jpg)"
-                  value={a.imagePath}
-                  onChange={(e) => setAssetField(i, "imagePath", e.target.value)}
-                  className="text-sm"
-                />
-                <Input
-                  placeholder="Link URL (e.g., https://...)"
-                  value={a.linkTo}
-                  onChange={(e) => setAssetField(i, "linkTo", e.target.value)}
-                  className="text-sm"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  disabled={assets.length === 1}
-                  onClick={() => removeAsset(i)}
-                  className="shrink-0"
+            <div className="flex flex-col gap-3">
+              {assets.map((a, i) => (
+                <div
+                  key={i}
+                  className="grid gap-3 rounded-md border bg-muted/20 p-3 md:grid-cols-[2rem_minmax(0,1fr)_minmax(0,1fr)_2.5rem] md:items-center"
                 >
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
-            ))}
-          </div>
+                  <div className="flex size-8 items-center justify-center rounded-md bg-background text-sm font-medium text-muted-foreground">
+                    {i + 1}
+                  </div>
+                  <Field>
+                    <span className="text-sm font-medium md:hidden">Image Path</span>
+                    <Input
+                      aria-label={`Image path ${i + 1}`}
+                      placeholder="Image path (e.g., /images/banner.jpg)"
+                      value={a.imagePath}
+                      onChange={(e) => setAssetField(i, "imagePath", e.target.value)}
+                      className="text-sm"
+                    />
+                  </Field>
+                  <Field>
+                    <span className="text-sm font-medium md:hidden">Link URL</span>
+                    <Input
+                      aria-label={`Link URL ${i + 1}`}
+                      placeholder="Link URL (e.g., https://...)"
+                      value={a.linkTo}
+                      onChange={(e) => setAssetField(i, "linkTo", e.target.value)}
+                      className="text-sm"
+                    />
+                  </Field>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    disabled={assets.length === 1}
+                    onClick={() => removeAsset(i)}
+                    aria-label={`Remove image and link row ${i + 1}`}
+                    className="justify-self-start md:justify-self-center"
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
         </Card>
 
         {/* Actions */}
-        <div className="flex gap-3">
+        <div className="sticky bottom-0 flex gap-3 border-t bg-background/95 py-4 backdrop-blur">
           <Button className="bg-primaryCol text-white flex-1" onClick={submit} disabled={saving}>
             {saving ? <><Spinner /> Saving...</> : "Submit Email Request Form"}
           </Button>

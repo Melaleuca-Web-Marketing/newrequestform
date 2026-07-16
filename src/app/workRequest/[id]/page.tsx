@@ -245,6 +245,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
       include: {
         markets: true,
         cultures: true,
+        messageVariants: { orderBy: { market: "asc" } },
         sendListAttachments: { orderBy: { uploadedAt: "desc" } },
       },
     })

@@ -11,7 +11,7 @@ export type WorkItemRequestTypeDefinition = {
 export const WORK_ITEM_REQUEST_TYPES: WorkItemRequestTypeDefinition[] = [
   {
     id: "open-stock-sku",
-    label: "Open Stock SKU",
+    label: "SKU Request",
     channel: "Product Store",
     href: (id) => `/workItems/openStock/new?requestId=${id}`,
   },

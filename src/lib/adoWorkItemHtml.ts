@@ -129,7 +129,34 @@ function renderSmsNotificationHtml(data: Record<string, unknown>) {
     data.bodyCopy
       ? `<p><strong>Body Copy:</strong></p><p>${escapeHtml(readString(data.bodyCopy))}</p>`
       : "",
+    renderSmsMessageVariants(data.messageVariants),
     renderAttachments(data.sendListAttachments),
+  ].join("");
+}
+
+function renderSmsMessageVariants(value: unknown) {
+  const variants = asArray(value);
+  if (!variants.length) return "";
+
+  return [
+    "<p><strong>Market-Specific Message Content</strong></p>",
+    "<ul>",
+    ...variants.map((variant) => {
+      const record = asRecord(variant) ?? {};
+      return [
+        "<li>",
+        `<strong>${escapeHtml(readString(record.market) || "Market")}</strong>`,
+        renderRows([
+          ["Title", record.title],
+          ["Subtitle", record.subtitle],
+          ["Body Copy", record.bodyCopy],
+          ["Character Count", readString(record.bodyCopy) ? `${readString(record.bodyCopy).length}/160` : null],
+          ["CTA / Link / Open Behavior", record.ctaLink],
+        ]),
+        "</li>",
+      ].join("");
+    }),
+    "</ul>",
   ].join("");
 }
 

@@ -91,7 +91,7 @@ export async function POST(request: Request) {
           entityType: "open-stock-sku",
           entityId: created.id,
           snapshot: created,
-          changeReason: "Initial Open Stock SKU",
+          changeReason: "Initial SKU Request",
         },
         tx
       );
@@ -102,7 +102,7 @@ export async function POST(request: Request) {
           action: "work-item.created",
           entityType: "open-stock-sku",
           entityId: created.id,
-          title: "Open Stock SKU added",
+          title: "SKU Request added",
           description: String(body.data.skuNumber),
           metadata: {
             sku: body.data.skuNumber,
@@ -178,7 +178,7 @@ export async function PUT(request: Request) {
             action: "work-item.status-changed",
             entityType: "open-stock-sku",
             entityId: updated.id,
-            title: "Open Stock status changed",
+            title: "SKU Request status changed",
             description: `${updated.sku} moved to ${updated.status}`,
             metadata: {
               sku: updated.sku,

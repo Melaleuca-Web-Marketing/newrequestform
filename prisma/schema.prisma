@@ -499,6 +499,7 @@ model SmsNotification {
   workRequest         WorkRequest                     @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
   markets             SmsNotificationMarket[]
   cultures            SmsNotificationCulture[]
+  messageVariants     SmsNotificationMessageVariant[]
   sendListAttachments SmsNotificationSendListAttachment[]
 
   @@index([sendDate])
@@ -522,6 +523,20 @@ model SmsNotificationCulture {
 
   @@unique([smsNotificationId, cultureCode])
   @@index([cultureCode])
+}
+
+model SmsNotificationMessageVariant {
+  id                Int             @id @default(autoincrement())
+  smsNotificationId Int
+  market            Market
+  title             String?
+  subtitle          String?
+  bodyCopy          String
+  ctaLink           String?
+  smsNotification   SmsNotification @relation(fields: [smsNotificationId], references: [id], onDelete: Cascade)
+
+  @@unique([smsNotificationId, market])
+  @@index([market])
 }
 
 model SmsNotificationSendListAttachment {
@@ -743,7 +758,7 @@ model CatalogIndex {
 }
 
 // Team-curated allow-list of brand/domain terms treated as correctly spelled
-// by the Open Stock QA spell check. Seeded from BRAND_WORDS; managed in-app.
+// by the SKU Request QA spell check. Seeded from BRAND_WORDS; managed in-app.
 model BrandTerm {
   id        Int      @id @default(autoincrement())
   term      String   @unique

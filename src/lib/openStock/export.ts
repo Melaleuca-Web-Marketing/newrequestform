@@ -359,7 +359,7 @@ function buildPdfLines(context: ExportContext) {
   const { item, currentVersion } = context;
   const productName = item.content[0]?.productName || "Untitled product";
   const lines: Array<{ text: string; bold?: boolean; gap?: boolean }> = [
-    { text: "Open Stock SKU Request", bold: true },
+    { text: "SKU Request Form", bold: true },
     { text: `${productName} - SKU ${item.sku}`, bold: true },
     { text: `Current Version: ${currentVersion}`, gap: true },
     { text: "Summary", bold: true },

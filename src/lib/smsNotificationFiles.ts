@@ -1,5 +1,6 @@
 import type {
   SmsNotification,
+  SmsNotificationMessageVariant,
   SmsNotificationSendListAttachment,
 } from "@prisma/client";
 import { promises as fs } from "fs";
@@ -15,6 +16,7 @@ export type StoredSmsNotificationFile = {
 export type SmsNotificationWithDetails = SmsNotification & {
   markets: { market: string }[];
   cultures: { cultureCode: string }[];
+  messageVariants: SmsNotificationMessageVariant[];
   sendListAttachments: SmsNotificationSendListAttachment[];
 };
 
@@ -69,6 +71,15 @@ export function buildSmsNotificationSnapshot(item: SmsNotificationWithDetails) {
     ctaLink: item.ctaLink,
     markets: item.markets.map((market) => market.market),
     cultures: item.cultures.map((culture) => culture.cultureCode),
+    messageVariants: item.messageVariants.map((variant) => ({
+      id: variant.id,
+      market: variant.market,
+      title: variant.title,
+      subtitle: variant.subtitle,
+      bodyCopy: variant.bodyCopy,
+      characterCount: variant.bodyCopy.length,
+      ctaLink: variant.ctaLink,
+    })),
     sendListAttachments: item.sendListAttachments.map((attachment) => ({
       id: attachment.id,
       fileName: attachment.fileName,

@@ -118,7 +118,7 @@ export default async function Home() {
 
 function formatItemSummary(counts: DashboardRequest["itemCounts"]) {
   const parts = [
-    counts.openStock > 0 && `${counts.openStock} Open Stock`,
+    counts.openStock > 0 && `${counts.openStock} SKU Request`,
     counts.coupons > 0 && `${counts.coupons} Coupon${counts.coupons === 1 ? "" : "s"}`,
     counts.promoUploads > 0 && `${counts.promoUploads} Upload${counts.promoUploads === 1 ? "" : "s"}`,
     counts.emailRequests > 0 && `${counts.emailRequests} Email`,

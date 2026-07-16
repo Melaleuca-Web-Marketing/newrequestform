@@ -1,7 +1,12 @@
 import type { Culture } from "@prisma/client";
 import type { OpenStockSKUFormData } from "@/components/openStock/OpenStockTypes";
 import { richTextToPlainText } from "@/lib/richText";
-import type { QaCatalogRow, QaContext, QaSkuSetupResult, QaSpellField } from "./types";
+import type {
+  QaContext,
+  QaSkuSetupResult,
+  QaSpellCheckResponse,
+  QaSpellField,
+} from "./types";
 
 /**
  * Wizard step indices, mirroring the STEPS array in OpenStockSKUForm.
@@ -26,8 +31,7 @@ export interface QaContextExtras {
   separateCAShortDescription: boolean;
   separateCAImages: boolean;
   today?: Date;
-  lookupCatalog: (skus: string[]) => Promise<Record<string, QaCatalogRow>>;
-  checkSpelling: (fields: QaSpellField[]) => Promise<Record<string, string[]>>;
+  checkSpelling: (fields: QaSpellField[]) => Promise<QaSpellCheckResponse>;
   checkSkuSetup: (sku: string, cultures: string[]) => Promise<QaSkuSetupResult | null>;
 }
 
@@ -52,7 +56,6 @@ export function buildQaContext(
     separateCAImages: extras.separateCAImages,
     plainLongDescription: richTextToPlainText(data.longDescription),
     today: extras.today ?? new Date(),
-    lookupCatalog: extras.lookupCatalog,
     checkSpelling: extras.checkSpelling,
     checkSkuSetup: extras.checkSkuSetup,
   };

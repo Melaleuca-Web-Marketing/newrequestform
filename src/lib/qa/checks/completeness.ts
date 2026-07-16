@@ -64,6 +64,51 @@ export const savingsPerMarket: QaCheck = {
   },
 };
 
+/** Selected market is missing an on-sale start date. */
+export const onSaleStartMissing: QaCheck = {
+  id: "completeness.onSaleStartMissing",
+  run: (ctx) => {
+    const findings: QaFinding[] = [];
+    for (const culture of ctx.cultures) {
+      const onSaleStart = (cultureField(ctx.data, "onSaleDate", culture) ?? "").trim();
+      if (!onSaleStart) {
+        findings.push({
+          checkId: "completeness.onSaleStartMissing",
+          severity: "warning",
+          message: `${marketLabel(culture)} is missing an on sale start date.`,
+          detail: "Add the start date before this SKU is considered complete. Drafts can still be saved while this is pending.",
+          stepIndex: QA_STEP.Savings,
+          field: `onSaleDate${culture}`,
+        });
+      }
+    }
+    return findings;
+  },
+};
+
+/** Selected market is missing a complete unit of measure. */
+export const unitOfMeasureMissing: QaCheck = {
+  id: "completeness.unitOfMeasureMissing",
+  run: (ctx) => {
+    const findings: QaFinding[] = [];
+    for (const culture of ctx.cultures) {
+      const value = (cultureField(ctx.data, "unitOfMeasureValue", culture) ?? "").trim();
+      const title = (cultureField(ctx.data, "unitOfMeasureTitle", culture) ?? "").trim();
+      if (!value && !title) {
+        findings.push({
+          checkId: "completeness.unitOfMeasureMissing",
+          severity: "warning",
+          message: `${marketLabel(culture)} is missing unit of measure.`,
+          detail: "Add the size and unit before this SKU is considered complete. Drafts can still be saved while this is pending.",
+          stepIndex: QA_STEP.Savings,
+          field: `unitOfMeasureValue${culture}`,
+        });
+      }
+    }
+    return findings;
+  },
+};
+
 /** UOM value without title, or title without value. */
 export const uomPairMismatch: QaCheck = {
   id: "completeness.uomPairMismatch",
@@ -75,7 +120,7 @@ export const uomPairMismatch: QaCheck = {
       if ((value && !title) || (!value && title)) {
         findings.push({
           checkId: "completeness.uomPairMismatch",
-          severity: "info",
+          severity: "warning",
           message: `${marketLabel(culture)} unit of measure is half-filled.`,
           detail: value
             ? `Value "${value}" has no unit (e.g. "fl oz").`

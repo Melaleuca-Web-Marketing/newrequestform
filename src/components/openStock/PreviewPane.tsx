@@ -382,9 +382,9 @@ function renderRecommendedSection(items: DisplayItem[]) {
 
 function buildPreviewHtml(product: ProductForm, culture: string, extras: { accessories?: DisplayItem[]; recommendations?: DisplayItem[] } = {}) {
   const { title, short, long } = pickCulture(product, culture);
-  const uomUS = [product.uomValueUS, product.uomTitleUS].filter(Boolean).join(" ");
-  const uomCA = [product.uomValueCA, product.uomTitleCA].filter(Boolean).join(" ");
-  const uom = [uomUS, uomCA].filter(Boolean).join(" | ");
+  const uomUS = [product.uomValueUS, product.uomTitleUS].filter(Boolean).join(" ").trim();
+  const uomCA = [product.uomValueCA, product.uomTitleCA].filter(Boolean).join(" ").trim();
+  const uom = uomUS || uomCA;
   const accessoriesHtml = renderAccessoriesSection(extras.accessories ?? []);
   const recommendedHtml = renderRecommendedSection(extras.recommendations ?? []);
   const savingsAmount = formatSavingsAmount(savingsForCulture(product, culture));

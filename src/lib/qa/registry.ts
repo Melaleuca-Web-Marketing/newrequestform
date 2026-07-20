@@ -26,12 +26,7 @@ import {
   recommendedMaximum,
   selfReference,
 } from "./checks/relatedSkus";
-import {
-  badExtension,
-  mainSkuNotInImageList,
-  notUnc,
-  wrappedInQuotes,
-} from "./checks/imagePaths";
+import { notUnc, wrappedInQuotes } from "./checks/imagePaths";
 import {
   allCaps,
   doubleSpaces,
@@ -74,8 +69,6 @@ export const ALL_CHECKS: QaCheck[] = [
   // Image / packaging paths
   notUnc,
   wrappedInQuotes,
-  mainSkuNotInImageList,
-  badExtension,
   // Content style
   placeholderText,
   allCaps,

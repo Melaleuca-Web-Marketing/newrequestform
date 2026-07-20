@@ -122,6 +122,9 @@ const END_DATE_PRESETS: { label: string; compute: (start: Date) => Date }[] = [
   { label: "End of month", compute: (start) => endOfMonth(start) },
 ];
 
+const COPY_MARKET_DETAILS_HELP =
+  "Copies Unit of Measure, Savings Amount, sale dates, and No end date to the other selected markets.";
+
 const MARKET_DISPLAY_ORDER = ["enUS", "enCA", "esMX"] as const;
 
 function sortMarketCultures<T extends string>(values: T[]) {
@@ -770,7 +773,7 @@ function MarketDetailBlock({
 
   return (
     <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           {country?.imgSrc && (
             <Image
@@ -791,9 +794,11 @@ function MarketDetailBlock({
             size="sm"
             className="shrink-0 text-xs"
             onClick={onCopyToOthers}
+            title={COPY_MARKET_DETAILS_HELP}
+            aria-label={COPY_MARKET_DETAILS_HELP}
           >
             <Copy className="h-3 w-3 mr-1" />
-            Copy to other markets
+            Copy UOM, savings & dates
           </Button>
         )}
       </div>
@@ -802,7 +807,7 @@ function MarketDetailBlock({
       <div>
         <FieldLabel completionRequired htmlFor={uomValueField}>Unit of Measure</FieldLabel>
         <p className="text-xs text-muted-foreground mb-2">
-          How the size displays on the page — e.g.,{" "}
+          Enter the size shown on the product page. Examples are placeholders only - they are not saved until typed or selected. For example,{" "}
           <span className="font-medium">8 fl oz</span> or{" "}
           <span className="font-medium">2 products</span>.
         </p>
@@ -810,7 +815,7 @@ function MarketDetailBlock({
           <Input
             id={uomValueField}
             className="w-20 text-sm"
-            placeholder="8"
+            placeholder="Value"
             {...register(uomValueField)}
           />
           <div data-field={uomTitleField}>
@@ -832,7 +837,7 @@ function MarketDetailBlock({
                   }}
                 >
                   <SelectTrigger className="w-32 text-sm">
-                    <SelectValue placeholder="unit" />
+                    <SelectValue placeholder="Select unit" />
                   </SelectTrigger>
                   <SelectContent>
                     {UNIT_OF_MEASURE_TITLES.map((u) => (
@@ -847,7 +852,7 @@ function MarketDetailBlock({
           {showCustomUom && (
             <Input
               className="w-36 text-sm"
-              placeholder="Custom unit"
+              placeholder="Enter custom unit"
               {...register(uomTitleField)}
             />
           )}
@@ -1201,6 +1206,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     const fieldPrefixes = [
       "unitOfMeasureValue",
       "unitOfMeasureTitle",
+      "savingsAmount",
       "onSaleDate",
       "offSaleDate",
     ] as const;
@@ -1224,7 +1230,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       });
       return next;
     });
-    toast.success("Copied to the other selected markets.");
+    toast.success("Copied UOM, savings, and sale dates to the other selected markets.");
   }
 
   function addAccessoryPreset(sku: string) {

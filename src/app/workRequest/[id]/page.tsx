@@ -14,6 +14,7 @@ import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
 import { canAccessWorkRequest } from "@/lib/workRequestAccess";
 import { getWorkRequestActivities } from "@/lib/workRequestActivity";
 import { getRevisionSyncSummary } from "@/lib/workRequestRevisionSync";
+import { getCachedAdoRelatedItems } from "@/lib/adoRelatedItemsCache";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -28,8 +29,10 @@ type WorkRequestWithContacts = Prisma.WorkRequestGetPayload<{
 function serializeWorkRequest(
   request: WorkRequestWithContacts
 ): WorkRequestPageInitialData["request"] {
+  const { contacts, ...baseRequest } = request;
+
   return {
-    ...request,
+    ...baseRequest,
     createdAt: request.createdAt.toISOString(),
     updatedAt: request.updatedAt.toISOString(),
     dueDate: request.dueDate?.toISOString() ?? null,
@@ -37,7 +40,7 @@ function serializeWorkRequest(
     submittedAt: request.submittedAt?.toISOString() ?? null,
     adoStateUpdatedAt: request.adoStateUpdatedAt?.toISOString() ?? null,
     requestStatusChangedAt: request.requestStatusChangedAt?.toISOString() ?? null,
-    contacts: request.contacts.map((contact) => ({
+    contacts: contacts.map((contact) => ({
       ...contact,
       createdAt: contact.createdAt.toISOString(),
     })),
@@ -77,6 +80,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
     }))
   );
   const revisionSyncSummaryPromise = getRevisionSyncSummary(workRequestId);
+  const adoRelatedItemsPromise = getCachedAdoRelatedItems(workRequestId);
   const workItemStatusesPromise = prisma.workItemStatus
     .findMany({
       where: { workRequestId },
@@ -298,6 +302,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
     activities,
     revisionSyncSummary,
     workItemStatuses,
+    adoRelatedItems,
   ] =
     await Promise.all([
       submissionRequestPromise,
@@ -313,6 +318,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
       activitiesPromise,
       revisionSyncSummaryPromise,
       workItemStatusesPromise,
+      adoRelatedItemsPromise,
     ]);
 
   if (!submissionRequest) {
@@ -343,6 +349,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
         workItemStatuses,
         activities,
         revisionSyncSummary,
+        adoRelatedItems,
       }}
     />
   );

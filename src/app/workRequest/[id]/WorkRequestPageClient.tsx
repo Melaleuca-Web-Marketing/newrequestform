@@ -584,6 +584,7 @@ export type WorkRequestPageInitialData = {
   workItemStatuses: WorkItemStatusData[];
   activities: ActivityData[];
   revisionSyncSummary: RevisionSyncSummary;
+  adoRelatedItems: AdoRelatedItemsResult | null;
 };
 
 const SUBMISSION_STATUS_LABELS: Record<WorkRequestSubmissionStatus, string> = {
@@ -677,7 +678,9 @@ export default function WorkRequestPageClient({
   const [syncingRevisions, setSyncingRevisions] = useState(false);
   const [refreshingAdoStatus, setRefreshingAdoStatus] = useState(false);
   const [refreshingAdoRelatedItems, setRefreshingAdoRelatedItems] = useState(false);
-  const [adoRelatedItems, setAdoRelatedItems] = useState<AdoRelatedItemsResult | null>(null);
+  const [adoRelatedItems, setAdoRelatedItems] = useState<AdoRelatedItemsResult | null>(
+    initialData.adoRelatedItems
+  );
   const [adoRelatedItemsError, setAdoRelatedItemsError] = useState<string | null>(null);
   const [editingRequestDetails, setEditingRequestDetails] = useState(false);
   const [requestDetailsExpanded, setRequestDetailsExpanded] = useState(false);
@@ -1120,6 +1123,7 @@ export default function WorkRequestPageClient({
         adoStateReason: submittedRequest?.adoStateReason ?? null,
         adoStateUpdatedAt: submittedRequest?.adoStateUpdatedAt ?? null,
         adoRequest: submittedRequest?.adoWorkRequestId ?? current.adoRequest,
+        userStory: submittedRequest?.userStory ?? current.userStory,
       }));
       setDisplaySubmissionStatus(nextStatus);
       refetchActivities();
@@ -1180,12 +1184,13 @@ export default function WorkRequestPageClient({
     }
   }, [id, refetchActivities]);
 
-  const refreshAdoRelatedItems = useCallback(async () => {
+  const refreshAdoRelatedItems = useCallback(async (options: { silent?: boolean } = {}) => {
     setRefreshingAdoRelatedItems(true);
     setAdoRelatedItemsError(null);
 
     try {
-      const response = await fetch(`/api/workRequest/${id}/ado-related-items`);
+      const query = options.silent ? "" : "?refresh=1";
+      const response = await fetch(`/api/workRequest/${id}/ado-related-items${query}`);
       const result = await response.json().catch(() => ({}));
 
       if (!response.ok) {
@@ -1195,16 +1200,28 @@ export default function WorkRequestPageClient({
       }
 
       setAdoRelatedItems(result as AdoRelatedItemsResult);
-      toast.success("Related ADO items refreshed.");
+      if (!options.silent) toast.success("Related ADO items refreshed.");
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Unable to refresh related ADO items.";
       setAdoRelatedItemsError(message);
-      toast.error(message);
+      if (!options.silent) toast.error(message);
     } finally {
       setRefreshingAdoRelatedItems(false);
     }
   }, [id]);
+
+  useEffect(() => {
+    if (displaySubmissionStatus !== "SUBMITTED") return;
+    if (adoRelatedItems || adoRelatedItemsError || refreshingAdoRelatedItems) return;
+    void refreshAdoRelatedItems({ silent: true });
+  }, [
+    adoRelatedItems,
+    adoRelatedItemsError,
+    displaySubmissionStatus,
+    refreshAdoRelatedItems,
+    refreshingAdoRelatedItems,
+  ]);
 
   const syncRevisionsToAdo = useCallback(async () => {
     setSyncingRevisions(true);
@@ -1762,6 +1779,7 @@ export default function WorkRequestPageClient({
                 adoStateUpdatedAt={data.adoStateUpdatedAt}
                 refreshingAdoStatus={refreshingAdoStatus}
                 onRefreshAdoStatus={refreshAdoStatus}
+                userStory={data.userStory}
                 adoRelatedItems={adoRelatedItems}
                 adoRelatedItemsError={adoRelatedItemsError}
                 refreshingAdoRelatedItems={refreshingAdoRelatedItems}
@@ -2179,6 +2197,7 @@ function ReviewSubmitPanel({
   adoStateUpdatedAt,
   refreshingAdoStatus,
   onRefreshAdoStatus,
+  userStory,
   adoRelatedItems,
   adoRelatedItemsError,
   refreshingAdoRelatedItems,
@@ -2203,6 +2222,7 @@ function ReviewSubmitPanel({
   adoStateUpdatedAt?: string | null;
   refreshingAdoStatus: boolean;
   onRefreshAdoStatus: () => void;
+  userStory?: string | null;
   adoRelatedItems: AdoRelatedItemsResult | null;
   adoRelatedItemsError: string | null;
   refreshingAdoRelatedItems: boolean;
@@ -2336,6 +2356,7 @@ function ReviewSubmitPanel({
         {isSubmitted && (
           <AdoRelatedItemsPanel
             relatedItems={adoRelatedItems}
+            fallbackUserStoryId={userStory}
             error={adoRelatedItemsError}
             refreshing={refreshingAdoRelatedItems}
             onRefresh={onRefreshAdoRelatedItems}
@@ -2506,25 +2527,42 @@ function ReviewSubmitPanel({
 
 function AdoRelatedItemsPanel({
   relatedItems,
+  fallbackUserStoryId,
   error,
   refreshing,
   onRefresh,
 }: {
   relatedItems: AdoRelatedItemsResult | null;
+  fallbackUserStoryId?: string | null;
   error: string | null;
   refreshing: boolean;
   onRefresh: () => void;
 }) {
-  const itemCount = relatedItems?.flatItems.length ?? 0;
+  const fallbackItems: AdoRelatedItem[] = fallbackUserStoryId?.trim()
+    ? [
+        {
+          id: fallbackUserStoryId.trim(),
+          url: null,
+          workItemType: "User Story",
+          title: "Linked User Story",
+          state: null,
+          assignedTo: null,
+          parentId: relatedItems?.parentId ?? null,
+          relationType: "Stored from submission response",
+          depth: 1,
+          children: [],
+        },
+      ]
+    : [];
+  const displayItems =
+    relatedItems && relatedItems.items.length > 0 ? relatedItems.items : fallbackItems;
+  const itemCount = relatedItems?.flatItems.length ?? fallbackItems.length;
 
   return (
     <div className="mt-4 rounded-lg border bg-background px-4 py-3 text-sm">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="font-semibold">Related ADO items</div>
-          <p className="mt-1 text-muted-foreground">
-            Linked User Stories and Tasks may appear after gatekeeping creates them in ADO.
-          </p>
         </div>
         <Button
           type="button"
@@ -2545,7 +2583,7 @@ function AdoRelatedItemsPanel({
         </div>
       )}
 
-      {!error && !relatedItems && (
+      {!error && !relatedItems && fallbackItems.length === 0 && (
         <div className="mt-3 rounded-md border border-dashed bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
           Related ADO items have not been checked yet.
         </div>
@@ -2553,20 +2591,20 @@ function AdoRelatedItemsPanel({
 
       {relatedItems && itemCount === 0 && (
         <div className="mt-3 rounded-md border border-dashed bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
-          No child ADO items were returned yet.
+          No linked ADO items were returned yet.
         </div>
       )}
 
-      {relatedItems && itemCount > 0 && (
+      {itemCount > 0 && (
         <div className="mt-3 space-y-2">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>
               {itemCount} linked item{itemCount === 1 ? "" : "s"}
             </span>
-            <span>Checked {formatDate(relatedItems.fetchedAt)}</span>
+            {relatedItems && <span>Checked {formatDate(relatedItems.fetchedAt)}</span>}
           </div>
-          <AdoRelatedItemTree items={relatedItems.items} />
-          {relatedItems.rawWarning && (
+          <AdoRelatedItemTree items={displayItems} />
+          {relatedItems?.rawWarning && (
             <p className="text-xs text-muted-foreground">{relatedItems.rawWarning}</p>
           )}
         </div>
@@ -2587,9 +2625,18 @@ function AdoRelatedItemTree({ items }: { items: AdoRelatedItem[] }) {
   );
 }
 
+function formatAdoRelationType(value: string | null) {
+  if (!value) return null;
+  const rawLabel = value.includes(".") ? value.split(".").at(-1) : value;
+  return rawLabel
+    ?.replace(/-/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .trim() || null;
+}
+
 function AdoRelatedItemRow({ item }: { item: AdoRelatedItem }) {
-  const typeLabel = item.workItemType ?? "Work item";
-  const title = item.title ?? "Untitled";
+  const typeLabel = item.workItemType ?? formatAdoRelationType(item.relationType) ?? "Work item";
+  const title = item.title ?? "Linked work item";
 
   return (
     <div>

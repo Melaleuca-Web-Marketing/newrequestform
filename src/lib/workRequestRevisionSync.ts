@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "../../lib/prisma";
+import { summarizeAdoRelatedItems, type AdoRelatedItem } from "@/lib/adoRelatedItems";
 import {
   extractRichTextImages,
   richTextToPlainText,
@@ -112,6 +113,7 @@ export function buildRevisionSyncPayload({
   workRequest,
   revisions,
   sourceUrl,
+  adoRelatedItems = null,
 }: {
   workRequest: {
     id: number;
@@ -128,10 +130,13 @@ export function buildRevisionSyncPayload({
   };
   revisions: RevisionSyncItem[];
   sourceUrl: string;
+  adoRelatedItems?: AdoRelatedItem[] | null;
 }) {
   const appBaseUrl = sourceUrl.replace(/\/workRequest\/\d+$/, "");
   const startDate = formatAdoDate(workRequest.dueDate);
   const discussionComment = buildRevisionDiscussion(revisions);
+  const adoWorkRequestId = workRequest.adoWorkRequestId ?? workRequest.adoRequest;
+  const linkedAdoItems = summarizeAdoRelatedItems(adoRelatedItems ?? []);
   const adoUpdateCommentHtml = buildRevisionUpdateCommentHtml({
     title: workRequest.title,
     requestId: workRequest.id,
@@ -160,9 +165,27 @@ export function buildRevisionSyncPayload({
       requestType: null,
       requestTypes: [],
     },
-    adoWorkRequestId: workRequest.adoWorkRequestId ?? workRequest.adoRequest,
+    adoWorkRequestId,
     adoWorkRequestUrl: workRequest.adoWorkRequestUrl,
     sourceUrl,
+    adoRelatedItems: linkedAdoItems,
+    adoUpdateTargets: [
+      {
+        id: adoWorkRequestId,
+        url: workRequest.adoWorkRequestUrl,
+        workItemType: "Web Marketing Request",
+        title: workRequest.title,
+        role: "work-request",
+        relationType: null,
+      },
+      ...linkedAdoItems.map((item) => ({
+        ...item,
+        role:
+          item.workItemType?.trim().toLowerCase() === "user story"
+            ? "linked-user-story"
+            : "linked-work-item",
+      })),
+    ].filter((item) => item.id),
     adoUpdateCommentHtml,
     adoDescriptionHtml: buildRevisionDescriptionHtml({
       title: workRequest.title,

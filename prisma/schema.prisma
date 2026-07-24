@@ -177,11 +177,24 @@ model WorkRequest {
   revisionSyncs      WorkRequestRevisionSync[]
   contacts           WorkRequestContact[]
   workItemStatuses   WorkItemStatus[]
+  adoRelatedItemsCache WorkRequestAdoRelatedItemsCache?
 
   @@index([dueDate])
   @@index([submissionStatus])
   @@index([requesterEmailNormalized])
   @@index([requestStatus])
+}
+
+model WorkRequestAdoRelatedItemsCache {
+  workRequestId       Int         @id
+  workRequest         WorkRequest @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
+  payloadJson         String
+  fetchedAt           DateTime
+  powerAutomateRunId  String?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  @@index([fetchedAt])
 }
 
 model WorkRequestContact {

@@ -5,6 +5,11 @@ import {
   parsePowerAutomateResponse,
 } from "@/lib/workRequestSubmission";
 import { logWorkRequestActivity } from "@/lib/workRequestActivity";
+import { fetchAdoRelatedItemsFromFlow } from "@/lib/adoRelatedItems";
+import {
+  cacheAdoRelatedItems,
+  getCachedAdoRelatedItems,
+} from "@/lib/adoRelatedItemsCache";
 import {
   buildRevisionSyncPayload,
   getRevisionSyncSummary,
@@ -96,10 +101,27 @@ export async function POST(
   }
 
   const sourceUrl = getRequestSourceUrl(request, workRequestId);
+  const relatedFlowUrl = process.env.POWER_AUTOMATE_ADO_RELATED_ITEMS_URL;
+  const adoRelatedItems = relatedFlowUrl
+    ? await fetchAdoRelatedItemsFromFlow({
+        flowUrl: relatedFlowUrl,
+        workRequest,
+        sourceUrl,
+      })
+        .then(async (relatedItems) => {
+          await cacheAdoRelatedItems(workRequestId, relatedItems);
+          return relatedItems;
+        })
+        .catch(async (error) => {
+          console.warn("Unable to fetch linked ADO items before revision sync:", error);
+          return getCachedAdoRelatedItems(workRequestId);
+        })
+    : await getCachedAdoRelatedItems(workRequestId);
   const payload = buildRevisionSyncPayload({
     workRequest,
     revisions,
     sourceUrl,
+    adoRelatedItems: adoRelatedItems?.flatItems ?? null,
   });
 
   await markRevisionsSyncing(workRequestId, revisions);

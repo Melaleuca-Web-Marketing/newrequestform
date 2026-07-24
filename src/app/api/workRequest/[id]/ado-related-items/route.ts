@@ -1,9 +1,10 @@
 import prisma from "../../../../../../lib/prisma";
 import { NextResponse } from "next/server";
+import { fetchAdoRelatedItemsFromFlow } from "@/lib/adoRelatedItems";
 import {
-  buildAdoRelatedItemsPayload,
-  parseAdoRelatedItemsResponse,
-} from "@/lib/adoRelatedItems";
+  cacheAdoRelatedItems,
+  getCachedAdoRelatedItems,
+} from "@/lib/adoRelatedItemsCache";
 import { canAccessWorkRequestId } from "@/lib/workRequestAccess.server";
 import { getRequestSourceUrl } from "@/lib/workRequestSubmission";
 
@@ -53,6 +54,16 @@ export async function GET(
     );
   }
 
+  const shouldRefresh =
+    new URL(request.url).searchParams.get("refresh")?.toLowerCase() === "true" ||
+    new URL(request.url).searchParams.get("refresh") === "1";
+  if (!shouldRefresh) {
+    const cached = await getCachedAdoRelatedItems(workRequestId);
+    if (cached) {
+      return NextResponse.json(cached);
+    }
+  }
+
   const flowUrl = process.env.POWER_AUTOMATE_ADO_RELATED_ITEMS_URL;
   if (!flowUrl) {
     return NextResponse.json(
@@ -65,40 +76,16 @@ export async function GET(
   }
 
   const sourceUrl = getRequestSourceUrl(request, workRequestId);
-  const payload = buildAdoRelatedItemsPayload({
-    workRequest,
-    sourceUrl,
-  });
-
   try {
-    const flowResponse = await fetch(flowUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+    const relatedItems = await fetchAdoRelatedItemsFromFlow({
+      flowUrl,
+      workRequest,
+      sourceUrl,
     });
 
-    const responseText = await flowResponse.text();
-    let responseJson: unknown = null;
-    if (responseText.trim()) {
-      try {
-        responseJson = JSON.parse(responseText);
-      } catch {
-        responseJson = { rawResponse: responseText };
-      }
-    }
+    await cacheAdoRelatedItems(workRequestId, relatedItems);
 
-    if (!flowResponse.ok) {
-      const error = `Power Automate returned ${flowResponse.status}: ${responseText || flowResponse.statusText}`;
-      return NextResponse.json({ error }, { status: 502 });
-    }
-
-    return NextResponse.json(
-      parseAdoRelatedItemsResponse(
-        responseJson,
-        adoWorkRequestId,
-        workRequest.adoWorkRequestUrl
-      )
-    );
+    return NextResponse.json(relatedItems);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Unable to refresh related ADO items.";

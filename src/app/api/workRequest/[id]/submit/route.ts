@@ -194,6 +194,7 @@ export async function POST(
         adoStateReason: parsedResponse.adoStateReason,
         adoStateUpdatedAt: parsedResponse.adoState ? new Date() : null,
         adoRequest: parsedResponse.adoWorkRequestId,
+        userStory: parsedResponse.userStory,
       },
       select: {
         id: true,
@@ -202,6 +203,7 @@ export async function POST(
         powerAutomateRunId: true,
         adoWorkRequestId: true,
         adoWorkRequestUrl: true,
+        userStory: true,
         adoState: true,
         adoStateReason: true,
         adoStateUpdatedAt: true,
@@ -222,6 +224,7 @@ export async function POST(
         adoWorkRequestUrl: parsedResponse.adoWorkRequestUrl,
         adoState: parsedResponse.adoState,
         adoStateReason: parsedResponse.adoStateReason,
+        userStory: parsedResponse.userStory,
         powerAutomateRunId: parsedResponse.powerAutomateRunId,
       },
     });

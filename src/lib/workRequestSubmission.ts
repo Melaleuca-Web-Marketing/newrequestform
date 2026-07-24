@@ -600,6 +600,12 @@ export function parsePowerAutomateResponse(value: unknown) {
       readString(response.powerAutomateRunId) ??
       readString(response.runId) ??
       readString(response.workflowRunId),
+    userStory:
+      readString(response.userStory) ??
+      readString(response.userStoryId) ??
+      readString(response.adoUserStoryId) ??
+      readString(response.adoUserStory) ??
+      readString(response.createdUserStoryId),
     adoState: readAdoState(response),
     adoStateReason: readAdoStateReason(response),
   };

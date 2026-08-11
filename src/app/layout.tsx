@@ -1,19 +1,26 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import NavBar from "@/components/global/NavBar";
 import { ProfileRequiredGate } from "@/components/global/ProfileRequiredGate";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "sonner";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+const roboto = localFont({
+  src: [
+    {
+      path: "../fonts/Roboto-VariableFont_wdth,wght.ttf",
+      style: "normal",
+      weight: "100 900",
+    },
+    {
+      path: "../fonts/Roboto-Italic-VariableFont_wdth,wght.ttf",
+      style: "italic",
+      weight: "100 900",
+    },
+  ],
+  variable: "--font-roboto",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -28,9 +35,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning className="h-full overflow-hidden">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} h-full overflow-hidden antialiased`}
-      >
+      <body className={`${roboto.variable} h-full overflow-hidden antialiased`}>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
           <div className="flex flex-col h-screen">
             <NavBar />

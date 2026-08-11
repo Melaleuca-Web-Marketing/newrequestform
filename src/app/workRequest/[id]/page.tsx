@@ -15,6 +15,7 @@ import { canAccessWorkRequest } from "@/lib/workRequestAccess";
 import { getWorkRequestActivities } from "@/lib/workRequestActivity";
 import { getRevisionSyncSummary } from "@/lib/workRequestRevisionSync";
 import { getCachedAdoRelatedItems } from "@/lib/adoRelatedItemsCache";
+import { getWorkRequestUpdateApprovalWarningDays } from "@/lib/workRequestUpdatePolicy";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -350,6 +351,7 @@ export default async function WorkRequestPage({ params }: PageProps) {
         activities,
         revisionSyncSummary,
         adoRelatedItems,
+        updateApprovalWarningDays: getWorkRequestUpdateApprovalWarningDays(),
       }}
     />
   );

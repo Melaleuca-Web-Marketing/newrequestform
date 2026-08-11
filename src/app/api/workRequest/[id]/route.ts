@@ -11,6 +11,7 @@ import {
   type WorkRequestContactInput,
 } from "@/lib/workRequestAccess";
 import { DEFAULT_WORK_REQUEST_DEPARTMENT } from "@/lib/workRequestMetadata";
+import { getWorkRequestUpdateApprovalWarningDays } from "@/lib/workRequestUpdatePolicy";
 
 type UpdateWorkRequestPayload = {
   title?: string | null;
@@ -99,7 +100,13 @@ export async function GET(
       return NextResponse.json({ message: "Not Found" }, { status: 404 });
     }
 
-    return NextResponse.json(serializeWorkRequest(workRequest), { status: 200 });
+    return NextResponse.json(
+      {
+        ...serializeWorkRequest(workRequest),
+        updateApprovalWarningDays: getWorkRequestUpdateApprovalWarningDays(),
+      },
+      { status: 200 }
+    );
   } catch (error) {
     console.error("Failed to fetch work request", error);
     return NextResponse.json(

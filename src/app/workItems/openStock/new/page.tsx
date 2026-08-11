@@ -33,6 +33,7 @@ function NewOpenStockContent() {
   const requestId = searchParams.get("requestId");
   const duplicateFrom = searchParams.get("duplicateFrom");
   const editId = searchParams.get("editId");
+  const lateUpdateAcknowledged = searchParams.get("lateUpdateAcknowledged") === "1";
   const sourceId = editId ?? duplicateFrom;
   const isEditMode = Boolean(editId);
   const router = useRouter();
@@ -43,11 +44,14 @@ function NewOpenStockContent() {
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [workRequestGoLiveDate, setWorkRequestGoLiveDate] = useState<string | null>(null);
+  const [updateApprovalWarningDays, setUpdateApprovalWarningDays] = useState(14);
+  const [workRequestMetadataLoading, setWorkRequestMetadataLoading] = useState(Boolean(requestId));
   const [sourceImport, setSourceImport] = useState<ImportPayload | null>(null);
   const [sourceStatus, setSourceStatus] = useState<string | null>(null);
   const [sourceLoading, setSourceLoading] = useState(Boolean(sourceId));
   const [sourceError, setSourceError] = useState<string | null>(null);
   const formRef = useRef<OpenStockSKUFormHandle>(null);
+  const formLoading = workRequestMetadataLoading || sourceLoading;
 
   useEffect(() => {
     document.documentElement.scrollTop = 0;
@@ -60,12 +64,18 @@ function NewOpenStockContent() {
 
     fetch(`/api/workRequest/${requestId}`)
       .then((response) => (response.ok ? response.json() : null))
-      .then((workRequest: { dueDate?: string | null } | null) => {
+      .then((workRequest: { dueDate?: string | null; updateApprovalWarningDays?: number } | null) => {
         if (cancelled) return;
         setWorkRequestGoLiveDate(workRequest?.dueDate?.slice(0, 10) ?? null);
+        if (typeof workRequest?.updateApprovalWarningDays === "number") {
+          setUpdateApprovalWarningDays(workRequest.updateApprovalWarningDays);
+        }
       })
       .catch(() => {
         if (!cancelled) setWorkRequestGoLiveDate(null);
+      })
+      .finally(() => {
+        if (!cancelled) setWorkRequestMetadataLoading(false);
       });
 
     return () => {
@@ -90,6 +100,10 @@ function NewOpenStockContent() {
         if (cancelled) return;
         setSourceImport(openStockToFormImport(source, { blankSku: !isEditMode }));
         setSourceStatus(source.status ?? null);
+        const sourceDueDate = source.workRequestItem?.workRequest?.dueDate;
+        if (sourceDueDate) {
+          setWorkRequestGoLiveDate(sourceDueDate.slice(0, 10));
+        }
       })
       .catch((error) => {
         if (cancelled) return;
@@ -200,20 +214,29 @@ function NewOpenStockContent() {
             <span>{sourceError}</span>
           </div>
         )}
-        <div className="min-w-0">
-          <OpenStockSKUForm
-            ref={formRef}
-            workRequestId={Number(requestId) || 0}
-            workRequestGoLiveDate={workRequestGoLiveDate}
-            initialImport={sourceImport}
-            initialImportIsDirty={!isEditMode}
-            editingOpenStockId={editId ? Number(editId) : null}
-            editingStatus={sourceStatus}
-            onPreviewChange={handlePreviewChange}
-            onFieldFocus={setFocusedField}
-            onDirtyChange={setFormDirty}
-          />
-        </div>
+        {formLoading ? (
+          <div className="mb-4 flex items-center gap-2 rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading request details...
+          </div>
+        ) : (
+          <div className="min-w-0">
+            <OpenStockSKUForm
+              ref={formRef}
+              workRequestId={Number(requestId) || 0}
+              workRequestGoLiveDate={workRequestGoLiveDate}
+              updateApprovalWarningDays={updateApprovalWarningDays}
+              lateUpdateWarningAcknowledged={lateUpdateAcknowledged}
+              initialImport={sourceImport}
+              initialImportIsDirty={!isEditMode}
+              editingOpenStockId={editId ? Number(editId) : null}
+              editingStatus={sourceStatus}
+              onPreviewChange={handlePreviewChange}
+              onFieldFocus={setFocusedField}
+              onDirtyChange={setFormDirty}
+            />
+          </div>
+        )}
       </div>
 
       {/* Right column — live preview */}
@@ -296,6 +319,11 @@ type OpenStockDuplicateSource = {
   content?: DuplicateCulture[];
   recommendedProducts?: { recommendedSku?: string | null }[];
   accessories?: { accessorySku?: string | null }[];
+  workRequestItem?: {
+    workRequest?: {
+      dueDate?: string | null;
+    } | null;
+  } | null;
 };
 
 function normalizeDuplicateCulture(culture: string) {

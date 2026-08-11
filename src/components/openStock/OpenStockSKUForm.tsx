@@ -71,6 +71,7 @@ import {
   isBefore,
   startOfDay,
 } from "date-fns";
+import { getUpdateApprovalWarning } from "@/lib/workRequestUpdatePolicy";
 
 /* ── Date string helpers ─────────────────────────────────────────────────────
    Dates are stored as "YYYY-MM-DD". Parse/format in local time — new Date("YYYY-MM-DD")
@@ -1042,6 +1043,8 @@ function MarketDetailBlock({
 type OpenStockFormParams = {
   workRequestId: number;
   workRequestGoLiveDate?: string | null;
+  updateApprovalWarningDays?: number;
+  lateUpdateWarningAcknowledged?: boolean;
   initialImport?: ImportPayload | null;
   initialImportIsDirty?: boolean;
   editingOpenStockId?: number | null;
@@ -1061,6 +1064,8 @@ export type OpenStockSKUFormHandle = {
 const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>(function OpenStockSKUForm({
   workRequestId,
   workRequestGoLiveDate,
+  updateApprovalWarningDays = 14,
+  lateUpdateWarningAcknowledged = false,
   initialImport,
   initialImportIsDirty = true,
   editingOpenStockId,
@@ -1126,6 +1131,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     | { kind: "discard" }
     | { kind: "duplicate"; data: OpenStockSKUFormData }
     | { kind: "qaErrors"; data: OpenStockSKUFormData; errorCount: number }
+    | { kind: "lateUpdate"; daysUntilDue: number; dueDate: Date; resolve: (confirmed: boolean) => void }
   >(null);
   const [qaResult, setQaResult] = useState<QaResult | null>(null);
   const [qaRunning, setQaRunning] = useState(false);
@@ -1134,6 +1140,39 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   const [prefilledUnsaved, setPrefilledUnsaved] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const initialImportAppliedRef = useRef(false);
+
+  const confirmLateUpdate = useCallback(() => {
+    if (!editingOpenStockId) return Promise.resolve(true);
+    if (lateUpdateWarningAcknowledged) return Promise.resolve(true);
+
+    const warning = getUpdateApprovalWarning(
+      workRequestGoLiveDate,
+      updateApprovalWarningDays
+    );
+
+    if (!warning) return Promise.resolve(true);
+
+    return new Promise<boolean>((resolve) => {
+      setConfirmDialog({
+        kind: "lateUpdate",
+        daysUntilDue: warning.daysUntilDue,
+        dueDate: warning.dueDate,
+        resolve,
+      });
+    });
+  }, [
+    editingOpenStockId,
+    lateUpdateWarningAcknowledged,
+    updateApprovalWarningDays,
+    workRequestGoLiveDate,
+  ]);
+
+  function resolveLateUpdateDialog(confirmed: boolean) {
+    setConfirmDialog((current) => {
+      if (current?.kind === "lateUpdate") current.resolve(confirmed);
+      return null;
+    });
+  }
 
   const watchedValues = useWatch({ control });
   useEffect(() => {
@@ -1310,6 +1349,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   }, [accessories, categorySuggestions, productFacetValues, recommendedProducts]);
 
   async function saveSku(data: OpenStockSKUFormData) {
+    if (!(await confirmLateUpdate())) return;
+
     const addAnother = addAnotherRef.current;
     setSubmitting(true);
     setSaveState("saving");
@@ -1380,6 +1421,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       return false;
     }
 
+    if (!(await confirmLateUpdate())) return false;
+
     setSubmitting(true);
     setSaveState("saving");
     setSaveMessage("Saving draft...");
@@ -1426,7 +1469,7 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
     } finally {
       setSubmitting(false);
     }
-  }, [accessories, buildUpdatePayload, categorySuggestions, editingOpenStockId, getValues, productFacetValues, recommendedProducts, router, setError, setFocus, workRequestId]);
+  }, [accessories, buildUpdatePayload, categorySuggestions, confirmLateUpdate, editingOpenStockId, getValues, productFacetValues, recommendedProducts, router, setError, setFocus, workRequestId]);
 
   useImperativeHandle(ref, () => ({ saveDraft }), [saveDraft]);
 
@@ -2561,7 +2604,13 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       <AlertDialog
         open={confirmDialog !== null}
         onOpenChange={(open) => {
-          if (!open) setConfirmDialog(null);
+          if (!open) {
+            if (confirmDialog?.kind === "lateUpdate") {
+              resolveLateUpdateDialog(false);
+            } else {
+              setConfirmDialog(null);
+            }
+          }
         }}
       >
         <AlertDialogContent>
@@ -2569,6 +2618,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             <AlertDialogTitle>
               {confirmDialog?.kind === "discard"
                 ? "Discard unsaved changes?"
+                : confirmDialog?.kind === "lateUpdate"
+                ? "Update may need Program Management approval"
                 : confirmDialog?.kind === "qaErrors"
                 ? `${confirmDialog.errorCount} quality ${confirmDialog.errorCount === 1 ? "issue" : "issues"} found`
                 : "SKU already on this request"}
@@ -2576,6 +2627,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             <AlertDialogDescription>
               {confirmDialog?.kind === "discard"
                 ? "This SKU has unsaved changes. If you leave now, they will be lost."
+                : confirmDialog?.kind === "lateUpdate"
+                ? `This request is within ${updateApprovalWarningDays} days of its go-live date (${format(confirmDialog.dueDate, "MMM d, yyyy")}). Updates this close to go live may need approval from Program Management before they can be worked.`
                 : confirmDialog?.kind === "qaErrors"
                 ? `This SKU has ${confirmDialog.errorCount} error-level QA ${confirmDialog.errorCount === 1 ? "finding" : "findings"}. Save anyway?`
                 : confirmDialog?.kind === "duplicate"
@@ -2584,7 +2637,11 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>
+            <AlertDialogCancel
+              onClick={() => {
+                if (confirmDialog?.kind === "lateUpdate") resolveLateUpdateDialog(false);
+              }}
+            >
               {confirmDialog?.kind === "discard"
                 ? "Keep editing"
                 : confirmDialog?.kind === "qaErrors"
@@ -2594,7 +2651,11 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
             <AlertDialogAction
               onClick={() => {
                 const dialog = confirmDialog;
-                setConfirmDialog(null);
+                if (dialog?.kind === "lateUpdate") {
+                  resolveLateUpdateDialog(true);
+                } else {
+                  setConfirmDialog(null);
+                }
                 if (dialog?.kind === "discard") {
                   router.push(`/workRequest/${workRequestId}`);
                 } else if (dialog?.kind === "duplicate" || dialog?.kind === "qaErrors") {
@@ -2602,7 +2663,11 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
                 }
               }}
             >
-              {confirmDialog?.kind === "discard" ? "Discard changes" : "Save anyway"}
+              {confirmDialog?.kind === "discard"
+                ? "Discard changes"
+                : confirmDialog?.kind === "lateUpdate"
+                ? "Continue with update"
+                : "Save anyway"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

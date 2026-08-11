@@ -50,6 +50,41 @@ To run on port 3001:
 npm run dev:3001
 ```
 
+## Production Deploy
+
+Production uses PostgreSQL, while the checked-in Prisma migration history was
+created for SQLite. Use the PostgreSQL generated schema and `db push` for
+production deploys; do not run `prisma migrate deploy` on prod.
+
+On the production server:
+
+```bash
+cd /home/brand/apps/newrequestform
+git pull origin master
+npm install
+npm run prisma:generate:postgres
+npm run prisma:db-push:postgres
+npm run build
+npm run deploy:pm2:xvfb
+```
+
+Production environment must include:
+
+```env
+PRISMA_DB_PROVIDER=postgresql
+DATABASE_URL=postgresql://...
+```
+
+Optional work request update policy:
+
+```env
+WORK_REQUEST_UPDATE_APPROVAL_WARNING_DAYS=14
+```
+
+When a requester saves a new version within this many days of the go-live date,
+the app warns that Program Management approval may be needed. If unset or
+invalid, the app defaults to 14 days.
+
 ### Live SKU Import
 
 The SKU Request Form can import current production PDP content from a logged-in Melaleuca browser session. This imports product-owned content such as name, descriptions, stamp, unit of measure, and hero image; pricing is intentionally excluded. Credential-based import runs in one disposable server-side Playwright session: open a visible Chromium window, sign in, scrape the SKU, then close the browser.

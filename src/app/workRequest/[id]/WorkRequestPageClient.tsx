@@ -13,6 +13,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   Popover,
   PopoverAnchor,
   PopoverContent,
@@ -107,6 +117,7 @@ import {
   WORK_REQUEST_CHANNELS,
 } from "@/lib/workRequestMetadata";
 import { WORK_ITEM_REQUEST_CATEGORIES } from "@/lib/workItemRequestTypes";
+import { getUpdateApprovalWarning } from "@/lib/workRequestUpdatePolicy";
 
 // ── Request type registry ─────────────────────────────────────────
 
@@ -479,6 +490,8 @@ type RevisionEntityType =
   | "general-web-request"
   | "pdp-request";
 
+type ConfirmLateUpdate = () => Promise<boolean>;
+
 type WorkItemRevisionData = {
   id: number;
   entityType: RevisionEntityType;
@@ -585,6 +598,7 @@ export type WorkRequestPageInitialData = {
   activities: ActivityData[];
   revisionSyncSummary: RevisionSyncSummary;
   adoRelatedItems: AdoRelatedItemsResult | null;
+  updateApprovalWarningDays: number;
 };
 
 const SUBMISSION_STATUS_LABELS: Record<WorkRequestSubmissionStatus, string> = {
@@ -682,6 +696,12 @@ export default function WorkRequestPageClient({
     initialData.adoRelatedItems
   );
   const [adoRelatedItemsError, setAdoRelatedItemsError] = useState<string | null>(null);
+  const [lateUpdateWarning, setLateUpdateWarning] = useState<{
+    open: boolean;
+    daysUntilDue: number;
+    dueDate: Date;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
   const [editingRequestDetails, setEditingRequestDetails] = useState(false);
   const [requestDetailsExpanded, setRequestDetailsExpanded] = useState(false);
   const [leftRailOpen, setLeftRailOpen] = useState<boolean | null>(null);
@@ -762,6 +782,31 @@ export default function WorkRequestPageClient({
       })
       .catch(() => undefined);
   }, [id]);
+
+  const confirmLateUpdate = useCallback<ConfirmLateUpdate>(() => {
+    const warning = getUpdateApprovalWarning(
+      data.dueDate,
+      initialData.updateApprovalWarningDays
+    );
+
+    if (!warning) return Promise.resolve(true);
+
+    return new Promise<boolean>((resolve) => {
+      setLateUpdateWarning({
+        open: true,
+        daysUntilDue: warning.daysUntilDue,
+        dueDate: warning.dueDate,
+        resolve,
+      });
+    });
+  }, [data.dueDate, initialData.updateApprovalWarningDays]);
+
+  function resolveLateUpdateWarning(confirmed: boolean) {
+    setLateUpdateWarning((current) => {
+      current?.resolve(confirmed);
+      return null;
+    });
+  }
 
   const handleWorkItemUpdated = useCallback(() => {
     refetchWorkItems();
@@ -1273,6 +1318,8 @@ export default function WorkRequestPageClient({
   }
 
   async function saveRequestDetails() {
+    if (!(await confirmLateUpdate())) return;
+
     setSavingRequestDetails(true);
     try {
       const response = await fetch(`/api/workRequest/${id}`, {
@@ -1609,6 +1656,7 @@ export default function WorkRequestPageClient({
                     canManageStatuses={canManageStatuses}
                     getStatusRecord={getWorkItemStatusRecord}
                     onStatusChange={updateWorkItemLifecycleStatus}
+                    confirmLateUpdate={confirmLateUpdate}
                   />
                 </WorkItemSection>
               )}
@@ -1626,6 +1674,7 @@ export default function WorkRequestPageClient({
                       adoUpdatesEnabled={adoUpdatesEnabled}
                       entityType="coupon-promo-workbook"
                       kindLabel="Coupon / Promo"
+                      confirmLateUpdate={confirmLateUpdate}
                     />
                   )}
                   {coupons.length > 0 && (
@@ -1638,6 +1687,7 @@ export default function WorkRequestPageClient({
                         requestId={id}
                         onUpdated={handleWorkItemUpdated}
                         adoUpdatesEnabled={adoUpdatesEnabled}
+                        confirmLateUpdate={confirmLateUpdate}
                       />
                     </div>
                   )}
@@ -1652,6 +1702,7 @@ export default function WorkRequestPageClient({
                     adoUpdatesEnabled={adoUpdatesEnabled}
                     entityType="upload-promo"
                     kindLabel="Incremental Promo"
+                    confirmLateUpdate={confirmLateUpdate}
                   />
                 </WorkItemSection>
               )}
@@ -1662,6 +1713,7 @@ export default function WorkRequestPageClient({
                     requestId={id}
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
+                    confirmLateUpdate={confirmLateUpdate}
                   />
                 </WorkItemSection>
               )}
@@ -1672,6 +1724,7 @@ export default function WorkRequestPageClient({
                     requestId={id}
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
+                    confirmLateUpdate={confirmLateUpdate}
                   />
                 </WorkItemSection>
               )}
@@ -1682,6 +1735,7 @@ export default function WorkRequestPageClient({
                     requestId={id}
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
+                    confirmLateUpdate={confirmLateUpdate}
                   />
                 </WorkItemSection>
               )}
@@ -1692,6 +1746,7 @@ export default function WorkRequestPageClient({
                     requestId={id}
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
+                    confirmLateUpdate={confirmLateUpdate}
                   />
                 </WorkItemSection>
               )}
@@ -1702,6 +1757,7 @@ export default function WorkRequestPageClient({
                     requestId={id}
                     onUpdated={handleWorkItemUpdated}
                     adoUpdatesEnabled={adoUpdatesEnabled}
+                    confirmLateUpdate={confirmLateUpdate}
                   />
                 </WorkItemSection>
               )}
@@ -1791,6 +1847,35 @@ export default function WorkRequestPageClient({
           </div>
         </aside>
       </div>
+      <AlertDialog
+        open={lateUpdateWarning?.open ?? false}
+        onOpenChange={(open) => {
+          if (!open) resolveLateUpdateWarning(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Update may need Program Management approval</AlertDialogTitle>
+            <AlertDialogDescription>
+              This request is within {initialData.updateApprovalWarningDays} days of its go-live
+              date
+              {lateUpdateWarning
+                ? ` (${formatDate(lateUpdateWarning.dueDate.toISOString())}).`
+                : "."}{" "}
+              Updates this close to go live may need approval from Program Management before
+              they can be worked.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => resolveLateUpdateWarning(false)}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction onClick={() => resolveLateUpdateWarning(true)}>
+              Continue with update
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {requestDetailsExpanded && (
         <div
           className="fixed inset-0 z-50 bg-black/35 px-4 py-6 sm:px-6"
@@ -3140,7 +3225,7 @@ function EditActions({
   saving: boolean;
   label?: string;
   emphasis?: boolean;
-  onEdit: () => void;
+  onEdit: () => void | Promise<void>;
   onCancel: () => void;
 }) {
   if (editing) {
@@ -3682,6 +3767,7 @@ function OpenStockEditList({
   canManageStatuses,
   getStatusRecord,
   onStatusChange,
+  confirmLateUpdate,
 }: {
   items: OpenStockDTO[];
   requestId: string;
@@ -3695,6 +3781,7 @@ function OpenStockEditList({
     status: WorkItemLifecycleStatus;
     reason?: string;
   }) => void;
+  confirmLateUpdate: ConfirmLateUpdate;
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
@@ -3723,45 +3810,6 @@ function OpenStockEditList({
     content: [],
     changeReason: "",
   });
-
-  function startEdit(item: OpenStockDTO) {
-    setEditingId(item.id);
-    setForm({
-      sku: item.sku,
-      notes: item.notes ?? "",
-      stamp: item.stamp ?? "",
-      offSaleMessage: item.offSaleMessage ?? "",
-      isPdpRequested: item.isPdpRequested ?? false,
-      pdpWorkRequest: item.pdpWorkRequest ?? "",
-      recommendedProducts: item.recommendedProducts.map((entry) => entry.recommendedSku).join(", "),
-      accessories: item.accessories.map((entry) => entry.accessorySku).join(", "),
-      categorySuggestions: item.categorySuggestions ?? "",
-      dietaryNeedFacets: item.dietaryNeedFacets ?? "",
-      imageSkusUS: item.imageSkusUS ?? "",
-      imageHeroPathUS: item.imageHeroPathUS ?? "",
-      imageGlamourPathsUS: item.imageGlamourPathsUS ?? "",
-      imageSkusCA: item.imageSkusCA ?? "",
-      imageHeroPathCA: item.imageHeroPathCA ?? "",
-      imageGlamourPathsCA: item.imageGlamourPathsCA ?? "",
-      labelInfoUS: item.labelInfoUS ?? "",
-      labelPackagingPathUS: item.labelPackagingPathUS ?? "",
-      labelPackagingPathCA: item.labelPackagingPathCA ?? "",
-      content: item.content.length
-        ? item.content.map((content) => ({
-            culture: content.culture,
-            productName: content.productName ?? "",
-            shortDescription: content.shortDescription ?? "",
-            longDescription: content.longDescription ?? "",
-            savingsAmount: content.savingsAmount ?? "",
-            onSaleDate: toDateInputValue(content.onSaleDate),
-            offSaleDate: toDateInputValue(content.offSaleDate),
-            unitOfMeasureTitle: content.unitOfMeasureTitle ?? "",
-            unitOfMeasureValue: content.unitOfMeasureValue ?? "",
-          }))
-        : [createOpenStockCultureForm("enUS")],
-      changeReason: "",
-    });
-  }
 
   function toggleExpanded(itemId: number) {
     setExpandedSkuIds((current) => {
@@ -3809,6 +3857,8 @@ function OpenStockEditList({
   }
 
   async function save(item: OpenStockDTO) {
+    if (!(await confirmLateUpdate())) return;
+
     setSavingId(item.id);
     try {
       const response = await fetch(`/api/workRequest/${requestId}/openStock/${item.id}`, {
@@ -3858,6 +3908,15 @@ function OpenStockEditList({
     } finally {
       setSavingId(null);
     }
+  }
+
+  async function openFullSkuEditor(item: OpenStockDTO) {
+    const acknowledged = await confirmLateUpdate();
+    if (!acknowledged) return;
+
+    window.location.href =
+      `/workItems/openStock/new?requestId=${requestId}&editId=${item.id}` +
+      "&lateUpdateAcknowledged=1";
   }
 
   return (
@@ -3982,10 +4041,7 @@ function OpenStockEditList({
                           saving={saving}
                           emphasis
                           label={item.status === "DRAFT" ? "Finish draft" : "New version"}
-                          onEdit={() => {
-                            startEdit(item);
-                            window.location.href = `/workItems/openStock/new?requestId=${requestId}&editId=${item.id}`;
-                          }}
+                          onEdit={() => openFullSkuEditor(item)}
                           onCancel={() => setEditingId(null)}
                         />
                       </div>
@@ -4442,11 +4498,6 @@ function createOpenStockCultureForm(culture: string): OpenStockVersionCultureFor
   };
 }
 
-function toDateInputValue(value: string | null | undefined) {
-  if (!value) return "";
-  return value.slice(0, 10);
-}
-
 function OpenStockSummaryCell({
   label,
   value,
@@ -4501,11 +4552,13 @@ function CouponsTable({
   requestId,
   onUpdated,
   adoUpdatesEnabled,
+  confirmLateUpdate,
 }: {
   coupons: CouponData[];
   requestId: string;
   onUpdated: () => void;
   adoUpdatesEnabled: boolean;
+  confirmLateUpdate: ConfirmLateUpdate;
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
@@ -4518,6 +4571,8 @@ function CouponsTable({
   }
 
   async function save(coupon: CouponData) {
+    if (!(await confirmLateUpdate())) return;
+
     setSavingId(coupon.id);
     try {
       const response = await fetch(`/api/workRequest/${requestId}/coupons/${coupon.id}`, {
@@ -4645,6 +4700,7 @@ function WorkbookUploadsTable({
   adoUpdatesEnabled,
   entityType,
   kindLabel,
+  confirmLateUpdate,
 }: {
   uploads: PromoUpload[];
   requestId: string;
@@ -4652,6 +4708,7 @@ function WorkbookUploadsTable({
   adoUpdatesEnabled: boolean;
   entityType: Extract<RevisionEntityType, "upload-promo" | "coupon-promo-workbook">;
   kindLabel: string;
+  confirmLateUpdate: ConfirmLateUpdate;
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
@@ -4674,6 +4731,8 @@ function WorkbookUploadsTable({
   }
 
   async function save(upload: PromoUpload) {
+    if (!(await confirmLateUpdate())) return;
+
     setSavingId(upload.id);
     try {
       const body = new FormData();
@@ -4889,11 +4948,13 @@ function EmailRequestCard({
   requestId,
   onUpdated,
   adoUpdatesEnabled,
+  confirmLateUpdate,
 }: {
   email: EmailRequestData;
   requestId: string;
   onUpdated: () => void;
   adoUpdatesEnabled: boolean;
+  confirmLateUpdate: ConfirmLateUpdate;
 }) {
   const [editing, setEditing] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -4934,6 +4995,8 @@ function EmailRequestCard({
   }
 
   async function save() {
+    if (!(await confirmLateUpdate())) return;
+
     setSaving(true);
     try {
       const body = new FormData();
@@ -5243,11 +5306,13 @@ function SmsNotificationCard({
   requestId,
   onUpdated,
   adoUpdatesEnabled,
+  confirmLateUpdate,
 }: {
   sms: SmsNotificationData;
   requestId: string;
   onUpdated: () => void;
   adoUpdatesEnabled: boolean;
+  confirmLateUpdate: ConfirmLateUpdate;
 }) {
   const [editing, setEditing] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -5324,6 +5389,8 @@ function SmsNotificationCard({
       toast.error(`${MARKET_LABELS[overLimitVariant.market] ?? overLimitVariant.market} body copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
       return;
     }
+
+    if (!(await confirmLateUpdate())) return;
 
     setSaving(true);
     try {
@@ -5655,11 +5722,13 @@ function WhatsappRequestCard({
   requestId,
   onUpdated,
   adoUpdatesEnabled,
+  confirmLateUpdate,
 }: {
   whatsapp: WhatsappRequestData;
   requestId: string;
   onUpdated: () => void;
   adoUpdatesEnabled: boolean;
+  confirmLateUpdate: ConfirmLateUpdate;
 }) {
   const [editing, setEditing] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -5724,6 +5793,8 @@ function WhatsappRequestCard({
       toast.error("Body copy is required.");
       return;
     }
+
+    if (!(await confirmLateUpdate())) return;
 
     setSaving(true);
     try {
@@ -6016,11 +6087,13 @@ function GeneralWebRequestsList({
   requestId,
   onUpdated,
   adoUpdatesEnabled,
+  confirmLateUpdate,
 }: {
   items: GeneralWebRequestData[];
   requestId: string;
   onUpdated: () => void;
   adoUpdatesEnabled: boolean;
+  confirmLateUpdate: ConfirmLateUpdate;
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
@@ -6046,6 +6119,8 @@ function GeneralWebRequestsList({
   }
 
   async function save(item: GeneralWebRequestData) {
+    if (!(await confirmLateUpdate())) return;
+
     setSavingId(item.id);
     try {
       const body = new FormData();
@@ -6281,11 +6356,13 @@ function PdpRequestsList({
   requestId,
   onUpdated,
   adoUpdatesEnabled,
+  confirmLateUpdate,
 }: {
   items: PdpRequestData[];
   requestId: string;
   onUpdated: () => void;
   adoUpdatesEnabled: boolean;
+  confirmLateUpdate: ConfirmLateUpdate;
 }) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [versionPanelId, setVersionPanelId] = useState<number | null>(null);
@@ -6329,6 +6406,8 @@ function PdpRequestsList({
   }
 
   async function save(item: PdpRequestData) {
+    if (!(await confirmLateUpdate())) return;
+
     setSavingId(item.id);
     try {
       const body = new FormData();

@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import ExcelJS from "exceljs";
 import { readDocxStructure, type DocxStructure } from "./docx";
+import { AI_SCHEMA_ID, extractJson, looksLikeJson } from "./aiImport";
 import { marketFromHeading } from "./skuModel";
 
 export { readDocxStructure };
@@ -13,15 +14,18 @@ export type { DocxStructure };
  * market, or the language, so the same template is recognised for US, Canada, Mexico or the EU.
  */
 
-export type FormatId = "EU_SKU_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "TRANSLATION_WORD" | "UNKNOWN";
+export type FormatId = "EU_SKU_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
 export const FORMAT_LABEL: Record<FormatId, string> = {
   EU_SKU_XLSX: "EU SKU Request Form (Excel)",
   SKU_WORD_PARAGRAPHS: "SKU Request Form (Word, paragraph style)",
   SKU_WORD_TABLE: "SKU Request Form (Word table)",
+  SKU_JSON: "AI-extracted SKU request (JSON)",
   TRANSLATION_WORD: "translation hand-off",
   UNKNOWN: "unknown format",
 };
-export type ContainerKind = "xlsx" | "docx" | "legacy-office" | "unknown";
+/** Formats recognised by scoring labels and layout; JSON import files are recognised by their own marker instead. */
+type StructuralFormat = Exclude<FormatId, "UNKNOWN" | "SKU_JSON">;
+export type ContainerKind = "xlsx" | "docx" | "json" | "legacy-office" | "unknown";
 
 export interface Detection {
   container: ContainerKind;
@@ -64,7 +68,7 @@ function firstColumn(table: string[][] | undefined) {
   return (table ?? []).map((row) => norm(row[0] ?? ""));
 }
 
-function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): Record<Exclude<FormatId, "UNKNOWN">, Signal[]> {
+function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): Record<StructuralFormat, Signal[]> {
   const paragraphs = docx?.paragraphs ?? [];
   // Some templates put headings in table cells, so text signals look at both.
   const anyText = [...paragraphs, ...(docx?.tables.flat(2) ?? [])];
@@ -117,7 +121,7 @@ function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): R
 
 function score(docx: DocxStructure | null, xlsx: XlsxStructure | null) {
   const all = fingerprints(docx, xlsx);
-  return (Object.keys(all) as Exclude<FormatId, "UNKNOWN">[]).map((format) => {
+  return (Object.keys(all) as StructuralFormat[]).map((format) => {
     const signals = all[format];
     const matched = signals.filter((s) => s.test());
     const total = signals.reduce((sum, s) => sum + s.weight, 0);
@@ -144,11 +148,37 @@ export function detectFromStructure(input: { docx?: DocxStructure; xlsx?: XlsxSt
   return detection;
 }
 
+/**
+ * JSON text goes to the AI import profile. Its marker ("schema": "sku-request/1") gives full confidence; JSON without it,
+ * or JSON that does not parse, is still routed there so the person gets a precise error instead of "unknown format".
+ */
+function detectJson(text: string): Detection {
+  const evidence = ["JSON text"];
+  let confidence = 0.6;
+  try {
+    const data = extractJson(text) as { schema?: unknown; requests?: unknown } | unknown[];
+    const object = Array.isArray(data) ? { requests: data, schema: undefined } : data;
+    if (object.schema === AI_SCHEMA_ID) {
+      evidence.push(`"schema": "${AI_SCHEMA_ID}"`);
+      confidence = 1;
+    }
+    if (Array.isArray(object.requests)) evidence.push('"requests" list');
+  } catch {
+    evidence.push("could not be read as JSON");
+  }
+  return { container: "json", format: "SKU_JSON", confidence, ambiguous: false, evidence, markets: [], alternatives: [] };
+}
+
 /** Identify a file's container from its bytes, then score it against every known template. */
 export async function detectFormat(data: Buffer | ArrayBuffer): Promise<Detection> {
   const bytes = Buffer.from(data as ArrayBuffer);
   if (bytes.length >= 4 && bytes.readUInt32BE(0) === 0xd0cf11e0) {
     return { container: "legacy-office", format: "UNKNOWN", confidence: 0, ambiguous: false, evidence: [], markets: [], alternatives: [], reason: "Old .doc/.xls files are not supported. Save as .docx or .xlsx." };
+  }
+  // Word and Excel files are zip archives ("PK"); anything else that looks like JSON is an AI import file.
+  if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) {
+    const asText = bytes.toString("utf8");
+    if (looksLikeJson(asText)) return detectJson(asText);
   }
   let zip: JSZip;
   try {

@@ -6,6 +6,7 @@ import { FolderOpen, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { StageOutcome } from "@/lib/import/stage.server";
+import AiPromptPanel from "./AiPromptPanel";
 
 type Picked = { file: File; folder: string };
 
@@ -34,7 +35,7 @@ export default function ImportUploadDialog({ profiles, onClose, onUploaded }: {
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   function pick(list: FileList | null) {
-    const files = Array.from(list ?? []).filter((f) => /\.(xlsx|docx)$/i.test(f.name) && !f.name.startsWith("~$"));
+    const files = Array.from(list ?? []).filter((f) => /\.(xlsx|docx|json|txt)$/i.test(f.name) && !f.name.startsWith("~$"));
     setPicked(files.map((file) => ({ file, folder: folderOf(file) })));
     setFailed([]);
   }
@@ -86,15 +87,15 @@ export default function ImportUploadDialog({ profiles, onClose, onUploaded }: {
         <div className="space-y-5 p-5">
           <div className="space-y-2">
             <div className="flex flex-wrap gap-2">
-              <label className="inline-flex"><input type="file" className="peer sr-only" accept=".xlsx,.docx" multiple disabled={busy} onChange={(e) => pick(e.target.files)} />
+              <label className="inline-flex"><input type="file" className="peer sr-only" accept=".xlsx,.docx,.json,.txt" multiple disabled={busy} onChange={(e) => pick(e.target.files)} />
                 <span className={pickerClass}><Upload className="h-4 w-4" />Choose files</span></label>
               <label className="inline-flex"><input type="file" className="peer sr-only" disabled={busy} ref={(el) => { if (el) el.setAttribute("webkitdirectory", ""); }} onChange={(e) => pick(e.target.files)} />
                 <span className={pickerClass}><FolderOpen className="h-4 w-4" />Choose a folder</span></label>
             </div>
             <p className="text-sm text-muted-foreground" aria-live="polite">
               {picked.length
-                ? `${picked.length} workbook${picked.length === 1 ? "" : "s"} selected${folders.length ? ` · ${folders.join(", ")}` : ""}`
-                : "Excel workbooks and Word documents; each file's format is detected automatically. Choosing a folder keeps its subfolders (UK, EU, All Markets...)."}
+                ? `${picked.length} file${picked.length === 1 ? "" : "s"} selected${folders.length ? ` · ${folders.join(", ")}` : ""}`
+                : "Excel workbooks, Word documents, or AI-extracted JSON; each file's format is detected automatically. Choosing a folder keeps its subfolders (UK, EU, All Markets...)."}
             </p>
           </div>
 
@@ -112,6 +113,8 @@ export default function ImportUploadDialog({ profiles, onClose, onUploaded }: {
             )}
           </div>
           <p className="-mt-2 text-xs text-muted-foreground">Leave the sprint blank to use the most common month before go-live. A SKU imported again in the same sprint becomes a new version.</p>
+
+          <AiPromptPanel />
 
           {failed.length > 0 && (
             <div role="alert" className="space-y-1 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">

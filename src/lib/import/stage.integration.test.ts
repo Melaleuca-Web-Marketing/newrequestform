@@ -124,6 +124,22 @@ test("staging versions repeat requests per sprint, skips identical re-uploads, a
     const failedNotes = mixedFormats.outcomes[2];
     assert.ok(failedNotes.status === "failed" && /known request template/.test(failedNotes.error));
 
+    // An AI-extracted JSON file stages beside real documents, and a broken one is refused with a precise reason.
+    const aiFile = JSON.stringify({ schema: "sku-request/1", sourceDocument: "odd.docx", requests: [{ sku: "558", onSaleDate: "11/1/2026", copy: [{ cultures: ["enUS"], productName: "Odd Soap", shortDescription: "s", longDescriptionHtml: "<p>l</p>" }] }] });
+    const withAi = await stageImportFiles(
+      [
+        { fileName: "odd.json", data: Buffer.from("```json\n" + aiFile + "\n```") },
+        { fileName: "broken.json", data: Buffer.from('{"schema": "sku-request/1", "requests": [{"sku": "1"') },
+      ],
+      { ...options, profile: "AUTO", sprintMonth: "2027-02" }
+    );
+    assert.deepEqual(withAi.outcomes.map((o) => o.status), ["staged", "failed"]);
+    const aiRow = (await getBatchRows(withAi.batchId))![0];
+    assert.deepEqual([aiRow.entityKey, aiRow.markets], ["558", ["US"]]);
+    assert.ok(aiRow.issues.some((i) => i.field === "ai" && /Extracted by an AI assistant/.test(i.message)));
+    const brokenAi = withAi.outcomes[1];
+    assert.ok(brokenAi.status === "failed" && /cut off/.test(brokenAi.error));
+
     // The same SKU arriving in two different formats is caught like any other duplicate.
     const crossFormat = await stageImportFiles(
       [

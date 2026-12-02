@@ -1,4 +1,5 @@
 import type { Workbook } from "exceljs";
+import { AI_FORMAT_ID, parseAiSkuJson } from "./aiImport";
 import type { FormatId } from "./detect";
 import { crossCheck, parseEuSkuWorkbook } from "./euSkuRequest";
 import { EU_FORMAT_ID, toSkuRequest } from "./euToSku";
@@ -29,7 +30,7 @@ export interface BatchEntry<T = unknown> {
 }
 
 /** A file's content, opened for its container type. */
-export type ImportSource = { kind: "xlsx"; workbook: Workbook } | { kind: "docx"; documentXml: string };
+export type ImportSource = { kind: "xlsx"; workbook: Workbook } | { kind: "docx"; documentXml: string } | { kind: "json"; text: string };
 
 /** Pass as the profile to detect each file's format automatically. */
 export const AUTO_PROFILE = "AUTO";
@@ -126,8 +127,26 @@ const wordParagraphForm: ImportProfile<SkuRequest> = {
   analyzeBatch: skuBatchAnalysis,
 };
 
+const aiJsonForm: ImportProfile<SkuRequest> = {
+  id: AI_FORMAT_ID,
+  label: "AI-extracted SKU request (JSON)",
+  entityType: "SKU",
+  format: "SKU_JSON",
+  kinds: ["json"],
+  parse(source) {
+    if (source.kind !== "json") throw new Error("The AI import is a JSON file.");
+    // One request per SKU in the file. Held to the same shared rules as every other format, with the lenient options the
+    // Word forms use: savings and off-sale messaging are not required, and the image section is not checked for the SKU.
+    return parseAiSkuJson(source.text).map(({ request, issues }) =>
+      skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, offSaleRequired: false, imageReferenceCheck: false })])
+    );
+  },
+  describeChanges: describeSkuChanges,
+  analyzeBatch: skuBatchAnalysis,
+};
+
 // Profiles differ in their data type; callers only see the erased interface.
-export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm] as unknown as ImportProfile[];
+export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm, aiJsonForm] as unknown as ImportProfile[];
 
 export function getImportProfile(id: string): ImportProfile | undefined {
   return IMPORT_PROFILES.find((profile) => profile.id === id);

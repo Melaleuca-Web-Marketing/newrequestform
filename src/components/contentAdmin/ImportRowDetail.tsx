@@ -165,6 +165,11 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
 
         {detail && p && tab === "review" && (
           <>
+            {p.aiExtracted && (
+              <p role="status" className="mx-5 mt-5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-100">
+                Extracted by an AI assistant{p.aiExtracted.sourceDocument ? <> from <strong>{p.aiExtracted.sourceDocument}</strong></> : ""}, not read by a template. Check each field against the original document before accepting.
+              </p>
+            )}
             {(changedAfterAccepted || !row.current) && (
               <div className="space-y-2 px-5 pt-5">
                 {changedAfterAccepted && (

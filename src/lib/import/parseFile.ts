@@ -13,6 +13,11 @@ async function openSource(data: Buffer, kind: Detection["container"]): Promise<I
     await workbook.xlsx.load(data as unknown as ArrayBuffer);
     return { kind: "xlsx", workbook };
   }
+  if (kind === "json") {
+    const text = data.toString("utf8");
+    if (text.length > 5_000_000) throw new Error("This file is too large to import.");
+    return { kind: "json", text };
+  }
   if (kind === "docx") {
     const document = (await JSZip.loadAsync(data)).file("word/document.xml");
     if (!document) return null;

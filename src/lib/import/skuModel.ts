@@ -26,6 +26,7 @@ export const MARKET_INFO: Record<MarketCode, { label: string; currency: string; 
   PL: { label: "Poland", currency: "PLN", cultures: ["plPL"] },
 };
 export const marketOfCulture = (culture: Culture): MarketCode => MARKET_ORDER.find((m) => MARKET_INFO[m].cultures.includes(culture))!;
+export const ALL_CULTURES: Culture[] = MARKET_ORDER.flatMap((m) => MARKET_INFO[m].cultures);
 /** The market a table column heading names ("United States", "Canada", "Mexico"), or null. */
 const HEADINGS: [RegExp, MarketCode][] = [
   [/^(united states|usa?)$/i, "US"],
@@ -105,6 +106,8 @@ export interface SkuRequest {
   images: { note: string; /** The label to feature, when the request describes one. */ labelNote?: string };
   /** Search key words, when the request lists them. */
   keywords?: string[];
+  /** Set when an AI assistant, not a parser, read the source document into this request, so a person should check it. */
+  aiExtracted?: { sourceDocument: string };
   offSale: OffSale | null;
   comments: string[];
   /** Cell colours the requester used, keyed by field (e.g. "savings", "productName.nlNL"). */

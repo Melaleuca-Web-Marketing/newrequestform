@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { sanitizeRichTextHtml } from "@/lib/richText";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
 import { MARKET_INFO, SHORT_DESCRIPTION_GUIDELINE, isProvisionalKey, type ParseIssue, type SkuRequest } from "@/lib/import/skuModel";
+import { INCREMENTAL_ENTITY, type IncrementalCulture, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import type { ImportRowSummary } from "@/lib/import/stage.server";
 import StatusDot from "./StatusDot";
 
@@ -14,7 +15,7 @@ type RowDetail = {
   id: number;
   status: string;
   updatedAt: string;
-  parsed: SkuRequest;
+  parsed: SkuRequest | IncrementalRequest;
   issues: ParseIssue[];
   changes: string[];
 };
@@ -37,6 +38,65 @@ function Row({ label, children }: { label: React.ReactNode; children: React.Reac
   );
 }
 
+const INCREMENTAL_ROWS: { culture: IncrementalCulture; market: "US" | "CA"; label: string }[] = [
+  { culture: "enUS", market: "US", label: "US English" },
+  { culture: "esUS", market: "US", label: "US Spanish" },
+  { culture: "enCA", market: "CA", label: "Canada English" },
+  { culture: "frCA", market: "CA", label: "Canada French" },
+];
+const dollars = (value: number | null) => (value === null ? "—" : `$${value.toFixed(2)}`);
+
+/** What the review shows for a US/CA Incremental: the title customers see in each language, the savings, and the reference fields. */
+function IncrementalBody({ request, row }: { request: IncrementalRequest; row: ImportRowSummary }) {
+  const list = (values: string[]) => (values.length ? values.join(", ") : "—");
+  return (
+    <>
+      {request.cancelled && (
+        <p role="status" className="mx-5 mt-5 rounded-lg border border-slate-300 bg-slate-100 p-3 text-sm dark:border-slate-700 dark:bg-slate-900">
+          <strong>Cancelled for this month.</strong> This incremental was struck through in the request workbook, so there is nothing to build. It is kept here so the cancellation stays visible.
+        </p>
+      )}
+      <Group title="Titles" aside={<span className="text-xs text-muted-foreground">Shown to customers in the cart</span>}>
+        <dl className="divide-y">
+          {INCREMENTAL_ROWS.map(({ culture, market, label }) => (
+            <Row key={culture} label={label}>
+              {!request.markets.includes(market)
+                ? <span className="text-muted-foreground">Not offered in {MARKET_INFO[market].label}</span>
+                : request.titles[culture] || <span className="text-red-700 dark:text-red-300">Missing</span>}
+            </Row>
+          ))}
+        </dl>
+      </Group>
+      <Group title="Savings" aside={<span className="text-xs text-muted-foreground">Incrementals have no savings field; the amount is in the title</span>}>
+        <table className="w-full text-sm">
+          <thead className="text-xs text-muted-foreground"><tr><th className="py-1 text-left font-medium">Market</th><th className="py-1 text-right font-medium">PC savings column</th><th className="py-1 text-right font-medium">Stated in title</th></tr></thead>
+          <tbody className="divide-y">
+            {request.markets.map((m) => (
+              <tr key={m}>
+                <td className="py-2">{MARKET_INFO[m].label} <span className="text-xs text-muted-foreground">{MARKET_INFO[m].currency}</span></td>
+                <td className="py-2 text-right tabular-nums">{dollars(request.savings[m])}</td>
+                <td className="py-2 text-right tabular-nums">{dollars(request.titleSavings[m])}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Group>
+      <Group title="Details">
+        <dl className="divide-y">
+          <Row label="Sprint">{row.sprintMonth ? formatSprintMonth(row.sprintMonth) : "Unassigned"}</Row>
+          <Row label="Product detail page">Hidden (the CMS Hidden toggle is on)</Row>
+          <Row label="Configurable / F-SKU">{request.configurable || "—"}</Row>
+          <Row label="BOM">{request.bom || "—"}{request.quantity !== null && <span className="ml-2 text-xs text-muted-foreground">quantity {request.quantity}</span>}</Row>
+          <Row label="Accessories">{list(request.accessories)}</Row>
+          <Row label="Image SKUs">{list(request.imageSkus)}</Row>
+          <Row label="Disqualifying SKUs">{list(request.disqualifyingSkus)}</Row>
+          <Row label="Source"><span className="text-muted-foreground">{row.sourceFolder ? `${row.sourceFolder} / ` : ""}{row.sourceFile}</span></Row>
+        </dl>
+      </Group>
+    </>
+  );
+}
+
 export default function ImportRowDetail({ row, position, onClose, onStep, onAdvance, onStatusChanged }: {
   row: ImportRowSummary;
   position: { index: number; total: number } | null;
@@ -56,7 +116,15 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/content-admin/imports/rows/${row.id}`)
+    // A link that opens straight into a request can reach this fetch before the profile cookie is synced after load, so a
+    // 403 gets one more try.
+    const load = async () => {
+      const first = await fetch(`/api/content-admin/imports/rows/${row.id}`);
+      if (first.status !== 403) return first;
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      return fetch(`/api/content-admin/imports/rows/${row.id}`);
+    };
+    load()
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Unable to load this request.");
@@ -100,7 +168,9 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
     }
   }
 
-  const p = detail?.parsed;
+  const isIncremental = row.entityType === INCREMENTAL_ENTITY;
+  const incremental = detail && isIncremental ? (detail.parsed as IncrementalRequest) : null;
+  const p = detail && !isIncremental ? (detail.parsed as SkuRequest) : undefined;
   const marked = (field: string) => (p?.highlights[field] ? <span className="ml-1 text-amber-500" title="Highlighted in the source workbook" aria-label="highlighted in the source workbook">●</span> : null);
   const errors = detail?.issues.filter((i) => i.severity === "error") ?? [];
   const warnings = detail?.issues.filter((i) => i.severity === "warning") ?? [];
@@ -153,19 +223,21 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
         )}
       </div>
 
-      <div className="flex gap-6 border-b px-5" role="tablist" aria-label="Sections">
-        {([["review", "Review"], ["content", "Content"]] as const).map(([key, label]) => (
-          <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`-mb-px border-b-2 py-3 text-sm transition-colors ${tab === key ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{label}</button>
-        ))}
-      </div>
+      {!isIncremental && (
+        <div className="flex gap-6 border-b px-5" role="tablist" aria-label="Sections">
+          {([["review", "Review"], ["content", "Content"]] as const).map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`-mb-px border-b-2 py-3 text-sm transition-colors ${tab === key ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{label}</button>
+          ))}
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {loadError && <p role="alert" className="m-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{loadError}</p>}
         {!detail && !loadError && <p className="p-5 text-sm text-muted-foreground">Loading…</p>}
 
-        {detail && p && tab === "review" && (
+        {detail && (p || incremental) && tab === "review" && (
           <>
-            {p.aiExtracted && (
+            {p?.aiExtracted && (
               <p role="status" className="mx-5 mt-5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-100">
                 Extracted by an AI assistant{p.aiExtracted.sourceDocument ? <> from <strong>{p.aiExtracted.sourceDocument}</strong></> : ""}, not read by a template. Check each field against the original document before accepting.
               </p>
@@ -203,6 +275,8 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
               <Group title="Issues"><p className="text-sm text-muted-foreground">No issues found.</p></Group>
             )}
 
+            {incremental && <IncrementalBody request={incremental} row={row} />}
+            {p && <>
             <Group title="Savings" aside={marked("savings") ? <span className="text-xs text-muted-foreground">Highlighted in source {marked("savings")}</span> : undefined}>
               {p.savings.length ? (
                 <table className="w-full text-sm">
@@ -240,6 +314,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
                 <Row label="Source"><span className="text-muted-foreground">{row.sourceFolder ? `${row.sourceFolder} / ` : ""}{row.sourceFile}</span></Row>
               </dl>
             </Group>
+            </>}
           </>
         )}
 

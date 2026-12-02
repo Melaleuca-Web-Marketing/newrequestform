@@ -6,7 +6,7 @@ import { AlertCircle, AlertTriangle, ChevronLeft, ChevronRight, Info, X } from "
 import { Button } from "@/components/ui/button";
 import { sanitizeRichTextHtml } from "@/lib/richText";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
-import { MARKET_INFO, SHORT_DESCRIPTION_GUIDELINE, type ParseIssue, type SkuRequest } from "@/lib/import/skuModel";
+import { MARKET_INFO, SHORT_DESCRIPTION_GUIDELINE, isProvisionalKey, type ParseIssue, type SkuRequest } from "@/lib/import/skuModel";
 import type { ImportRowSummary } from "@/lib/import/stage.server";
 import StatusDot from "./StatusDot";
 
@@ -91,7 +91,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
       setDetail({ ...detail, status: data.row.status, updatedAt: data.row.updatedAt });
       onStatusChanged(data.row);
       setConfirmErrors(false);
-      toast.success(`${row.entityKey} ${status === "ACCEPTED" ? "accepted" : status === "REJECTED" ? "rejected" : "returned to review"}`);
+      toast.success(`${isProvisionalKey(row.entityKey) ? row.label || "Request" : row.entityKey} ${status === "ACCEPTED" ? "accepted" : status === "REJECTED" ? "rejected" : "returned to review"}`);
       if (status !== "STAGED") onAdvance();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Unable to save this review.");
@@ -110,7 +110,8 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   const variant = p?.variants.find((v) => v.id === variantId) ?? p?.variants[0];
   const longHtml = variant ? sanitizeRichTextHtml(variant.longDescriptionHtml) : "";
   const shortText = variant?.shortDescription ?? "";
-  const heading = row.label || `SKU ${row.entityKey}`;
+  const noSku = isProvisionalKey(row.entityKey);
+  const heading = row.label || (noSku ? "Request with no SKU yet" : `SKU ${row.entityKey}`);
 
   return (
     <dialog
@@ -124,7 +125,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
         <div className="min-w-0 flex-1">
           <h2 id="import-row-title" className="truncate text-lg font-semibold">{heading}</h2>
           <p className="mt-0.5 truncate text-sm text-muted-foreground">
-            SKU {row.entityKey}{row.version > 1 ? ` · Version ${row.version}` : ""} · {row.markets.join(" · ") || "No markets"} · Go live {row.launchDate ?? "not supplied"}
+            {noSku ? "No SKU yet" : `SKU ${row.entityKey}`}{row.version > 1 ? ` · Version ${row.version}` : ""} · {row.markets.join(" · ") || "No markets"} · Go live {row.launchDate ?? "not supplied"}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">

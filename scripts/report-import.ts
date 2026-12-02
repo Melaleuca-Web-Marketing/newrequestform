@@ -41,8 +41,9 @@ async function main() {
       failures.push({ file, error: `Unexpected failure: ${(error as Error).message}` });
       continue;
     }
-    if (result.ok) items.push({ file, folder, fileName: basename(file), profile: result.profile, entity: result.entity as ParsedEntity<SkuRequest>, modifiedAt: statSync(file).mtime, issues: [...result.entity.issues] });
-    else failures.push({ file, error: result.error });
+    if (result.ok) {
+      for (const entity of result.entities) items.push({ file, folder, fileName: basename(file), profile: result.profile, entity: entity as ParsedEntity<SkuRequest>, modifiedAt: statSync(file).mtime, issues: [...entity.issues] });
+    } else failures.push({ file, error: result.error });
   }
   const byType = new Map<string, number[]>();
   items.forEach((item, i) => byType.set(item.profile.entityType, [...(byType.get(item.profile.entityType) ?? []), i]));

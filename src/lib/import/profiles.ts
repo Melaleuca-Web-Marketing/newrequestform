@@ -2,7 +2,8 @@ import type { Workbook } from "exceljs";
 import type { FormatId } from "./detect";
 import { crossCheck, parseEuSkuWorkbook } from "./euSkuRequest";
 import { EU_FORMAT_ID, toSkuRequest } from "./euToSku";
-import { analyzeSkuBatch, describeSkuChanges, validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
+import { analyzeSkuBatch, describeSkuChanges, provisionalKey, validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
+import { WORD_PARAGRAPHS_FORMAT_ID, parseWordParagraphRequests } from "./wordParagraphRequest";
 import { WORD_TABLE_FORMAT_ID, parseWordTableRequest } from "./wordTableRequest";
 
 /** What a profile hands to the staging layer for one source file. */
@@ -45,7 +46,8 @@ export interface ImportProfile<T = unknown> {
   /** The detected template this profile reads (see detect.ts). */
   format: FormatId;
   kinds: ImportSource["kind"][];
-  parse(source: ImportSource, context: { fileName: string; folder: string }): ParsedEntity<T>;
+  /** One entity per request in the file; most formats have one, some list several SKUs in a single document. */
+  parse(source: ImportSource, context: { fileName: string; folder: string }): ParsedEntity<T>[];
   describeChanges(previous: T, next: T): string[];
   /** Cross-file checks within one upload; keyed by the entry's index. */
   analyzeBatch(entries: BatchEntry<T>[]): Map<number, ParseIssue[]>;
@@ -59,7 +61,8 @@ export function skuSummary(request: SkuRequest): Record<string, number | null> {
 /** What every SKU request profile does once its parser has produced a SkuRequest. */
 export function skuEntity(request: SkuRequest, issues: ParseIssue[]): ParsedEntity<SkuRequest> {
   return {
-    entityKey: request.sku,
+    // A request with no SKU yet is tracked under a provisional key; the shared rules flag the missing number.
+    entityKey: request.sku || provisionalKey(request),
     markets: request.markets,
     label: request.variants[0]?.productName || request.title,
     summary: skuSummary(request),
@@ -83,7 +86,7 @@ const euSkuForm: ImportProfile<SkuRequest> = {
     const eu = parseEuSkuWorkbook(source.workbook);
     const request = toSkuRequest(eu);
     // Parse-level issues from the reader, the shared rules, and the EU naming conventions (file name, folder).
-    return skuEntity(request, [...eu.issues, ...validateSkuRequest(request, { knownStamps: eu.referenceStamps }), ...crossCheck(eu, fileName, folder)]);
+    return [skuEntity(request, [...eu.issues, ...validateSkuRequest(request, { knownStamps: eu.referenceStamps }), ...crossCheck(eu, fileName, folder)])];
   },
   describeChanges: describeSkuChanges,
   analyzeBatch: skuBatchAnalysis,
@@ -99,14 +102,32 @@ const wordTableForm: ImportProfile<SkuRequest> = {
     if (source.kind !== "docx") throw new Error("This SKU Request Form is a Word document.");
     const { request, issues } = parseWordTableRequest(source.documentXml);
     // Savings only matter for bundles and savings offers, and this template has no off-sale messaging.
-    return skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, offSaleRequired: false })]);
+    return [skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, offSaleRequired: false, imageReferenceCheck: false })])];
+  },
+  describeChanges: describeSkuChanges,
+  analyzeBatch: skuBatchAnalysis,
+};
+
+const wordParagraphForm: ImportProfile<SkuRequest> = {
+  id: WORD_PARAGRAPHS_FORMAT_ID,
+  label: "SKU Request Form (Word, paragraph style: US / Canada / Mexico)",
+  entityType: "SKU",
+  format: "SKU_WORD_PARAGRAPHS",
+  kinds: ["docx"],
+  parse(source) {
+    if (source.kind !== "docx") throw new Error("This SKU Request Form is a Word document.");
+    // One request per SKU listed on the form. Savings only matter for bundles and offers, and the form's image section lists
+    // the SKUs shown (which include the request's own), so the EU image-reference check does not apply.
+    return parseWordParagraphRequests(source.documentXml).map(({ request, issues }) =>
+      skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, imageReferenceCheck: false })])
+    );
   },
   describeChanges: describeSkuChanges,
   analyzeBatch: skuBatchAnalysis,
 };
 
 // Profiles differ in their data type; callers only see the erased interface.
-export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm] as unknown as ImportProfile[];
+export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm] as unknown as ImportProfile[];
 
 export function getImportProfile(id: string): ImportProfile | undefined {
   return IMPORT_PROFILES.find((profile) => profile.id === id);

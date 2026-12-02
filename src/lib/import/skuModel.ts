@@ -111,6 +111,18 @@ export interface SkuRequest {
   highlights: Record<string, string>;
 }
 
+/**
+ * A request with no SKU number yet (new products are often requested before the number exists) is tracked under a
+ * provisional key made from its product name, so a revised file for the same request still becomes a new version.
+ */
+export const PROVISIONAL_PREFIX = "NEW-";
+export const isProvisionalKey = (key: string) => key.startsWith(PROVISIONAL_PREFIX);
+export function provisionalKey(request: Pick<SkuRequest, "title" | "variants">): string {
+  const name = request.variants[0]?.productName || request.title || "untitled";
+  const slug = name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  return `${PROVISIONAL_PREFIX}${slug || "untitled"}`;
+}
+
 export const MIN_RECOMMENDED = 12;
 export const SHORT_DESCRIPTION_GUIDELINE = 180;
 export const MINI_TITLE_GUIDELINE = 35;
@@ -130,6 +142,11 @@ export interface ValidationOptions {
   savingsRequired?: boolean;
   /** Whether the format has off-sale messaging at all. Default true. */
   offSaleRequired?: boolean;
+  /**
+   * The EU form's image note names the *source* SKU, so seeing the request's own SKU there means the number was likely
+   * copied from another request. Other forms list the SKUs shown in the image, which includes their own. Default true.
+   */
+  imageReferenceCheck?: boolean;
 }
 
 export function validateSkuRequest(request: SkuRequest, options: ValidationOptions = {}): ParseIssue[] {
@@ -200,7 +217,7 @@ export function validateSkuRequest(request: SkuRequest, options: ValidationOptio
   }
 
   // The image note names the source SKU; a request whose own SKU equals it was usually filled with the wrong number.
-  if (sku && new RegExp(`\\b${sku}\\b`).test(request.images.note)) {
+  if (options.imageReferenceCheck !== false && sku && new RegExp(`\\b${sku}\\b`).test(request.images.note)) {
     add("warning", "sku", `SKU ${sku} also appears in the image reference ("${request.images.note}"); the SKU number may be the source SKU rather than this request's SKU.`);
   }
   return issues;
@@ -315,11 +332,10 @@ export function analyzeSkuBatch(items: SkuBatchItem[]): Map<number, ParseIssue[]
     if (name) byName.set(name, [...(byName.get(name) ?? []), i]);
   });
   for (const indexes of byName.values()) {
-    const skus = new Set(indexes.map((i) => items[i].request.sku));
-    if (skus.size < 2) continue;
     for (const i of indexes) {
-      const others = [...skus].filter((s) => s !== items[i].request.sku);
-      add(i, { severity: "warning", field: "productName", message: `Same product name as SKU ${others.join(", ")}; was this form copied and not updated?` });
+      // A form that lists several SKUs shares one name across them by design, so only other files count.
+      const others = [...new Set(indexes.filter((j) => items[j].fileName !== items[i].fileName && items[j].request.sku !== items[i].request.sku).map((j) => items[j].request.sku))];
+      if (others.length) add(i, { severity: "warning", field: "productName", message: `Same product name as SKU ${others.join(", ")}; was this form copied and not updated?` });
     }
   }
   return out;

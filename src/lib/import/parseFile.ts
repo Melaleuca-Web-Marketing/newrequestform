@@ -4,7 +4,7 @@ import { detectFormat, FORMAT_LABEL, type Detection } from "./detect";
 import { AUTO_PROFILE, getImportProfile, profileForFormat, type ImportProfile, type ImportSource, type ParsedEntity } from "./profiles";
 
 export type ParseFileResult =
-  | { ok: true; profile: ImportProfile; detection: Detection; entity: ParsedEntity }
+  | { ok: true; profile: ImportProfile; detection: Detection; entities: ParsedEntity[] }
   | { ok: false; error: string; detection?: Detection };
 
 async function openSource(data: Buffer, kind: Detection["container"]): Promise<ImportSource | null> {
@@ -49,13 +49,15 @@ export async function parseImportFile(data: Buffer, fileName: string, folder: st
   try {
     const source = await openSource(data, detection.container);
     if (!source) return { ok: false, detection, error: "This file could not be opened." };
-    const entity = profile.parse(source, { fileName, folder });
+    const entities = profile.parse(source, { fileName, folder });
     // The detector found a clear winner only some of the time; say so when it was close.
     if (profileId === AUTO_PROFILE && detection.ambiguous) {
       const other = detection.alternatives[0];
-      entity.issues.push({ severity: "warning", field: "format", message: `The request format was a close call (${FORMAT_LABEL[detection.format]} vs ${other ? FORMAT_LABEL[other.format] : "another"}); check the parsed content.` });
+      for (const entity of entities) {
+        entity.issues.push({ severity: "warning", field: "format", message: `The request format was a close call (${FORMAT_LABEL[detection.format]} vs ${other ? FORMAT_LABEL[other.format] : "another"}); check the parsed content.` });
+      }
     }
-    return { ok: true, profile, detection, entity };
+    return { ok: true, profile, detection, entities };
   } catch (error) {
     return { ok: false, detection, error: error instanceof Error ? error.message : "Could not read this file." };
   }

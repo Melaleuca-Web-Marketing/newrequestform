@@ -99,8 +99,12 @@ test("staging versions repeat requests per sprint, skips identical re-uploads, a
       ],
       options
     );
-    assert.deepEqual(bad.outcomes.map((o) => o.status), ["failed", "failed", "failed"]);
-    assert.equal(await prisma.importRow.count(), before);
+    // Unreadable files fail; a request with no SKU number yet is staged under a provisional key and flagged.
+    assert.deepEqual(bad.outcomes.map((o) => o.status), ["failed", "failed", "staged"]);
+    assert.equal(await prisma.importRow.count(), before + 1);
+    const noSku = bad.outcomes[2];
+    assert.ok(noSku.status === "staged" && noSku.entityKey.startsWith("NEW-"), "tracked by a provisional key made from the product name");
+    assert.ok(noSku.status === "staged" && noSku.issues.some((i) => i.severity === "error" && i.field === "sku"), "the missing SKU number is an error");
 
     await assert.rejects(stageImportFiles([], { ...options, profile: "NOPE" }), UnknownImportProfile);
 

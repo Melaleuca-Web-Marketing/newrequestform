@@ -6,7 +6,7 @@ import { AlertCircle, AlertTriangle, Check, CheckCircle2, RefreshCw, Search, Upl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
-import { MARKET_INFO, MARKET_ORDER } from "@/lib/import/skuModel";
+import { MARKET_INFO, MARKET_ORDER, isProvisionalKey } from "@/lib/import/skuModel";
 import type { ImportBatchSummary, ImportRowSummary } from "@/lib/import/stage.server";
 import ImportRowDetail from "./ImportRowDetail";
 import ImportUploadDialog from "./ImportUploadDialog";
@@ -92,7 +92,8 @@ export default function ImportReview({ initialBatches, initialRows, profiles }: 
       rows
         .filter((r) => (older || r.current) && (status === "all" || r.status === status) && (!errorsOnly || r.errorCount > 0) && (!changedOnly || changedAfterAccepted(r)))
         .filter((r) => `${r.entityKey} ${r.label} ${r.sourceFile} ${r.sourceFolder}`.toLowerCase().includes(search.toLowerCase()))
-        .sort((a, b) => Number(a.entityKey) - Number(b.entityKey) || a.entityKey.localeCompare(b.entityKey) || a.version - b.version),
+        // Numeric SKUs in order, requests with no SKU yet last.
+        .sort((a, b) => Number(isProvisionalKey(a.entityKey)) - Number(isProvisionalKey(b.entityKey)) || (isProvisionalKey(a.entityKey) ? 0 : Number(a.entityKey) - Number(b.entityKey)) || a.entityKey.localeCompare(b.entityKey) || a.version - b.version),
     [rows, older, status, errorsOnly, changedOnly, search]
   );
 
@@ -216,13 +217,13 @@ export default function ImportReview({ initialBatches, initialRows, profiles }: 
                   <tr
                     key={row.id}
                     tabIndex={0}
-                    aria-label={`Review SKU ${row.entityKey} ${row.label}`}
+                    aria-label={`Review ${isProvisionalKey(row.entityKey) ? "request with no SKU yet" : `SKU ${row.entityKey}`} ${row.label}`}
                     onClick={() => setSelected(row.id)}
                     onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(row.id); } }}
                     className={`cursor-pointer align-top transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none ${row.current ? "" : "opacity-55"}`}
                   >
                     <td className="max-w-md px-4 py-3">
-                      <p className="truncate"><span className="font-semibold tabular-nums">{row.entityKey}</span><span className="ml-2">{row.label}</span></p>
+                      <p className="truncate"><span className="font-semibold tabular-nums">{isProvisionalKey(row.entityKey) ? "No SKU yet" : row.entityKey}</span><span className="ml-2">{row.label}</span></p>
                       <p className="mt-0.5 truncate text-xs text-muted-foreground" title={row.sourceFile}>{row.sourceFolder ? `${row.sourceFolder} · ` : ""}{row.sourceFile}</p>
                     </td>
                     <td className="px-4 py-3">

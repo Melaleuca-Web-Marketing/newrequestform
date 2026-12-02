@@ -6,9 +6,10 @@ export type TestParagraph = string | { text: string; bold?: boolean; list?: bool
 export type TestCell = string | TestParagraph[];
 
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const runText = (text: string) => text.split("\n").map((part) => `<w:t xml:space="preserve">${esc(part)}</w:t>`).join("<w:br/>");
 const paragraph = (p: TestParagraph) => {
   const { text, bold, list } = typeof p === "string" ? { text: p, bold: false, list: false } : { bold: false, list: false, ...p };
-  return `<w:p>${list ? "<w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>" : ""}<w:r>${bold ? "<w:rPr><w:b/></w:rPr>" : ""}<w:t xml:space="preserve">${esc(text)}</w:t></w:r></w:p>`;
+  return `<w:p>${list ? "<w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>" : ""}<w:r>${bold ? "<w:rPr><w:b/></w:rPr>" : ""}${runText(text)}</w:r></w:p>`;
 };
 const cell = (content: TestCell) => `<w:tc>${(Array.isArray(content) ? content : [content]).map(paragraph).join("")}</w:tc>`;
 
@@ -84,5 +85,73 @@ export async function skuTableDocx({ markets, rows = {}, omit = [], heading = "S
 export async function paragraphsDocx(texts: string[]): Promise<Buffer> {
   const zip = new JSZip();
   zip.file("word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${texts.map(paragraph).join("")}</w:body></w:document>`);
+  return zip.generateAsync({ type: "nodebuffer" });
+}
+
+export interface ParagraphFormOptions {
+  sku?: string;
+  /** The single-line name at the top of the form. */
+  topName?: string;
+  standardOffSale?: string;
+  customOffSale?: string;
+  onSale?: string;
+  offSaleDate?: string;
+  /** The text after the instructions in the Recommended Products paragraph. */
+  recommended?: string;
+  accessories?: string;
+  /** Answer paragraphs for the market-labelled sections ("US:  Soft Chew", "CDN:  ..."). */
+  unitTitle?: string[];
+  unitValue?: string[];
+  savings?: string[];
+  names?: string[];
+  /** Short description answers: the first shares the section's label paragraph, like the real form. */
+  short?: string[];
+  /** Long description answers: the first shares the label paragraph; further entries are separate paragraphs. */
+  long?: TestParagraph[];
+  images?: string[];
+  labels?: string[];
+}
+
+/** A document in the paragraph-style SKU Request Form, laid out the way the real forms are (instructions and answers share paragraphs). */
+export async function paragraphFormDocx(o: ParagraphFormOptions = {}): Promise<Buffer> {
+  const first = (section: string, instruction: string, answers: string[] | undefined, fallback: string[]) => {
+    const [head, ...rest] = answers ?? fallback;
+    return [`${section}\n${instruction}\n\n${head}`, ...rest];
+  };
+  const paragraphs: TestParagraph[] = [
+    "SKU Request Form",
+    `Product Name: ${o.topName ?? "Soft Chews"}`,
+    `SKU Number: ${o.sku ?? "60292"}`,
+    "Off Sale Messaging:",
+    "(Select either standard off sale messaging or a custom off sale messaging)",
+    `Standard off sale messaging: ${o.standardOffSale ?? "Sold Out"} `,
+    "Custom off sale messaging (requires VP of Marketing Operations and VP of Digital Marketing approval):",
+    ` ${o.customOffSale ?? "Click here to enter text."}`,
+    `On sale date: ${o.onSale ?? "1/2/2027"}`,
+    `Off sale date: ${o.offSaleDate ?? "Click here to enter text."}`,
+    `Recommended Products \n(Enter a minimum of 12 product SKU numbers, comma separated): ${o.recommended ?? "1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 1011"}`,
+    `Accessories: ${o.accessories ?? "Click here to enter text."}`,
+    "Unit of Measure-Title: \n(Example of Unit of Measure title: products, bottles, oz., mL, fl. oz.)",
+    ...(o.unitTitle ?? ["US:  Soft Chew", "CDN:  Click here to enter text."]),
+    "Unit of Measure-Value: \n(This will be a numeric value: 8 oz., 36mL, 2 products)",
+    ...(o.unitValue ?? ["US:  30", "CDN:  30Click here to enter text."]),
+    "Savings Call Out (required for bundles, packs, etc): \n(When requesting a savings call out please include the actual dollar amount of the savings, no % or additional text can be used.)",
+    ...(o.savings ?? ["US English  save $8.00", "CDN English:  save $10.00"]),
+    "Product Name: \n(This title will display in the Subcategory list. Fill out information for Canada only if it is different than the US information.)",
+    ...(o.names ?? ["US English:  Soft Chews", "CDN English:  Click here to enter text."]),
+    ...first("Short Description:", "(This information provides the abbreviated description in the top right of the product page.) Max character limit: 180", o.short, ["US English:  Daily support for dogs.", "CDN English:  "]),
+    ...(() => {
+      const [head, ...rest] = o.long ?? ["US English:  Keep them moving.", { text: "More walks (and more play)", bold: true }, { text: "Joint support", list: true }, "CDN English: "];
+      const label = typeof head === "string" ? head : head.text;
+      return [`Long Description: \n(This is the description displayed on the product page when a detail page has not been created.)\n\n${label}`, ...rest];
+    })(),
+    "Product Images:",
+    "List all individual SKU numbers to be featured in the image. Fill out information for Canada only if it is different than the US information.",
+    ...(o.images ?? ["US SKU:  60292", "US Image path if applicable: ", "\\\\melaleuca.net\\Public\\hero.png", "CDN SKU:60292"]),
+    "Labels:\nList the individual label to be featured. Fill out information for Canada only if it is different than the US information.",
+    ...(o.labels ?? ["US:  Click here to enter text.", "US Packaging file path: Chews_0127.pdf", "CDN:Click here to enter text.", "CDN Packaging file path: "]),
+  ];
+  const zip = new JSZip();
+  zip.file("word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.map(paragraph).join("")}</w:body></w:document>`);
   return zip.generateAsync({ type: "nodebuffer" });
 }

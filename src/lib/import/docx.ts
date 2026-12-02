@@ -26,30 +26,96 @@ export function xmlText(xml: string): string {
   );
 }
 
+export interface DocxRun {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+}
+
+/** Inline HTML for runs: bold as <strong>, italic as <em>, line breaks as <br>; trailing line breaks are dropped. */
+export function htmlFromRuns(runs: DocxRun[]): string {
+  return runs
+    .map((r) => {
+      let piece = escapeHtml(r.text).replace(/\n/g, "<br>");
+      if (r.bold && r.text.trim()) piece = `<strong>${piece}</strong>`;
+      if (r.italic && r.text.trim()) piece = `<em>${piece}</em>`;
+      return piece;
+    })
+    .join("")
+    .replace(/(?:<br>\s*)+$/, "");
+}
+
+/** The runs after the first `start` characters of their text. */
+export function sliceRuns(runs: DocxRun[], start: number): DocxRun[] {
+  const out: DocxRun[] = [];
+  let skip = start;
+  for (const run of runs) {
+    if (skip >= run.text.length) {
+      skip -= run.text.length;
+      continue;
+    }
+    out.push({ ...run, text: run.text.slice(skip) });
+    skip = 0;
+  }
+  return out;
+}
+
 export interface DocxParagraph {
   text: string;
   /** Inline HTML: bold as <strong>, italic as <em>, line breaks as <br>. */
   html: string;
   /** True for numbered or bulleted paragraphs. */
   listItem: boolean;
+  runs: DocxRun[];
 }
 
 export function paragraphsOf(xml: string): DocxParagraph[] {
   return Array.from(xml.matchAll(/<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g), ([, paragraph]) => {
     let text = "";
-    let html = "";
+    const runs: DocxRun[] = [];
     for (const [, run] of paragraph.matchAll(RUN)) {
       const value = xmlText(run);
       if (!value) continue;
       text += value;
-      let piece = escapeHtml(value).replace(/\n/g, "<br>");
-      if (on(run, "b") && value.trim()) piece = `<strong>${piece}</strong>`;
-      if (on(run, "i") && value.trim()) piece = `<em>${piece}</em>`;
-      html += piece;
+      runs.push({ text: value, bold: on(run, "b"), italic: on(run, "i") });
     }
-    html = html.replace(/(?:<br>\s*)+$/, "");
-    return { text: text.replace(/ /g, " "), html, listItem: /<w:numPr>/.test(paragraph) || /^\s*[•●▪]\s+/.test(text) };
+    return {
+      text: text.replace(/ /g, " "),
+      html: htmlFromRuns(runs),
+      runs,
+      listItem: /<w:numPr>/.test(paragraph) || /^\s*[•●▪]\s+/.test(text),
+    };
   });
+}
+
+/** One line of a paragraph (paragraphs are split at line breaks), keeping its formatting. */
+export interface DocxLine {
+  text: string;
+  runs: DocxRun[];
+  listItem: boolean;
+  /** Which paragraph the line came from, so lines of one paragraph can be put back together. */
+  paragraph: number;
+}
+
+/** Every non-blank line of the paragraphs, in order. */
+export function linesOf(paragraphs: DocxParagraph[]): DocxLine[] {
+  const lines: DocxLine[] = [];
+  paragraphs.forEach((p, paragraph) => {
+    let current: DocxRun[] = [];
+    const flush = () => {
+      const text = current.map((r) => r.text).join("").replace(/ /g, " ");
+      if (text.trim()) lines.push({ text, runs: current, listItem: p.listItem, paragraph });
+      current = [];
+    };
+    for (const run of p.runs) {
+      run.text.split("\n").forEach((part, i) => {
+        if (i > 0) flush();
+        if (part) current.push({ ...run, text: part });
+      });
+    }
+    flush();
+  });
+  return lines;
 }
 
 /** Paragraphs to simple HTML (p, strong, em, br, ul, li): consecutive list paragraphs become one list. */

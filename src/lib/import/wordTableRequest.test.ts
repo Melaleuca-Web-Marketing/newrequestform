@@ -95,8 +95,9 @@ test("through the import pipeline: detected automatically and held to the shared
   assert.ok(result.ok);
   if (!result.ok) return;
   assert.equal(result.profile.id, "SKU_WORD_TABLE");
-  assert.equal(result.entity.entityKey, "123");
-  const fields = result.entity.issues.map((i) => `${i.severity}:${i.field}`);
+  assert.equal(result.entities.length, 1);
+  assert.equal(result.entities[0].entityKey, "123");
+  const fields = result.entities[0].issues.map((i) => `${i.severity}:${i.field}`);
   assert.ok(fields.includes("warning:recommended"), "too few recommended products");
   assert.ok(fields.includes("info:savings"), "no savings is only informational for this template");
   assert.ok(!fields.includes("warning:offSale"), "this template has no off-sale messaging to expect");

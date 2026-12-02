@@ -78,21 +78,25 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
   const batchSprint = options.sprintMonth ? sprintMonthSchema.parse(options.sprintMonth) : null;
   const root = options.uploadsDir ?? path.join(process.cwd(), "uploads", "imports");
 
-  const outcomes = new Map<string, StageOutcome>();
+  // A file can hold several requests (a form listing several SKUs), so each file maps to a list of outcomes.
+  const outcomes = new Map<string, StageOutcome[]>();
+  const record = (key: string, outcome: StageOutcome) => outcomes.set(key, [...(outcomes.get(key) ?? []), outcome]);
   type Parsed = BatchEntry & { file: StageFile; hash: string; key: string; profile: ImportProfile };
   const parsed: Parsed[] = [];
   for (const file of files) {
     const key = `${file.folder ?? ""}/${file.fileName}`;
     const result = await parseImportFile(file.data, file.fileName, file.folder ?? "", options.profile);
     if (!result.ok) {
-      outcomes.set(key, { fileName: file.fileName, status: "failed", error: result.error });
+      record(key, { fileName: file.fileName, status: "failed", error: result.error });
       continue;
     }
-    if (!result.entity.entityKey) {
-      outcomes.set(key, { fileName: file.fileName, status: "failed", error: "No SKU number found, so this request cannot be tracked." });
-      continue;
+    for (const entity of result.entities) {
+      if (!entity.entityKey) {
+        record(key, { fileName: file.fileName, status: "failed", error: "This request has nothing to track it by (no SKU number or name)." });
+        continue;
+      }
+      parsed.push({ fileName: file.fileName, folder: file.folder ?? "", entity, modifiedAt: file.modifiedAt, file, hash: sha256(file.data), key, profile: result.profile });
     }
-    parsed.push({ fileName: file.fileName, folder: file.folder ?? "", entity: result.entity, modifiedAt: file.modifiedAt, file, hash: sha256(file.data), key, profile: result.profile });
   }
 
   // Oldest first, so when a request is widened later the newer file becomes the higher version.
@@ -108,7 +112,7 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
   const uploadSprint = batchSprint ?? commonSprint(parsed.map((p) => p.entity.launchDate));
 
   const storagePaths = new Map<string, string>();
-  for (const item of parsed) storagePaths.set(item.key, await storeOriginal(root, item.hash, item.fileName, item.file.data));
+  for (const item of parsed) if (!storagePaths.has(item.key)) storagePaths.set(item.key, await storeOriginal(root, item.hash, item.fileName, item.file.data));
 
   const batch = await prisma
     .$transaction(async (tx) => {
@@ -123,7 +127,7 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
           orderBy: { version: "desc" },
         });
         if (latest && latest.fileHash === item.hash) {
-          outcomes.set(item.key, { fileName: item.fileName, status: "unchanged", entityKey: entity.entityKey, version: latest.version, sprintMonth });
+          record(item.key, { fileName: item.fileName, status: "unchanged", entityKey: entity.entityKey, version: latest.version, sprintMonth });
           continue;
         }
         const version = (latest?.version ?? 0) + 1;
@@ -159,7 +163,7 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
             warningCount: entity.issues.filter((i) => i.severity === "warning").length,
           },
         });
-        outcomes.set(item.key, { fileName: item.fileName, status: "staged", rowId: row.id, entityKey: entity.entityKey, version, sprintMonth, changes, issues: entity.issues });
+        record(item.key, { fileName: item.fileName, status: "staged", rowId: row.id, entityKey: entity.entityKey, version, sprintMonth, changes, issues: entity.issues });
       }
       return created;
     })
@@ -169,7 +173,7 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
       throw error;
     });
 
-  return { batchId: batch.id, outcomes: files.map((f) => outcomes.get(`${f.folder ?? ""}/${f.fileName}`)).filter((o): o is StageOutcome => Boolean(o)) };
+  return { batchId: batch.id, outcomes: files.flatMap((f) => outcomes.get(`${f.folder ?? ""}/${f.fileName}`) ?? []) };
 }
 
 export interface ImportRowSummary {

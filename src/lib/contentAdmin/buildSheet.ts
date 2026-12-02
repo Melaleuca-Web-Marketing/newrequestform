@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const COPY_LOCALES = {
   enUS: "US English", esUS: "US Spanish", enCA: "CDN English", frCA: "CDN French",
-  enGB: "UK English", enIE: "IE English", nlNL: "Dutch", deDE: "German", ltLT: "Lithuanian", plPL: "Polish",
+  enGB: "UK English", enIE: "IE English", nlNL: "Dutch", deDE: "German", ltLT: "Lithuanian", plPL: "Polish", esMX: "MX Spanish",
 } as const;
 export const BUILD_STEPS = {
   stamp: "Stamp", productImage: "Product image", familyImage: "Family image",
@@ -12,7 +12,7 @@ export const BUILD_STEPS = {
 } as const;
 export const STEP_KEYS = [
   ...Object.keys(COPY_LOCALES).map((locale) => `copy.${locale}`),
-  ...["enUS", "enCA", "enGB", "enIE", "nlNL", "deDE", "ltLT", "plPL"].map((locale) => `savings.${locale}`),
+  ...["enUS", "enCA", "esMX", "enGB", "enIE", "nlNL", "deDE", "ltLT", "plPL"].map((locale) => `savings.${locale}`),
   ...Object.keys(BUILD_STEPS),
 ] as [string, ...string[]];
 export const ISSUE_TYPES = ["Web Sales Channels", "Price", "Points", "Kit Details", "Other"] as const;
@@ -37,7 +37,11 @@ export const BuildDetailsInput = z.object({
   urlPath: z.string().trim().max(2000).refine((v) => !v || (/^\/(?!\/)/.test(v) && !/[\r\n]/.test(v)), "Enter a Sitecore path beginning with a single /.").default(""),
 });
 export type BuildDetails = z.infer<typeof BuildDetailsInput>;
-export type Checkoff = { status: "DONE" | "NA"; initials: string; actorEmail: string; at: string; sourceUpdatedAt: string };
+export type Checkoff = {
+  status: "DONE" | "NA"; initials: string; actorEmail: string; at: string; sourceUpdatedAt: string;
+  /** For imported requests: a fingerprint of the request data this step depends on when it was checked off. */
+  fingerprint?: string;
+};
 export const CheckoffInput = z.object({
   action: z.literal("checkoff"), version: z.number().int().nonnegative(),
   key: z.enum(STEP_KEYS), status: z.enum(["DONE", "NA", "TODO"]),
@@ -46,7 +50,7 @@ export const CheckoffInput = z.object({
 });
 const CheckoffSchema = z.object({
   status: z.enum(["DONE", "NA"]), initials: z.string(), actorEmail: z.string(),
-  at: z.string().datetime(), sourceUpdatedAt: z.string().datetime(),
+  at: z.string().datetime(), sourceUpdatedAt: z.string().datetime(), fingerprint: z.string().optional(),
 });
 export function readBuildDetails(json?: string | null): BuildDetails {
   try { return BuildDetailsInput.parse(JSON.parse(json || "{}")); }

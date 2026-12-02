@@ -11,7 +11,7 @@ import { hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/l
 import { PrecheckNotes } from "./SkuPrecheckResults";
 
 type Props = {
-  items: ContentSku[]; disabled: boolean; onEdit: (id: number) => void;
+  items: ContentSku[]; disabled: boolean; onEdit: (key: string) => void;
   onCheckoff: (item: ContentSku, action: CheckoffAction) => Promise<ContentSku | null>;
   onSave: (item: ContentSku, form: TrackingForm) => Promise<ContentSku | null>;
 };
@@ -46,7 +46,7 @@ function Step({ item, step, label, disabled, initials, onCheckoff }: {
 }
 
 export default function BuildSheet({ items, disabled, onEdit, onCheckoff, onSave }: Props) {
-  const [region, setRegion] = useState<"NA" | "EU" | "ALL">("NA");
+  const [region, setRegion] = useState<"NA" | "EU" | "MX" | "ALL">("NA");
   const { profile } = useUserProfilePreferences();
   const parts = profile.name.trim().split(/\s+/).filter(Boolean);
   const initials = (parts.length ? parts.map((p) => p[0]).join("") : profile.email.split("@")[0].slice(0, 2)).toUpperCase().slice(0, 16) || "CA";
@@ -58,16 +58,17 @@ export default function BuildSheet({ items, disabled, onEdit, onCheckoff, onSave
     "Translation Submission Date": ["translationSubmitted"], "Translation Deadline": ["translationDeadline"], "Translation Received": ["translationReceived"], "Sitecore URL path": ["urlPath"],
   };
   const editValue = (item: ContentSku, value: React.ReactNode, label: string) => <EditableBuildCell item={item} label={label} fields={cellFields[label]} disabled={disabled} onSave={onSave}>{value}</EditableBuildCell>;
-  const copy = (locale: keyof typeof COPY_LOCALES): Column => ({ id: `copy.${locale}`, label: COPY_LOCALES[locale], render: (i) => step(i, `copy.${locale}`, COPY_LOCALES[locale]) });
-  const saving = (locales: string[], label: string, currency: string): Column => ({ id: `savings.${locales.join(".")}`, label, width: locales.length > 1 ? 210 : 140, render: (i) => <div className="space-y-1">{locales.map((locale) => <div key={locale} className="flex flex-wrap items-center justify-between gap-1"><span className="whitespace-nowrap text-xs tabular-nums">{locales.length > 1 ? `${locale}: ` : ""}{Object.hasOwn(i.source.savings, locale) ? `${currency} ${i.source.savings[locale]}` : "Not supplied"}</span>{step(i, `savings.${locale}`, `${locale} savings`)}</div>)}</div> });
+  const copy = (locale: keyof typeof COPY_LOCALES): Column => ({ id: `copy.${locale}`, label: COPY_LOCALES[locale], render: (i) => i.origin === "import" && !i.markets.includes(locale) ? <span className="text-xs text-muted-foreground" title="This request has no copy in this language">—</span> : step(i, `copy.${locale}`, COPY_LOCALES[locale]) });
+  const saving = (locales: string[], label: string, currency: string): Column => ({ id: `savings.${locales.join(".")}`, label, width: locales.length > 1 ? 210 : 140, render: (i) => { const shown = i.origin === "import" ? locales.filter((l) => Object.hasOwn(i.source.savings, l)) : locales; if (!shown.length) return <span className="text-xs text-muted-foreground" title="This request has no savings here">—</span>; return <div className="space-y-1">{shown.map((locale) => <div key={locale} className="flex flex-wrap items-center justify-between gap-1"><span className="whitespace-nowrap text-xs tabular-nums">{locales.length > 1 ? `${locale}: ` : ""}{Object.hasOwn(i.source.savings, locale) ? `${currency} ${i.source.savings[locale]}` : "Not supplied"}</span>{step(i, `savings.${locale}`, `${locale} savings`)}</div>)}</div>; } });
   const columns: Column[] = [
     { id: "issue", label: "Issue: Y/N", render: (i) => editValue(i, <span className={hasSkuConflict(i) ? "font-semibold text-red-700 dark:text-red-300" : ""}>{skuIssueLabel(i)}</span>, "SKU validation issue") },
     { id: "issueType", label: "Issue Type", width: 180, render: (i) => editValue(i, <div>{skuIssueTypes(i).join(", ") || (i.build.issueStatus === "PASSED" ? "Test Passed · manual" : "")}<p className="mt-1 text-xs text-muted-foreground">{precheckLabel(i)}</p></div>, "issue type") },
-    { id: "request", label: "Request #", width: 150, render: (i) => <>{editValue(i, i.build.adoStory || i.source.adoStory || "ADO story not supplied", "ADO user story")}<Link className="text-[11px] text-primaryCol underline" href={`/workRequest/${i.requestId}`}>App request #{i.requestId}</Link></> },
+    { id: "request", label: "Request #", width: 150, render: (i) => <>{editValue(i, i.build.adoStory || i.source.adoStory || "ADO story not supplied", "ADO user story")}{i.origin === "import" ? <Link className="text-[11px] text-primaryCol underline" href={`/content-admin/imports?row=${i.importInfo?.rowId}`}>Imported request v{i.importInfo?.version}</Link> : <Link className="text-[11px] text-primaryCol underline" href={`/workRequest/${i.requestId}`}>App request #{i.requestId}</Link>}</> },
     { id: "notes", label: "Notes", width: 300, render: (i) => editValue(i, <div>{i.tracking.notes}<PrecheckNotes item={i} /></div>, "notes") },
   ];
-  if (region !== "EU") columns.push(copy("enUS"), copy("esUS"), saving(["enUS"], "US Savings", "USD"), copy("enCA"), copy("frCA"), saving(["enCA"], "CDN Savings", "CAD"));
-  if (region !== "NA") columns.push(copy("enGB"), saving(["enGB"], "UK Savings", "GBP"), copy("enIE"), copy("nlNL"), copy("deDE"), copy("ltLT"), saving(["enIE", "nlNL", "deDE", "ltLT"], "IE / NL / DE / LT Savings", "EUR"), copy("plPL"), saving(["plPL"], "PL Savings", "PLN"));
+  if (region === "NA" || region === "ALL") columns.push(copy("enUS"), copy("esUS"), saving(["enUS"], "US Savings", "USD"), copy("enCA"), copy("frCA"), saving(["enCA"], "CDN Savings", "CAD"));
+  if (region === "MX" || region === "ALL") columns.push(copy("esMX"), saving(["esMX"], "MX Savings", "MXN"));
+  if (region === "EU" || region === "ALL") columns.push(copy("enGB"), saving(["enGB"], "UK Savings", "GBP"), copy("enIE"), copy("nlNL"), copy("deDE"), copy("ltLT"), saving(["enIE", "nlNL", "deDE", "ltLT"], "IE / NL / DE / LT Savings", "EUR"), copy("plPL"), saving(["plPL"], "PL Savings", "PLN"));
   const simple = (id: string, label: string, value?: (item: ContentSku) => React.ReactNode, width?: number): Column => ({ id, label, width, render: (i) => <div className="space-y-1">{value && <div className="text-xs">{value(i)}</div>}{step(i, id, label)}</div> });
   const stampLabel = (raw: string) => ({ LIMITED_TIME: "LTO", NEW: "New", BLACK_WEEK: "Black Week", NONE: "None" }[raw] ?? raw.replace(/_/g, " ")) || "No stamp requested";
   columns.push(
@@ -90,14 +91,14 @@ export default function BuildSheet({ items, disabled, onEdit, onCheckoff, onSave
     { id: "url", label: "URL / Sitecore Path", width: 320, render: (i) => editValue(i, i.build.urlPath, "Sitecore URL path") },
   );
   return <div>
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 text-xs text-muted-foreground"><p>Click a cell to edit, then Save or Cancel. Click Product Name for the full editor. Checkoffs record your initials and time; savings and stamps follow the request.</p><label className="flex items-center gap-2">Language columns<select aria-label="Build sheet language columns" className="rounded border bg-background px-2 py-1 text-foreground" value={region} onChange={(e) => setRegion(e.target.value as typeof region)}><option value="NA">US / Canada</option><option value="EU">Europe</option><option value="ALL">All languages</option></select></label></div>
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 text-xs text-muted-foreground"><p>Click a cell to edit, then Save or Cancel. Click Product Name for the full editor. Checkoffs record your initials and time; savings and stamps follow the request.</p><label className="flex items-center gap-2">Language columns<select aria-label="Build sheet language columns" className="rounded border bg-background px-2 py-1 text-foreground" value={region} onChange={(e) => setRegion(e.target.value as typeof region)}><option value="NA">US / Canada</option><option value="EU">Europe</option><option value="MX">Mexico</option><option value="ALL">All languages</option></select></label></div>
     <div className="max-h-[65vh] overflow-auto" role="region" aria-label="SKU build spreadsheet" tabIndex={0}>
       <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: 440 + columns.reduce((total, c) => total + (c.width ?? 130), 0) }}>
         <colgroup><col style={{ width: 110 }} /><col style={{ width: 330 }} />{columns.map((c) => <col key={c.id} style={{ width: c.width ?? 130 }} />)}</colgroup>
         <thead className="sticky top-0 z-30 bg-[#0f9fcb] text-white"><tr><th className={`${th} sticky left-0 z-40 bg-[#0f9fcb]`}>Open Stock SKU</th><th className={`${th} sticky left-[110px] z-40 bg-[#0f9fcb] text-left shadow-[3px_0_0_0_#94a3b8]`}>Product Name</th>{columns.map((c) => <th key={c.id} className={th}>{c.label}</th>)}</tr></thead>
-        <tbody>{items.map((item, index) => <tr key={item.id} className={index % 2 ? "bg-muted/20" : "bg-card"}>
+        <tbody>{items.map((item, index) => <tr key={item.key} className={index % 2 ? "bg-muted/20" : "bg-card"}>
           <td className={`${td} sticky left-0 z-20 bg-card font-semibold`}><span>{item.sku}</span></td>
-          <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}><button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.id)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button><p className="mt-2 text-[11px] text-muted-foreground">{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}{item.tracking.sprintOverride ? " (SKU override)" : " (inherited)"}{item.submissionStatus === "DRAFT" ? " · Request draft" : ""}</p></td>
+          <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}><button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>{item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}{item.importInfo?.aiExtracted && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">AI</span>}{item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}<p className="mt-2 text-[11px] text-muted-foreground">{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}{item.tracking.sprintOverride ? " (SKU override)" : " (inherited)"}{item.submissionStatus === "DRAFT" ? " · Request draft" : ""}</p></td>
           {columns.map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)}
         </tr>)}</tbody>
       </table>

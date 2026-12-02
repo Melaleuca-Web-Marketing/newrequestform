@@ -1,0 +1,53 @@
+import { NextResponse } from "next/server";
+import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
+import { CheckoffInput } from "@/lib/contentAdmin/buildSheet";
+import { TrackingInput } from "@/lib/contentAdmin/types";
+import {
+  ImportSourceChanged,
+  ImportTrackingConflict,
+  getImportBuildItem,
+  recordImportCheckoff,
+  saveImportTracking,
+} from "@/lib/contentAdmin/importBuild.server";
+
+export const runtime = "nodejs";
+
+/** Progress on a build row that came from an accepted import: tracking fields and per-step initials. */
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const access = await getCurrentRequestAccess();
+  if (!access.canViewAllRequests) return NextResponse.json({ error: "Content Admin access is required." }, { status: 403 });
+  const id = Number((await params).id);
+  if (!Number.isSafeInteger(id) || id <= 0) return NextResponse.json({ error: "Invalid build row." }, { status: 400 });
+  const body = await req.json().catch(() => null);
+
+  try {
+    if (body?.action === "checkoff") {
+      const input = CheckoffInput.safeParse(body);
+      if (!input.success) return NextResponse.json({ error: "Invalid build checkoff." }, { status: 400 });
+      const item = await recordImportCheckoff(id, input.data, access.email);
+      if (!item) return NextResponse.json({ error: "Build row not found." }, { status: 404 });
+      return NextResponse.json({ item });
+    }
+    if (body?.action === "validate" || body?.action === "precheck") {
+      // An imported request's checks ran when it was imported and were reviewed when it was accepted.
+      const item = await getImportBuildItem(id);
+      if (!item) return NextResponse.json({ error: "Build row not found." }, { status: 404 });
+      return NextResponse.json({ item });
+    }
+    const input = TrackingInput.safeParse(body);
+    if (!input.success) return NextResponse.json({ error: input.error.issues[0]?.message ?? "Invalid tracking details." }, { status: 400 });
+    const f = input.data;
+    await saveImportTracking(id, f.version, {
+      owner: f.owner, cmsStatus: f.cmsStatus, cmsUrl: f.cmsUrl, translationStatus: f.translationStatus, translationUrl: f.translationUrl,
+      testingStatus: f.testingStatus, testUrl: f.testUrl, blocker: f.blocker, notes: f.notes,
+      ...(f.build ? { buildDetailsJson: JSON.stringify(f.build) } : {}),
+    });
+    const item = await getImportBuildItem(id);
+    if (!item) return NextResponse.json({ error: "Build row not found." }, { status: 404 });
+    return NextResponse.json({ item });
+  } catch (error) {
+    if (error instanceof ImportSourceChanged) return NextResponse.json({ error: "The request changed. Refresh and review it before checking off this step." }, { status: 409 });
+    if (error instanceof ImportTrackingConflict) return NextResponse.json({ error: "Tracking changed. Reload the dashboard before saving." }, { status: 409 });
+    throw error;
+  }
+}

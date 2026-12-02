@@ -3,6 +3,13 @@ import { AI_FORMAT_ID, parseAiSkuJson } from "./aiImport";
 import type { FormatId } from "./detect";
 import { crossCheck, parseEuSkuWorkbook } from "./euSkuRequest";
 import { EU_FORMAT_ID, toSkuRequest } from "./euToSku";
+import {
+  INCREMENTAL_ENTITY,
+  INCREMENTAL_FORMAT_ID,
+  describeIncrementalChanges,
+  parseIncrementalWorkbook,
+  type IncrementalRequest,
+} from "./incrementalRequest";
 import { analyzeSkuBatch, describeSkuChanges, provisionalKey, validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
 import { WORD_PARAGRAPHS_FORMAT_ID, parseWordParagraphRequests } from "./wordParagraphRequest";
 import { WORD_TABLE_FORMAT_ID, parseWordTableRequest } from "./wordTableRequest";
@@ -145,8 +152,52 @@ const aiJsonForm: ImportProfile<SkuRequest> = {
   analyzeBatch: skuBatchAnalysis,
 };
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** The first day of the month a programming request is named for ("NA Dec 2026 INC Programming Request.xlsx"), which sets its sprint. */
+export function monthFromFileName(fileName: string): string | null {
+  const match = fileName.match(/(?<![a-z])(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s_-]*(20\d\d)\b/i);
+  return match ? `${match[2]}-${String(MONTHS.indexOf(match[1].toLowerCase()) + 1).padStart(2, "0")}-01` : null;
+}
+
+/** One duplicate-SKU error per repeated SKU within an upload; the first occurrence is the one that counts. */
+function analyzeIncrementalBatch(entries: BatchEntry<IncrementalRequest>[]): Map<number, ParseIssue[]> {
+  const result = new Map<number, ParseIssue[]>();
+  const seen = new Map<string, number>();
+  entries.forEach((entry, index) => {
+    const sku = entry.entity.data.sku;
+    const first = seen.get(sku);
+    if (first === undefined) seen.set(sku, index);
+    else result.set(index, [{ severity: "error", field: "sku", message: `SKU ${sku} is listed more than once (also in ${entries[first].fileName}).` }]);
+  });
+  return result;
+}
+
+const incrementalsUsCa: ImportProfile<IncrementalRequest> = {
+  id: INCREMENTAL_FORMAT_ID,
+  label: "US/CA Incrementals programming request (Excel)",
+  entityType: INCREMENTAL_ENTITY,
+  format: "INCREMENTAL_US_CA_XLSX",
+  kinds: ["xlsx"],
+  parse(source, { fileName }) {
+    if (source.kind !== "xlsx") throw new Error("The Incrementals programming request is an Excel workbook.");
+    // One entity per SKU, covering all four cultures.
+    return parseIncrementalWorkbook(source.workbook).requests.map(({ request, issues }) => ({
+      entityKey: request.sku,
+      markets: request.markets,
+      label: request.titles.enUS || request.titles.enCA || `SKU ${request.sku}`,
+      summary: { "savings.US": request.savings.US, "savings.CA": request.savings.CA, status: request.cancelled ? "Cancelled" : "Build" },
+      launchDate: monthFromFileName(fileName),
+      data: request,
+      issues,
+    }));
+  },
+  describeChanges: describeIncrementalChanges,
+  analyzeBatch: analyzeIncrementalBatch,
+};
+
 // Profiles differ in their data type; callers only see the erased interface.
-export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm, aiJsonForm] as unknown as ImportProfile[];
+export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa] as unknown as ImportProfile[];
 
 export function getImportProfile(id: string): ImportProfile | undefined {
   return IMPORT_PROFILES.find((profile) => profile.id === id);

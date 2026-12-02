@@ -72,7 +72,7 @@ export function serializeSku(item: TrackedSku): ContentSku {
     `Requester notes: ${item.notes ?? ""}`,
   ].join("\n");
   return {
-    id: item.id, sku: item.sku,
+    id: item.id, origin: "form", key: `form:${item.id}`, sku: item.sku,
     name: item.content.find((c) => c.culture === "enUS")?.productName ?? item.content[0]?.productName ?? "Untitled SKU",
     requestId: request.id, requestTitle: request.title ?? `Request #${request.id}`,
     requester: request.requesterName ?? "Unknown requester", submissionStatus: request.submissionStatus,

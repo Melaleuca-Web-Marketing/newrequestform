@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
-import { getContentSkus } from "@/lib/contentAdmin/data.server";
+import { getContentItems } from "@/lib/contentAdmin/items.server";
 import ContentDashboard from "@/components/contentAdmin/ContentDashboard";
 
 export const dynamic = "force-dynamic";
@@ -13,5 +13,5 @@ export default async function ContentAdminPage() {
       <Link href="/" className="underline">Return to your requests</Link>
     </main>;
   }
-  return <ContentDashboard initialItems={await getContentSkus()} />;
+  return <ContentDashboard initialItems={await getContentItems()} />;
 }

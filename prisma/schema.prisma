@@ -928,3 +928,30 @@ model ImportRow {
   @@index([status])
   @@index([fileHash])
 }
+
+// Build-sheet progress for a request that came in through the import staging layer. Keyed by the request (SKU or provisional
+// key) and sprint rather than by file version, so a revised file keeps its initials, notes and build details.
+model ImportTracking {
+  id                Int      @id @default(autoincrement())
+  entityType        String
+  entityKey         String
+  // "" means unassigned, matching ImportRow.
+  sprintMonth       String   @default("")
+  owner             String   @default("")
+  cmsStatus         String   @default("NOT_STARTED")
+  cmsUrl            String   @default("")
+  translationStatus String   @default("NOT_STARTED")
+  translationUrl    String   @default("")
+  testingStatus     String   @default("NOT_STARTED")
+  testUrl           String   @default("")
+  blocker           String   @default("")
+  notes             String   @default("")
+  buildDetailsJson  String   @default("{}")
+  checkoffsJson     String   @default("{}")
+  version           Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([entityType, entityKey, sprintMonth])
+  @@index([sprintMonth, owner])
+}

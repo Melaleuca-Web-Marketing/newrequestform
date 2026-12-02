@@ -36,11 +36,11 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   const [drafts, setDrafts] = useState(false);
   const [view, setView] = useState<View>("all");
   const [layout, setLayout] = useState<"sheet" | "summary">("sheet");
-  const [selected, setSelected] = useState<number | null>(null);
-  const [busy, setBusy] = useState<number | "refresh" | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [batchRunning, setBatchRunning] = useState(false);
   const [error, setError] = useState("");
-  const selectedItem = items.find((i) => i.id === selected);
+  const selectedItem = items.find((i) => i.key === selected);
   const owners = [...new Set(items.map((i) => i.tracking.owner).filter(Boolean))].sort();
   const base = items.filter((item) =>
     (drafts || item.submissionStatus !== "DRAFT") &&
@@ -54,7 +54,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     if (view === "testing") return item.tracking.testingStatus !== "PASSED";
     return true;
   }).sort((a, b) => (a.goLiveDate ?? "9999").localeCompare(b.goLiveDate ?? "9999") || a.sku.localeCompare(b.sku));
-  const replace = (item: ContentSku) => setItems((previous) => previous.map((i) => i.id === item.id ? item : i));
+  const replace = (item: ContentSku) => setItems((previous) => previous.map((i) => i.key === item.key ? item : i));
 
   async function refresh() {
     setBusy("refresh"); setError("");
@@ -68,9 +68,9 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   }
 
   async function update(item: ContentSku, payload: TrackingForm | { action: "validate" | "precheck"; version: number } | CheckoffAction, quiet = false) {
-    setBusy(item.id);
+    setBusy(item.key);
     try {
-      const response = await fetch(`/api/content-admin/skus/${item.id}`, {
+      const response = await fetch(`/api/content-admin/${item.origin === "import" ? "build" : "skus"}/${item.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       const data = await response.json();
@@ -86,11 +86,13 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     setBatchRunning(true);
     let checked = 0;
     try {
-      for (const item of filtered) {
+      // Imported requests were checked when they were imported, so only form SKUs are run here.
+      const targets = filtered.filter((i) => i.origin === "form");
+      for (const item of targets) {
         if (await update(item, { action, version: item.tracking.version }, true)) checked++;
       }
-      if (checked === filtered.length) toast.success(`Results saved for ${checked} SKU requests. Review conflicts and incomplete checks in the table.`);
-      else toast.error(`${checked} of ${filtered.length} checked. Refresh and retry the remaining SKUs; their data may have changed.`);
+      if (checked === targets.length) toast.success(`Results saved for ${checked} SKU requests. Review conflicts and incomplete checks in the table.`);
+      else toast.error(`${checked} of ${targets.length} checked. Refresh and retry the remaining SKUs; their data may have changed.`);
     } finally { setBatchRunning(false); }
   }
 
@@ -147,22 +149,22 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
       {layout === "sheet" ? <BuildSheet items={filtered} disabled={busy !== null || batchRunning} onEdit={setSelected} onCheckoff={update} onSave={update} /> : <div className="overflow-x-auto">
         <table className="w-full min-w-[1080px] text-left text-sm">
           <thead className="bg-muted/40 text-xs text-muted-foreground"><tr>{["SKU / request", "Sprint / author", "Go live", "Content checks", "CMS build", "Translation", "Testing", ""].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
-          <tbody className="divide-y">{filtered.map((item) => <tr key={item.id} className="align-top hover:bg-muted/20">
-            <td className="max-w-80 px-4 py-4"><p className="font-semibold">{item.sku} <span className="ml-1 font-normal text-muted-foreground">{item.name}</span></p><Link className="mt-1 inline-block text-xs text-primaryCol hover:underline" href={`/workRequest/${item.requestId}`}>#{item.requestId} · {item.requestTitle}</Link><p className="mt-1 text-xs text-muted-foreground">{item.markets.join(" · ")}{item.submissionStatus === "DRAFT" ? " · Request draft" : ""}</p>{item.tracking.blocker && <p className="mt-2 text-xs text-red-700 dark:text-red-300">Blocked: {item.tracking.blocker}</p>}</td>
+          <tbody className="divide-y">{filtered.map((item) => <tr key={item.key} className="align-top hover:bg-muted/20">
+            <td className="max-w-80 px-4 py-4"><p className="font-semibold">{item.sku} <span className="ml-1 font-normal text-muted-foreground">{item.name}</span></p>{item.origin === "import" ? <Link className="mt-1 inline-block text-xs text-primaryCol hover:underline" href={`/content-admin/imports?row=${item.importInfo?.rowId}`}>Imported · {item.requestTitle}</Link> : <Link className="mt-1 inline-block text-xs text-primaryCol hover:underline" href={`/workRequest/${item.requestId}`}>#{item.requestId} · {item.requestTitle}</Link>}<p className="mt-1 text-xs text-muted-foreground">{item.markets.join(" · ")}{item.submissionStatus === "DRAFT" ? " · Request draft" : ""}</p>{item.tracking.blocker && <p className="mt-2 text-xs text-red-700 dark:text-red-300">Blocked: {item.tracking.blocker}</p>}</td>
             <td className="whitespace-nowrap px-4 py-4"><p>{item.sprintMonth ?? "Unassigned sprint"}</p><p className="text-[11px] text-muted-foreground">{item.tracking.sprintOverride ? "SKU override" : "Inherited"}</p><p className="mt-1 text-xs text-muted-foreground">{item.tracking.owner || "Unassigned author"}</p></td>
             <td className="whitespace-nowrap px-4 py-4 text-xs">{date(item.goLiveDate)}</td>
             <td className="px-4 py-4"><p className="mb-2 text-xs">{precheckLabel(item)}</p><Pill tone={item.validationStale ? "amber" : item.validation?.errorCount ? "red" : item.validation?.warningCount ? "amber" : "neutral"}>{validationLabel(item)}</Pill></td>
             <td className="px-4 py-4"><Pill tone={item.tracking.cmsStatus === "READY" ? "green" : "neutral"}>{CMS_STATES[item.tracking.cmsStatus]}</Pill></td>
             <td className="px-4 py-4"><Pill>{TRANSLATION_STATES[item.tracking.translationStatus]}</Pill></td>
             <td className="px-4 py-4"><Pill tone={item.tracking.testingStatus === "PASSED" ? "green" : item.tracking.testingStatus === "FAILED" ? "red" : "neutral"}>{TESTING_STATES[item.tracking.testingStatus]}</Pill></td>
-            <td className="px-4 py-4"><Button variant="outline" size="sm" disabled={batchRunning} onClick={() => setSelected(item.id)} aria-label={`Track SKU ${item.sku}`}>Track <ArrowUpRight className="ml-1 h-3 w-3" /></Button></td>
+            <td className="px-4 py-4"><Button variant="outline" size="sm" disabled={batchRunning} onClick={() => setSelected(item.key)} aria-label={`Track SKU ${item.sku}`}>Track <ArrowUpRight className="ml-1 h-3 w-3" /></Button></td>
           </tr>)}</tbody>
         </table>
       </div>}
       {!filtered.length && <div className="space-y-2 p-12 text-center"><h3 className="font-medium">No SKUs match this view</h3><p className="text-sm text-muted-foreground">Adjust the sprint or author filters.{!drafts && " To plan requests before they are received, turn on Include request drafts."}</p></div>}
     </section>
     <p className="text-xs text-muted-foreground">CMS, translation, and testing statuses are recorded by content authors. Direct connections and automatic publishing are not enabled. Content validation does not test the external CMS or live website.</p>
-    {selectedItem && <TrackingEditor key={selectedItem.id} item={selectedItem} busy={busy !== null} onClose={() => setSelected(null)} onUpdate={update} onRequestSaved={refresh} />}
+    {selectedItem && <TrackingEditor key={selectedItem.key} item={selectedItem} busy={busy !== null} onClose={() => setSelected(null)} onUpdate={update} onRequestSaved={refresh} />}
   </main>;
 }
 
@@ -196,9 +198,11 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
     catch { toast.error("Copy was unavailable. Select the content bundle below to copy it."); }
   }
   return <dialog ref={dialog} aria-labelledby="tracking-title" onCancel={(e) => { e.preventDefault(); close(); }} className="m-auto max-h-[90vh] w-[min(960px,95vw)] overflow-auto rounded-xl border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/40">
-    <div className="flex items-start justify-between gap-4 border-b p-5"><div><h2 id="tracking-title" className="text-xl font-semibold">SKU {item.sku} · {item.name}</h2><p className="mt-1 text-xs text-muted-foreground">Request #{item.requestId} · {item.requester} · Go live {date(item.goLiveDate)}</p></div><Button type="button" variant="ghost" size="sm" aria-label="Close tracking" onClick={close} disabled={busy}><X className="h-4 w-4" /></Button></div>
+    <div className="flex items-start justify-between gap-4 border-b p-5"><div><h2 id="tracking-title" className="text-xl font-semibold">SKU {item.sku} · {item.name}</h2><p className="mt-1 text-xs text-muted-foreground">{item.origin === "import" ? `Imported from ${item.requestTitle} (version ${item.importInfo?.version})` : `Request #${item.requestId}`} · {item.requester} · Go live {date(item.goLiveDate)}</p></div><Button type="button" variant="ghost" size="sm" aria-label="Close tracking" onClick={close} disabled={busy}><X className="h-4 w-4" /></Button></div>
     {discardPending && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted p-4 text-sm"><p>Discard unsaved tracking changes?</p><div className="flex gap-2"><Button type="button" size="sm" variant="outline" onClick={() => setDiscardPending(false)}>Keep editing</Button><Button type="button" size="sm" onClick={onClose}>Discard changes</Button></div></div>}
-    <div className="px-5 pt-5"><RequestSprintControl key={`${item.requestId}-${item.requestUpdatedAt}`} disabled={busy || dirty} request={{ id: item.requestId, dueDate: item.goLiveDate, sprintMonth: item.requestSprintOverride, updatedAt: item.requestUpdatedAt }} onSaved={onRequestSaved} />{dirty && <p className="mt-2 text-xs text-muted-foreground">Save or discard SKU edits before changing the request sprint.</p>}</div>
+    {item.origin === "form" && <div className="px-5 pt-5"><RequestSprintControl key={`${item.requestId}-${item.requestUpdatedAt}`} disabled={busy || dirty} request={{ id: item.requestId, dueDate: item.goLiveDate, sprintMonth: item.requestSprintOverride, updatedAt: item.requestUpdatedAt }} onSaved={onRequestSaved} />{dirty && <p className="mt-2 text-xs text-muted-foreground">Save or discard SKU edits before changing the request sprint.</p>}</div>}
+    {item.importInfo?.pendingVersion && <div role="alert" className="mx-5 mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">Version {item.importInfo.pendingVersion} of this request is waiting for review{item.importInfo.pendingChanges.length ? <> and changes <strong>{item.importInfo.pendingChanges.join(", ")}</strong></> : ""}. This build row still reflects version {item.importInfo.version}.</div>}
+    {item.importInfo?.aiExtracted && <p role="status" className="mx-5 mt-5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-100">This request was extracted by an AI assistant. Keep checking it against the original document.</p>}
     <form onSubmit={save} className="space-y-5 p-5">
       <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!form.sprintOverride} onChange={(e) => setForm((previous) => ({ ...previous, sprintOverride: !e.target.checked, sprintMonth: e.target.checked ? null : item.sprintMonth }))} />Use request sprint</label><p className="text-xs text-muted-foreground">{formatSprintMonth(item.requestSprintMonth)} · inherited unless overridden below</p><label className="block space-y-1 text-sm">SKU sprint override<Input type="month" disabled={!form.sprintOverride} value={form.sprintOverride ? form.sprintMonth ?? "" : item.requestSprintMonth ?? ""} onChange={(e) => field("sprintMonth", e.target.value || null)} /></label>{form.sprintOverride && <p className="text-xs text-muted-foreground">This SKU keeps its own assignment. Clear the month to leave only this SKU unassigned.</p>}</div>
@@ -213,11 +217,11 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
         <label className="space-y-1 text-sm sm:col-span-2">Author notes<Textarea value={form.notes} maxLength={10000} placeholder="Build notes, translation details, or testing results" onChange={(e) => field("notes", e.target.value)} /></label>
       </fieldset>
       <BuildDetailsFields item={item} value={form.build ?? item.build} disabled={busy} onChange={(build) => field("build", build)} />
-      <div className="flex flex-wrap items-center justify-between gap-3"><Link href={`/workItems/openStock/${item.id}`} className="text-sm text-primaryCol underline">View source SKU request</Link><Button disabled={busy || !dirty} type="submit">{busy ? "Working…" : "Save tracking"}</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3">{item.origin === "import" ? <Link href={`/content-admin/imports?row=${item.importInfo?.rowId}`} className="text-sm text-primaryCol underline">View the full parsed request</Link> : <Link href={`/workItems/openStock/${item.id}`} className="text-sm text-primaryCol underline">View source SKU request</Link>}<Button disabled={busy || !dirty} type="submit">{busy ? "Working…" : "Save tracking"}</Button></div>
     </form>
-    <section className="space-y-3 border-t p-5" aria-label="SKU API precheck"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">SKU API precheck</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("precheck")} disabled={busy || dirty}>{busy ? "Working…" : "Precheck SKU"}</Button></div><SkuPrecheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>
+    {item.origin === "form" && <section className="space-y-3 border-t p-5" aria-label="SKU API precheck"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">SKU API precheck</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("precheck")} disabled={busy || dirty}>{busy ? "Working…" : "Precheck SKU"}</Button></div><SkuPrecheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
     <section className="space-y-3 border-t p-5" aria-label="Content validation">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Content validation</h3><p className="mt-1 text-xs text-muted-foreground">Checks submitted copy, dates, units, paths, and required fields. Run the API precheck above for SKU setup, and spelling checks from the source form.</p></div><Button variant="outline" size="sm" type="button" onClick={() => validate()} disabled={busy || dirty}><CheckCircle2 className="mr-2 h-4 w-4" />{busy ? "Working…" : "Run content checks"}</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Content validation</h3><p className="mt-1 text-xs text-muted-foreground">Checks submitted copy, dates, units, paths, and required fields. Run the API precheck above for SKU setup, and spelling checks from the source form.</p></div>{item.origin === "form" && <Button variant="outline" size="sm" type="button" onClick={() => validate()} disabled={busy || dirty}><CheckCircle2 className="mr-2 h-4 w-4" />{busy ? "Working…" : "Run content checks"}</Button>}</div>
       {dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}
       <p className="text-sm">{validationLabel(item)}{item.validation && <span className="ml-2 text-xs text-muted-foreground">Checked {new Date(item.validation.ranAt).toLocaleString()}</span>}</p>
       {item.validationStale && <p className="text-sm text-amber-800 dark:text-amber-300">The SKU content changed after these checks. Run them again.</p>}

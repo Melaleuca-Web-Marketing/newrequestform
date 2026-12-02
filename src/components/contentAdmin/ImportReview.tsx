@@ -26,13 +26,13 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   );
 }
 
-export default function ImportReview({ initialBatches, initialRows, profiles }: { initialBatches: ImportBatchSummary[]; initialRows: ImportRowSummary[]; profiles: { id: string; label: string }[] }) {
+export default function ImportReview({ initialBatches, initialBatchId, initialRows, initialSelected, profiles }: { initialBatches: ImportBatchSummary[]; initialBatchId: number | null; initialRows: ImportRowSummary[]; initialSelected: number | null; profiles: { id: string; label: string }[] }) {
   const [batches, setBatches] = useState(initialBatches);
-  const [batchId, setBatchId] = useState<number | null>(initialBatches[0]?.id ?? null);
+  const [batchId, setBatchId] = useState<number | null>(initialBatchId ?? initialBatches[0]?.id ?? null);
   const [rows, setRows] = useState<ImportRowSummary[]>(initialRows);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(initialSelected);
   const [uploading, setUploading] = useState(false);
   const [status, setStatus] = useState<StatusFilter>("all");
   const [errorsOnly, setErrorsOnly] = useState(false);

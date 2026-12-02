@@ -1,0 +1,236 @@
+import type { Prisma } from "@prisma/client";
+import prisma from "../../../lib/prisma";
+import type { QaFinding, QaResult } from "@/lib/qa/types";
+import { richTextToPlainText } from "@/lib/richText";
+import type { ParseIssue, SkuRequest } from "@/lib/import/skuModel";
+import { applyCheckoff, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
+import { savingsCultures, stepFingerprints } from "./stepFingerprints";
+import type { ContentSku, TrackingForm } from "./types";
+
+/**
+ * The build sheet for requests that came in through the import staging layer. A request appears here once its latest
+ * accepted version exists; its progress (owner, initials per step, build details) lives in ImportTracking, keyed by the
+ * request and sprint, so a revised file keeps it. A newer staged version is shown as pending until it is accepted.
+ */
+
+export const IMPORT_ENTITY = "SKU";
+export class ImportTrackingConflict extends Error {}
+
+type Client = Pick<Prisma.TransactionClient, "importTracking">;
+
+export async function ensureImportTracking(entityType: string, entityKey: string, sprintMonth: string, client: Client = prisma) {
+  await client.importTracking.upsert({
+    where: { entityType_entityKey_sprintMonth: { entityType, entityKey, sprintMonth } },
+    create: { entityType, entityKey, sprintMonth },
+    update: {},
+  });
+}
+
+const keyOf = (r: { entityType: string; entityKey: string; sprintMonth: string }) => `${r.entityType}|${r.entityKey}|${r.sprintMonth}`;
+
+type AcceptedRow = Prisma.ImportRowGetPayload<{ include: { batch: { select: { uploadedBy: true } } } }>;
+type Tracking = Prisma.ImportTrackingGetPayload<object>;
+
+function contentBundle(row: AcceptedRow, request: SkuRequest): string {
+  return [
+    `SKU: ${request.sku || "Not assigned yet"}`,
+    `Request: ${row.sourceFile} (version ${row.version})`,
+    `On sale: ${request.launchDate ?? "Not supplied"}${request.offSaleDate ? `   Off sale: ${request.offSaleDate}` : ""}`,
+    `Off-sale messaging: ${request.offSale ? `${request.offSale.kind} ${Object.values(request.offSale.messages).join(" / ")}`.trim() : "None"}`,
+    ...request.variants.flatMap((v) => [
+      "",
+      `MARKET: ${v.label} (${v.cultures.join(", ")})`,
+      `Product name: ${v.productName}`,
+      v.miniTitle ? `Mini title: ${v.miniTitle}` : "",
+      `Short description: ${v.shortDescription}`,
+      "Long description:",
+      richTextToPlainText(v.longDescriptionHtml),
+      `Size: ${[v.unit?.value, v.unit?.title].filter(Boolean).join(" ")}`,
+    ]),
+    "",
+    ...request.savings.map((s) => `Savings ${s.market}: ${s.amount ?? s.text ?? ""} ${s.currency}${s.reference != null ? ` (reference ${s.reference})` : ""}`),
+    `Recommended SKUs: ${request.recommended.join(", ")}`,
+    `Accessories: ${request.accessories.join(", ")}`,
+    `Stamps: ${request.stamps.join(", ")}`,
+    `Images: ${request.images.note}`,
+    `Label: ${request.images.labelNote ?? ""}`,
+    request.keywords?.length ? `Key words: ${request.keywords.join(", ")}` : "",
+    request.comments.length ? `Requester notes: ${request.comments.join(" | ")}` : "",
+  ].filter((line, i, all) => line !== "" || all[i - 1] !== "").join("\n");
+}
+
+/** The issues recorded when the request was imported, shaped like the checks Content Admin already shows. */
+function validationFrom(row: AcceptedRow): QaResult {
+  let issues: ParseIssue[] = [];
+  try {
+    issues = JSON.parse(row.issuesJson) as ParseIssue[];
+  } catch {
+    issues = [];
+  }
+  const findings: QaFinding[] = issues.map((i) => ({ checkId: `import.${i.field}`, severity: i.severity, message: i.message }));
+  const count = (s: QaFinding["severity"]) => findings.filter((f) => f.severity === s).length;
+  return { findings, errorCount: count("error"), warningCount: count("warning"), infoCount: count("info"), passed: count("error") === 0, ranAt: row.createdAt.getTime() };
+}
+
+export function serializeImportItem(
+  row: AcceptedRow,
+  tracking: Tracking,
+  pending: { version: number; changes: string[] } | null
+): ContentSku {
+  const request = JSON.parse(row.parsedJson) as SkuRequest;
+  const sourceUpdatedAt = row.updatedAt.toISOString();
+  const fingerprints = stepFingerprints(request);
+  // A step is current when the data behind it is unchanged since it was checked, even if the request was revised or
+  // re-accepted since; only steps whose data changed fall back to their old timestamp and show as needing a re-check.
+  const checkoffs = Object.fromEntries(
+    Object.entries(readCheckoffs(tracking.checkoffsJson)).map(([key, c]) => [key, c.fingerprint !== undefined && c.fingerprint === fingerprints[key] ? { ...c, sourceUpdatedAt } : c])
+  );
+  const build = readBuildDetails(tracking.buildDetailsJson);
+  const trackingForm: TrackingForm = {
+    version: tracking.version,
+    sprintMonth: null,
+    sprintOverride: false,
+    owner: tracking.owner,
+    cmsStatus: tracking.cmsStatus as TrackingForm["cmsStatus"],
+    cmsUrl: tracking.cmsUrl,
+    translationStatus: tracking.translationStatus as TrackingForm["translationStatus"],
+    translationUrl: tracking.translationUrl,
+    testingStatus: tracking.testingStatus as TrackingForm["testingStatus"],
+    testUrl: tracking.testUrl,
+    blocker: tracking.blocker,
+    notes: tracking.notes,
+    build,
+  };
+  const savings: Record<string, string> = {};
+  for (const s of request.savings) for (const culture of savingsCultures(request, s.market)) savings[culture] = s.amount === null ? "" : String(s.amount);
+
+  return {
+    id: tracking.id,
+    origin: "import",
+    key: `import:${tracking.id}`,
+    importInfo: {
+      rowId: row.id,
+      version: row.version,
+      sourceFile: row.sourceFile,
+      aiExtracted: Boolean(request.aiExtracted),
+      pendingVersion: pending?.version ?? null,
+      pendingChanges: pending?.changes ?? [],
+    },
+    sku: request.sku || "No SKU yet",
+    name: request.variants[0]?.productName || request.title || "Untitled request",
+    requestId: 0,
+    requestTitle: row.sourceFile,
+    requester: row.batch.uploadedBy || "Import",
+    submissionStatus: "ACCEPTED",
+    receivedAt: row.createdAt.toISOString(),
+    goLiveDate: request.launchDate,
+    sourceUpdatedAt,
+    sprintMonth: row.sprintMonth || null,
+    requestSprintMonth: row.sprintMonth || null,
+    requestSprintOverride: null,
+    requestUpdatedAt: sourceUpdatedAt,
+    markets: [...new Set(request.variants.flatMap((v) => v.cultures))],
+    tracking: trackingForm,
+    validation: validationFrom(row),
+    validationStale: false,
+    precheck: null,
+    precheckStale: false,
+    contentBundle: contentBundle(row, request),
+    build,
+    source: { adoStory: "", adoUrl: "", stamp: request.stamps[0] ?? "", savings, isPdpRequested: false, pdpStory: "" },
+    checkoffs,
+  };
+}
+
+const include = { batch: { select: { uploadedBy: true } } } as const;
+
+/** The latest accepted version of each imported SKU request, with its tracking and any newer version awaiting review. */
+export async function getImportBuildItems(): Promise<ContentSku[]> {
+  const accepted = await prisma.importRow.findMany({ where: { status: "ACCEPTED", entityType: IMPORT_ENTITY }, orderBy: { version: "desc" }, include });
+  const latest = new Map<string, AcceptedRow>();
+  for (const row of accepted) if (!latest.has(keyOf(row))) latest.set(keyOf(row), row);
+  const rows = [...latest.values()];
+  if (!rows.length) return [];
+
+  const where = { OR: rows.map((r) => ({ entityType: r.entityType, entityKey: r.entityKey, sprintMonth: r.sprintMonth })) };
+  const pendingRows = await prisma.importRow.findMany({
+    where: { status: "STAGED", OR: rows.map((r) => ({ entityType: r.entityType, entityKey: r.entityKey, sprintMonth: r.sprintMonth, version: { gt: r.version } })) },
+    select: { entityType: true, entityKey: true, sprintMonth: true, version: true, changesJson: true },
+    orderBy: { version: "desc" },
+  });
+  const pending = new Map<string, { version: number; changes: string[] }>();
+  for (const p of pendingRows) {
+    if (pending.has(keyOf(p))) continue;
+    let changes: string[] = [];
+    try {
+      changes = JSON.parse(p.changesJson) as string[];
+    } catch {
+      changes = [];
+    }
+    pending.set(keyOf(p), { version: p.version, changes });
+  }
+
+  // Requests accepted before tracking existed get a tracking row now.
+  for (const r of rows) await ensureImportTracking(r.entityType, r.entityKey, r.sprintMonth);
+  const trackings = new Map((await prisma.importTracking.findMany({ where })).map((t) => [keyOf(t), t]));
+  return rows.flatMap((row) => {
+    const tracking = trackings.get(keyOf(row));
+    return tracking ? [serializeImportItem(row, tracking, pending.get(keyOf(row)) ?? null)] : [];
+  });
+}
+
+/** One build row by its tracking id, or null when the request no longer has an accepted version. */
+export async function getImportBuildItem(trackingId: number): Promise<ContentSku | null> {
+  const tracking = await prisma.importTracking.findUnique({ where: { id: trackingId } });
+  if (!tracking) return null;
+  const row = await prisma.importRow.findFirst({
+    where: { entityType: tracking.entityType, entityKey: tracking.entityKey, sprintMonth: tracking.sprintMonth, status: "ACCEPTED" },
+    orderBy: { version: "desc" },
+    include,
+  });
+  if (!row) return null;
+  const newer = await prisma.importRow.findFirst({
+    where: { entityType: row.entityType, entityKey: row.entityKey, sprintMonth: row.sprintMonth, status: "STAGED", version: { gt: row.version } },
+    orderBy: { version: "desc" },
+    select: { version: true, changesJson: true },
+  });
+  let changes: string[] = [];
+  try {
+    changes = newer ? (JSON.parse(newer.changesJson) as string[]) : [];
+  } catch {
+    changes = [];
+  }
+  return serializeImportItem(row, tracking, newer ? { version: newer.version, changes } : null);
+}
+
+export type ImportTrackingChanges = Partial<Omit<TrackingForm, "version" | "build" | "sprintMonth" | "sprintOverride">> & { buildDetailsJson?: string; checkoffsJson?: string };
+
+/** Save tracking changes if nobody else changed it since `version`. */
+export async function saveImportTracking(trackingId: number, version: number, changes: ImportTrackingChanges) {
+  const saved = await prisma.importTracking.updateMany({ where: { id: trackingId, version }, data: { ...changes, version: { increment: 1 } } });
+  if (!saved.count) throw new ImportTrackingConflict();
+}
+
+/** The request changed (re-accepted or replaced) after the person loaded the sheet. */
+export class ImportSourceChanged extends Error {}
+
+/**
+ * Record or clear a step's initials. The step remembers a fingerprint of the request data behind it, so a later revision
+ * that changes only that data flags only that step for a re-check.
+ */
+export async function recordImportCheckoff(trackingId: number, input: CheckoffAction, actorEmail: string): Promise<ContentSku | null> {
+  const tracking = await prisma.importTracking.findUnique({ where: { id: trackingId } });
+  if (!tracking) return null;
+  const row = await prisma.importRow.findFirst({
+    where: { entityType: tracking.entityType, entityKey: tracking.entityKey, sprintMonth: tracking.sprintMonth, status: "ACCEPTED" },
+    orderBy: { version: "desc" },
+  });
+  if (!row) return null;
+  const sourceUpdatedAt = row.updatedAt.toISOString();
+  if (input.sourceUpdatedAt !== sourceUpdatedAt) throw new ImportSourceChanged();
+  if (input.version !== tracking.version) throw new ImportTrackingConflict();
+  const checkoffs = applyCheckoff(readCheckoffs(tracking.checkoffsJson), input, actorEmail, sourceUpdatedAt);
+  if (checkoffs[input.key]) checkoffs[input.key] = { ...checkoffs[input.key], fingerprint: stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest)[input.key] };
+  await saveImportTracking(tracking.id, tracking.version, { checkoffsJson: JSON.stringify(checkoffs) });
+  return getImportBuildItem(tracking.id);
+}

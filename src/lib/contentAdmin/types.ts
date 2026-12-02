@@ -28,8 +28,25 @@ export const TrackingInput = z.object({
   build: BuildDetailsInput.optional(),
 });
 export type TrackingForm = z.infer<typeof TrackingInput>;
+/** Extra facts about a build row that came from an accepted import. */
+export type ImportInfo = {
+  rowId: number;
+  version: number;
+  sourceFile: string;
+  /** Set when the request was produced by an AI assistant, so a person should keep checking it against the original. */
+  aiExtracted: boolean;
+  /** A newer version of this request is staged but not yet accepted; the build row still reflects the accepted one. */
+  pendingVersion: number | null;
+  pendingChanges: string[];
+};
 export type ContentSku = {
+  /** Unique within its origin: an OpenStock id for form SKUs, an ImportTracking id for imports. */
   id: number;
+  /** Where the row comes from. Form SKUs and accepted imports share one build sheet. */
+  origin: "form" | "import";
+  /** Unique across origins ("form:12", "import:3"); use this, not `id`, to select or key a row. */
+  key: string;
+  importInfo?: ImportInfo;
   sku: string;
   name: string;
   requestId: number;
@@ -63,8 +80,9 @@ export function validationLabel(item: Pick<ContentSku, "validation" | "validatio
 }
 export function isBuildComplete(item: ContentSku) {
   const locales = new Set(item.markets);
-  if (locales.has("enUS")) locales.add("esUS");
-  if (locales.has("enCA")) locales.add("frCA");
+  // Form SKUs always get US Spanish and CDN French copy; an imported request lists exactly the languages it has.
+  if (item.origin === "form" && locales.has("enUS")) locales.add("esUS");
+  if (item.origin === "form" && locales.has("enCA")) locales.add("frCA");
   const required = [...Object.keys(BUILD_STEPS).filter((k) => k !== "liveSku"), ...[...locales].map((l) => `copy.${l}`), ...Object.keys(item.source.savings).map((l) => `savings.${l}`)];
   const checked = required.every((key) => {
     const check = item.checkoffs[key];
@@ -73,5 +91,5 @@ export function isBuildComplete(item: ContentSku) {
   return Boolean(checked && !hasSkuConflict(item) && !item.precheckStale && item.precheck?.status !== "INCOMPLETE" && item.build.issueStatus === "PASSED" && item.build.familyId && item.build.defaultCategory && item.build.categoryList && !categoryWarning(item.build) && !item.tracking.blocker && item.tracking.cmsStatus === "READY" &&
     ["RECEIVED", "NOT_REQUIRED"].includes(item.tracking.translationStatus) &&
     item.tracking.testingStatus === "PASSED" && item.validation && !item.validationStale &&
-    item.validation.errorCount === 0 && item.validation.warningCount === 0);
+    item.validation.errorCount === 0 && (item.origin === "import" || item.validation.warningCount === 0));
 }

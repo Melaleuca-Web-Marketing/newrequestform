@@ -14,9 +14,10 @@ export type { DocxStructure };
  * market, or the language, so the same template is recognised for US, Canada, Mexico or the EU.
  */
 
-export type FormatId = "EU_SKU_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
+export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
 export const FORMAT_LABEL: Record<FormatId, string> = {
   EU_SKU_XLSX: "EU SKU Request Form (Excel)",
+  INCREMENTAL_US_CA_XLSX: "US/CA Incrementals programming request (Excel)",
   SKU_WORD_PARAGRAPHS: "SKU Request Form (Word, paragraph style)",
   SKU_WORD_TABLE: "SKU Request Form (Word table)",
   SKU_JSON: "AI-extracted SKU request (JSON)",
@@ -87,6 +88,16 @@ function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): R
       { label: 'label "Item Off-Sale Title"', weight: 2, test: () => has(labels, /^item off-sale title/) },
       { label: "language heading row (GB/NL/DE...)", weight: 2, test: () => Boolean(xlsx?.headerCells.some((c) => /^(gb|nl|de|pl|lt)/i.test(c.trim()))) },
       { label: 'sheet "Reference"', weight: 1, test: () => Boolean(xlsx?.sheetNames.includes("Reference")) },
+    ],
+    // The US/Canada Incrementals programming request: repeated "SKU:" header rows over Product Title / PC Savings / Compass Admin
+    // Programming columns, then four rows per SKU (enUS, esUS, enCA, frCA).
+    INCREMENTAL_US_CA_XLSX: [
+      { label: 'header "Product Title"', weight: 2, test: () => Boolean(xlsx?.headerCells.some((c) => /^product title$/i.test(c.trim()))) },
+      { label: 'header "PC Savings"', weight: 2, test: () => Boolean(xlsx?.headerCells.some((c) => /^pc savings$/i.test(c.trim()))) },
+      { label: 'header "Compass Admin Programming"', weight: 2, test: () => Boolean(xlsx?.headerCells.some((c) => /^compass admin programming$/i.test(c.trim()))) },
+      { label: 'header "Configurable/FSKU(S)"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^configurable\/fsku/i.test(c.trim()))) },
+      { label: 'header "Disqualifying SKU(s)"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^disqualifying sku/i.test(c.trim()))) },
+      { label: 'column A "SKU:" rows', weight: 1, test: () => has(labels, /sku\s*:\s*$/) },
     ],
     // The original US/Canada Word form: labelled paragraphs ("Product Name:", "SKU Number:", ...).
     SKU_WORD_PARAGRAPHS: [

@@ -5,7 +5,7 @@ import { BUILD_STEPS, BuildDetailsInput } from "./buildSheet";
 
 function ready(): ContentSku {
   return {
-    id: 1, sku: "123", name: "Product", requestId: 1, requestTitle: "Launch", requester: "Author",
+    id: 1, origin: "form", key: "form:1", sku: "123", name: "Product", requestId: 1, requestTitle: "Launch", requester: "Author",
     submissionStatus: "SUBMITTED", receivedAt: "2026-11-16T00:00:00Z", goLiveDate: "2027-01-02",
     sourceUpdatedAt: "2026-11-16T00:00:00Z", markets: ["enUS"], contentBundle: "Product content",
     sprintMonth: "2026-12", requestSprintMonth: "2026-12", requestSprintOverride: null, requestUpdatedAt: "2026-11-16T00:00:00Z",

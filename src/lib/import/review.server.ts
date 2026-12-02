@@ -1,5 +1,6 @@
 import { z } from "zod";
 import prisma from "../../../lib/prisma";
+import { ensureImportTracking } from "@/lib/contentAdmin/importBuild.server";
 
 export const ROW_STATUSES = ["STAGED", "ACCEPTED", "REJECTED"] as const;
 export const RowStatusInput = z.object({
@@ -38,6 +39,8 @@ export async function setRowStatus(id: number, input: RowStatusInput) {
   // updateMany on the loaded timestamp, so a change between the read above and this write is caught, not overwritten.
   const result = await prisma.importRow.updateMany({ where: { id, updatedAt: row.updatedAt }, data: { status: input.status } });
   if (!result.count) throw new RowConflict("This request changed. Refresh before reviewing it.");
+  // An accepted request gets a build row; its tracking is keyed by request and sprint, so later versions keep it.
+  if (input.status === "ACCEPTED") await ensureImportTracking(row.entityType, row.entityKey, row.sprintMonth);
   const updated = await prisma.importRow.findUniqueOrThrow({ where: { id }, select: { id: true, status: true, updatedAt: true } });
   return { id: updated.id, status: updated.status, updatedAt: updated.updatedAt.toISOString() };
 }
@@ -52,6 +55,7 @@ export async function acceptCleanRows(batchId: number) {
     select: { id: true, entityType: true, entityKey: true, sprintMonth: true, version: true },
   });
   const ids: number[] = [];
+  const accepted: typeof rows = [];
   let skippedSuperseded = 0;
   let skippedChanged = 0;
   for (const row of rows) {
@@ -70,7 +74,9 @@ export async function acceptCleanRows(batchId: number) {
       }
     }
     ids.push(row.id);
+    accepted.push(row);
   }
   if (ids.length) await prisma.importRow.updateMany({ where: { id: { in: ids }, status: "STAGED" }, data: { status: "ACCEPTED" } });
+  for (const row of accepted) await ensureImportTracking(row.entityType, row.entityKey, row.sprintMonth);
   return { accepted: ids.length, skippedSuperseded, skippedChanged };
 }

@@ -6,7 +6,7 @@ import { AlertCircle, AlertTriangle, ChevronLeft, ChevronRight, Info, X } from "
 import { Button } from "@/components/ui/button";
 import { sanitizeRichTextHtml } from "@/lib/richText";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
-import { DETAIL_DESCRIPTION_LIMIT, MARKETS, MARKET_CURRENCY, type EuLocale, type EuSkuRequest, type ParseIssue } from "@/lib/import/euSkuRequest";
+import { MARKET_INFO, SHORT_DESCRIPTION_GUIDELINE, type ParseIssue, type SkuRequest } from "@/lib/import/skuModel";
 import type { ImportRowSummary } from "@/lib/import/stage.server";
 import StatusDot from "./StatusDot";
 
@@ -14,13 +14,10 @@ type RowDetail = {
   id: number;
   status: string;
   updatedAt: string;
-  parsed: EuSkuRequest;
+  parsed: SkuRequest;
   issues: ParseIssue[];
   changes: string[];
 };
-
-const LANGUAGE: Record<EuLocale, string> = { en: "English", nlNL: "Dutch", deDE: "German", plPL: "Polish", ltLT: "Lithuanian" };
-const MARKET_LABEL = { UK: "UK", EU: "IE · NL · DE · LT", PL: "Poland" } as const;
 
 function Group({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
   return (
@@ -54,7 +51,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   const [busy, setBusy] = useState(false);
   const [confirmErrors, setConfirmErrors] = useState(false);
   const [tab, setTab] = useState<"review" | "content">("review");
-  const [language, setLanguage] = useState<EuLocale>("en");
+  const [variantId, setVariantId] = useState("");
 
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
@@ -110,8 +107,9 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   const soft = detail?.issues.filter((i) => i.severity === "info") ?? [];
   const status = detail?.status ?? row.status;
   const changedAfterAccepted = row.current && row.version > 1 && row.previousStatus === "ACCEPTED";
-  const longHtml = p ? sanitizeRichTextHtml(p.longDescriptionHtml[language]) : "";
-  const detailText = p?.detailDescription[language] ?? "";
+  const variant = p?.variants.find((v) => v.id === variantId) ?? p?.variants[0];
+  const longHtml = variant ? sanitizeRichTextHtml(variant.longDescriptionHtml) : "";
+  const shortText = variant?.shortDescription ?? "";
   const heading = row.label || `SKU ${row.entityKey}`;
 
   return (
@@ -200,26 +198,32 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
             )}
 
             <Group title="Savings" aside={marked("savings") ? <span className="text-xs text-muted-foreground">Highlighted in source {marked("savings")}</span> : undefined}>
-              <table className="w-full text-sm">
-                <thead className="text-xs text-muted-foreground"><tr><th className="py-1 text-left font-medium">Market</th><th className="py-1 text-right font-medium">Preferred</th><th className="py-1 text-right font-medium">Direct</th></tr></thead>
-                <tbody className="divide-y">{MARKETS.map((m) => {
-                  const s = p.savingsByMarket[m];
-                  return <tr key={m}><td className="py-2">{MARKET_LABEL[m]} <span className="text-xs text-muted-foreground">{MARKET_CURRENCY[m]}</span></td><td className="py-2 text-right tabular-nums">{s?.preferred ?? "—"}</td><td className="py-2 text-right tabular-nums text-muted-foreground">{s?.direct ?? "—"}</td></tr>;
-                })}</tbody>
-              </table>
+              {p.savings.length ? (
+                <table className="w-full text-sm">
+                  <thead className="text-xs text-muted-foreground"><tr><th className="py-1 text-left font-medium">Market</th><th className="py-1 text-right font-medium">{p.savingsLabels?.amount ?? "Savings"}</th>{p.savings.some((x) => x.reference != null) && <th className="py-1 text-right font-medium">{p.savingsLabels?.reference ?? "Reference"}</th>}</tr></thead>
+                  <tbody className="divide-y">{p.savings.map((x) => (
+                    <tr key={x.market}>
+                      <td className="py-2">{MARKET_INFO[x.market].label} <span className="text-xs text-muted-foreground">{x.currency}</span></td>
+                      <td className="py-2 text-right tabular-nums">{x.amount ?? (x.text ? <span title="Could not be read as an amount">{x.text}</span> : "—")}</td>
+                      {p.savings.some((y) => y.reference != null) && <td className="py-2 text-right tabular-nums text-muted-foreground">{x.reference ?? "—"}</td>}
+                    </tr>
+                  ))}</tbody>
+                </table>
+              ) : <p className="text-sm text-red-700 dark:text-red-300">No savings amount was found.</p>}
             </Group>
 
             <Group title="Request">
               <dl className="divide-y">
                 <Row label={<>Sprint</>}>{row.sprintMonth ? formatSprintMonth(row.sprintMonth) : "Unassigned"}{marked("sku")}</Row>
                 <Row label="Launch">{p.launchText || "—"}</Row>
-                <Row label="Image">{p.imageNote || "—"}</Row>
+                <Row label="Image">{p.images.note || "—"}</Row>
                 <Row label={<>Categories{marked("category")}</>}>{p.categories.length ? p.categories.map((c) => <div key={c.group}><span className="font-medium">{c.group}</span>{c.path.length ? ` › ${c.path.join(" › ")}` : ""}</div>) : p.categoriesRaw || "—"}</Row>
                 <Row label={<>Facets{marked("facets")}</>}>{p.facets.length ? p.facets.map((f) => <div key={f.name}><span className="font-medium">{f.name}</span>: {f.values.join(", ") || "—"}</div>) : "—"}</Row>
                 <Row label={<>Recommended ({p.recommended.length}){marked("recommended")}</>}>{p.recommended.length ? p.recommended.join(", ") : <span className="text-red-700 dark:text-red-300">None supplied</span>}</Row>
+                {p.accessories.length > 0 && <Row label="Accessories">{p.accessories.join(", ")}</Row>}
                 <Row label={<>Stamps{marked("stamps")}</>}>{p.stamps.join(", ") || "—"}</Row>
                 {p.assetUpdates.length > 0 && <Row label="Image updates">{p.assetUpdates.join(", ")}</Row>}
-                <Row label={<>Off-sale{marked("offSale")}</>}>{p.offSale ? <><span className="font-medium">{p.offSale.kind}</span>{Object.entries(p.offSale.titles).map(([k, v]) => <div key={k} className="text-xs text-muted-foreground">{k}: {v}</div>)}</> : "—"}</Row>
+                <Row label={<>Off-sale{marked("offSale")}</>}>{p.offSale ? <><span className="font-medium">{p.offSale.kind}</span>{Object.entries(p.offSale.messages).map(([k, v]) => <div key={k} className="text-xs text-muted-foreground">{k}: {v}</div>)}</> : "—"}</Row>
                 {p.comments.length > 0 && <Row label="Comments"><div className="space-y-2 text-xs text-muted-foreground">{p.comments.map((c, i) => <p key={i} className="whitespace-pre-wrap">{c}</p>)}</div></Row>}
                 <Row label="Source"><span className="text-muted-foreground">{row.sourceFolder ? `${row.sourceFolder} / ` : ""}{row.sourceFile}</span></Row>
               </dl>
@@ -227,25 +231,27 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
           </>
         )}
 
-        {detail && p && tab === "content" && (
+        {detail && p && variant && tab === "content" && (
           <div className="space-y-5 p-5">
-            <div className="inline-flex flex-wrap rounded-lg bg-muted p-0.5" role="group" aria-label="Language">
-              {p.locales.map((l) => (
-                <button key={l} type="button" aria-pressed={language === l} onClick={() => setLanguage(l)} className={`h-8 rounded-md px-3 text-sm transition-colors ${language === l ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{LANGUAGE[l]}</button>
-              ))}
-            </div>
+            {p.variants.length > 1 && (
+              <div className="inline-flex flex-wrap rounded-lg bg-muted p-0.5" role="group" aria-label="Language">
+                {p.variants.map((v) => (
+                  <button key={v.id} type="button" aria-pressed={variant.id === v.id} onClick={() => setVariantId(v.id)} className={`h-8 rounded-md px-3 text-sm transition-colors ${variant.id === v.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{v.label}</button>
+                ))}
+              </div>
+            )}
             <dl className="divide-y">
-              <Row label={<>Product name{marked(`productName.${language}`)}</>}>{p.productName[language] || "—"}</Row>
-              {p.miniTitle[language] && <Row label="Mini title">{p.miniTitle[language]}</Row>}
-              {p.optionName[language] && <Row label="Option name">{p.optionName[language]}</Row>}
-              <Row label={<>Size{marked(`unitOfMeasure.${language}`)}</>}>{p.unitOfMeasure[language]?.value} {p.unitOfMeasure[language]?.title}</Row>
-              <Row label={<>Detail description{marked(`detailDescription.${language}`)}</>}>
-                {detailText || "—"}
-                {detailText && <span className={`mt-1 block text-xs ${detailText.length > DETAIL_DESCRIPTION_LIMIT ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}>{detailText.length} characters{detailText.length > DETAIL_DESCRIPTION_LIMIT ? ` · guideline ${DETAIL_DESCRIPTION_LIMIT}` : ""}</span>}
+              <Row label={<>Product name{marked(`productName.${variant.id}`)}</>}>{variant.productName || "—"}</Row>
+              {variant.miniTitle && <Row label="Mini title">{variant.miniTitle}</Row>}
+              {variant.optionName && <Row label="Option name">{variant.optionName}</Row>}
+              {variant.unit && <Row label={<>Size{marked(`unitOfMeasure.${variant.id}`)}</>}>{[variant.unit.value, variant.unit.title].filter(Boolean).join(" ") || "—"}</Row>}
+              <Row label={<>Short description{marked(`shortDescription.${variant.id}`)}</>}>
+                {shortText || "—"}
+                {shortText && <span className={`mt-1 block text-xs ${shortText.length > SHORT_DESCRIPTION_GUIDELINE ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}>{shortText.length} characters{shortText.length > SHORT_DESCRIPTION_GUIDELINE ? ` · guideline ${SHORT_DESCRIPTION_GUIDELINE}` : ""}</span>}
               </Row>
             </dl>
             <div>
-              <h3 className="mb-2 text-sm font-semibold">Long description{marked(`longDescription.${language}`)}</h3>
+              <h3 className="mb-2 text-sm font-semibold">Long description{marked(`longDescription.${variant.id}`)}</h3>
               {longHtml
                 ? <div className="space-y-2 rounded-lg border bg-card p-4 text-sm [&_li]:ml-5 [&_li]:list-disc [&_ul]:space-y-1" dangerouslySetInnerHTML={{ __html: longHtml }} />
                 : <p className="text-sm text-red-700 dark:text-red-300">Missing for this language.</p>}

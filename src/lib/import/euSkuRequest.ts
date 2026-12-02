@@ -1,4 +1,7 @@
 import type { Workbook, Worksheet, Cell, CellValue } from "exceljs";
+import { MARKET_INFO, type CategoryGroup, type Facet, type IssueSeverity, type MarketCode, type ParseIssue } from "./skuModel";
+
+export type { CategoryGroup, Facet, IssueSeverity, ParseIssue };
 
 /**
  * Parser for the "EU SKU Request Form" workbook (one SKU per file).
@@ -11,48 +14,23 @@ import type { Workbook, Worksheet, Cell, CellValue } from "exceljs";
 
 export type EuLocale = "en" | "nlNL" | "deDE" | "plPL" | "ltLT";
 export const EU_LOCALES: EuLocale[] = ["en", "nlNL", "deDE", "plPL", "ltLT"];
-export const DETAIL_DESCRIPTION_LIMIT = 180;
-export const MIN_RECOMMENDED = 12;
 
-/** Stamps the team uses (the app's stamp list); the workbook's Reference sheet adds more. */
-export const KNOWN_STAMPS = ["New", "Limited Time", "Limited Time Offer", "Savings Pack", "While Supplies Last", "Special Offer", "Black Week", "Limited Shelf Life"];
 /** The stamp rows also hold image/asset update markers, which are not stamps. */
 const ASSET_UPDATE = /^(image hero|more info pdf|label|new updated)$/i;
 
-export type IssueSeverity = "error" | "warning" | "info";
-export interface ParseIssue {
-  severity: IssueSeverity;
-  field: string;
-  message: string;
-}
-
 export type PerLocale<T> = Partial<Record<EuLocale, T>>;
 
-/** Savings are quoted per market: UK in GBP, IE/NL/DE/LT in EUR, PL in PLN. */
-export type Market = "UK" | "EU" | "PL";
-export const MARKETS: Market[] = ["UK", "EU", "PL"];
-export const MARKET_CURRENCY: Record<Market, string> = { UK: "GBP", EU: "EUR", PL: "PLN" };
-export const MARKET_CULTURES: Record<Market, string[]> = {
-  UK: ["enGB"],
-  EU: ["enIE", "nlNL", "deDE", "ltLT"],
-  PL: ["plPL"],
-};
-export type MarketSavings = Partial<Record<Market, { preferred?: number; direct?: number }>>;
+/** The EU form quotes savings per market: UK in GBP, IE/NL/DE/LT in EUR, PL in PLN. */
+export type EuMarket = Extract<MarketCode, "UK" | "EU" | "PL">;
+export const EU_MARKETS: EuMarket[] = ["UK", "EU", "PL"];
+export type EuMarketSavings = Partial<Record<EuMarket, { preferred?: number; direct?: number }>>;
 
 export interface SavingAmount {
   tier: "PREFERRED" | "DIRECT";
   currency: string;
   amount: number;
 }
-export interface CategoryGroup {
-  group: string;
-  path: string[];
-}
-export interface Facet {
-  name: string;
-  values: string[];
-}
-export interface OffSale {
+export interface EuOffSale {
   kind: string;
   titles: Record<string, string>;
 }
@@ -73,9 +51,9 @@ export interface EuSkuRequest {
   comments: string[];
   savings: SavingAmount[];
   /** Savings grouped by market (preferred-customer amount is what the storefront shows). */
-  savingsByMarket: MarketSavings;
+  savingsByMarket: EuMarketSavings;
   /** Markets this request covers, derived from which currencies it quotes. */
-  markets: Market[];
+  markets: EuMarket[];
   /**
    * Fill colour of cells that were highlighted, keyed by field (e.g. "savings", "productName.nlNL").
    * Requesters seem to use colour to mark updated content, but the meaning of each colour is not
@@ -94,7 +72,7 @@ export interface EuSkuRequest {
   detailDescription: PerLocale<string>;
   /** Long description as simple HTML (p / strong / ul / li only). */
   longDescriptionHtml: PerLocale<string>;
-  offSale: OffSale | null;
+  offSale: EuOffSale | null;
   /** Stamps to show on the product (e.g. Black Week, New, Limited Shelf Life). */
   stamps: string[];
   /** Image/asset update markers from the stamp rows (e.g. "Image hero"); these are not stamps. */
@@ -224,7 +202,7 @@ export function parseFacet(text: string): Facet | null {
   return { name: name.trim(), values: values.map((v) => v.trim()).filter(Boolean) };
 }
 
-export function parseOffSale(text: string): OffSale | null {
+export function parseOffSale(text: string): EuOffSale | null {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return null;
   const titles: Record<string, string> = {};
@@ -306,8 +284,6 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
   if (launch.issue) issue(launch.date ? "warning" : "error", "launch", launch.issue);
 
   const sku = oneLine(valueOf(/^SKU number/i));
-  if (!sku) issue("error", "sku", "SKU number is missing.");
-  else if (!/^\d+$/.test(sku)) issue("error", "sku", `SKU number "${sku}" is not numeric.`);
 
   const categoriesRaw = valueOf(/^Category/i);
   const categories = categoriesRaw ? parseCategories(categoriesRaw) : [];
@@ -325,41 +301,18 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
   const recommended = recommendedTokens.filter((t) => /^\d+$/.test(t));
   const badTokens = recommendedTokens.filter((t) => !/^\d+$/.test(t));
   if (badTokens.length) issue("warning", "recommended", `Recommended Products has non-numeric entries: ${badTokens.slice(0, 5).join(", ")}.`);
-  if (recommended.length < MIN_RECOMMENDED) issue("warning", "recommended", `Only ${recommended.length} recommended SKUs (minimum ${MIN_RECOMMENDED}).`);
-  if (new Set(recommended).size !== recommended.length) issue("warning", "recommended", "Recommended Products contains duplicates.");
-  if (sku && recommended.includes(sku)) issue("error", "recommended", "SKU recommends itself.");
 
   const comments = findRows(ws, /^Comments/i).map((r) => cellText(ws.getCell(r, 3))).filter(Boolean);
 
   const savings = parseSavings(valueOf(/^Saving/i));
-  if (!savings.length) issue("error", "savings", "Savings amounts are missing or unreadable (expected Preferred Customer / Direct Customer per currency).");
-  for (const tier of ["PREFERRED", "DIRECT"] as const) {
-    const t = savings.filter((s) => s.tier === tier);
-    if (savings.length && !t.length) issue("error", "savings", `No ${tier.toLowerCase()} customer savings found.`);
-    if (t.some((s) => s.amount <= 0)) issue("warning", "savings", `${tier.toLowerCase()} customer savings contains a zero amount.`);
-  }
-  const savingsByMarket: MarketSavings = {};
-  for (const market of MARKETS) {
-    const currency = MARKET_CURRENCY[market];
-    const preferred = savings.find((s) => s.tier === "PREFERRED" && s.currency === currency)?.amount;
-    const direct = savings.find((s) => s.tier === "DIRECT" && s.currency === currency)?.amount;
+  const savingsByMarket: EuMarketSavings = {};
+  for (const market of EU_MARKETS) {
+    const currency = MARKET_INFO[market].currency;
+    const preferred = savings.find((x) => x.tier === "PREFERRED" && x.currency === currency)?.amount;
+    const direct = savings.find((x) => x.tier === "DIRECT" && x.currency === currency)?.amount;
     if (preferred !== undefined || direct !== undefined) savingsByMarket[market] = { preferred, direct };
-    if (preferred !== undefined && direct !== undefined && preferred >= direct) {
-      issue("warning", `savings.${market}`, `${market} preferred savings (${preferred}) is not lower than direct (${direct}); check for a typo.`);
-    }
-    if ((preferred === undefined) !== (direct === undefined)) issue("error", `savings.${market}`, `${market} (${currency}) has only one customer tier.`);
   }
-  const markets = MARKETS.filter((m) => savingsByMarket[m]);
-  for (const s of savings) if (!Object.values(MARKET_CURRENCY).includes(s.currency)) issue("warning", "savings", `Unexpected currency ${s.currency}.`);
-  // The language columns say which markets are expected; each needs a matching savings amount.
-  const expected: Market[] = [];
-  // The English column also serves IE in EU-only files ("GBEN - IE"), so it only implies UK when it is the sole column.
-  if (locales.length === 1 && locales[0] === "en") expected.push("UK");
-  if (locales.some((l) => l === "nlNL" || l === "deDE" || l === "ltLT")) expected.push("EU");
-  if (locales.includes("plPL")) expected.push("PL");
-  for (const m of expected) {
-    if (savings.length && !savingsByMarket[m]) issue("error", `savings.${m}`, `No ${MARKET_CURRENCY[m]} savings for ${m}, but the form has ${m} content.`);
-  }
+  const markets = EU_MARKETS.filter((m) => savingsByMarket[m]);
 
   const hiddenRow = rowOf(/^Hidden/i);
   const hidden = hiddenRow ? [2, 3, 4].some((c) => Boolean(cellText(ws.getCell(hiddenRow, c)))) : false;
@@ -369,15 +322,10 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
   const unitOfMeasure: PerLocale<{ title: string; value: string }> = {};
   for (const l of locales) {
     unitOfMeasure[l] = { title: uomTitles[l] ?? "", value: uomValues[l] ?? "" };
-    if (!uomTitles[l] || !uomValues[l]) issue("warning", `unitOfMeasure.${l}`, `Unit of measure is incomplete for ${l}.`);
   }
 
   const productName = perLocale(/^Product Name/i);
-  for (const l of locales) if (!productName[l]) issue("error", `productName.${l}`, `Product name is missing for ${l}.`);
   const miniTitle = perLocale(/^Mini Title/i);
-  for (const [l, v] of Object.entries(miniTitle)) {
-    if (v.length > 35) issue("info", `miniTitle.${l}`, `Mini title is ${v.length} characters (guideline is 35).`);
-  }
   const optionName = perLocale(/^Option Name/i);
 
   // Detail description: the row after its label. A bold leading run is the product name, not copy.
@@ -390,10 +338,8 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
       const lead = rich.runs[0]?.bold ? rich.runs[0].text : "";
       const text = oneLine(rich.text.slice(lead.length));
       detailDescription[locale] = text;
-      if (text.length > DETAIL_DESCRIPTION_LIMIT) issue("info", `detailDescription.${locale}`, `Detail description is ${text.length} characters (guideline is ${DETAIL_DESCRIPTION_LIMIT}; not enforced).`);
     }
   } else issue("warning", "detailDescription", "No detail description section found.");
-  for (const l of locales) if (detailLabel && !detailDescription[l]) issue("error", `detailDescription.${l}`, `Detail description is missing for ${l}.`);
 
   // Long description: every row between its label and the off-sale title row, per language column.
   const longLabel = rowOf(/^Long description/i);
@@ -406,22 +352,9 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
       const html = longDescriptionHtml(cells);
       if (html) longDescriptionHtmlByLocale[locale] = html;
     }
-    for (const l of locales) if (!longDescriptionHtmlByLocale[l]) issue("error", `longDescription.${l}`, `Long description is missing for ${l}.`);
   } else issue("error", "longDescription", "Long description section not found.");
 
-  // Translations identical to English were almost certainly left untranslated.
-  for (const l of locales.filter((x) => x !== "en")) {
-    if (detailDescription[l] && detailDescription.en && detailDescription[l] === detailDescription.en) {
-      issue("warning", `detailDescription.${l}`, `Detail description for ${l} is identical to English (not translated?).`);
-    }
-    if (longDescriptionHtmlByLocale[l] && longDescriptionHtmlByLocale.en && longDescriptionHtmlByLocale[l] === longDescriptionHtmlByLocale.en) {
-      issue("warning", `longDescription.${l}`, `Long description for ${l} is identical to English (not translated?).`);
-    }
-  }
-
   const offSale = offSaleRow ? parseOffSale(cellText(ws.getCell(offSaleRow, 3))) : null;
-  if (!offSale) issue("warning", "offSale", "Item Off-Sale Title is missing.");
-  else if (!offSale.kind) issue("warning", "offSale", "Off-sale kind (Limited time offer / Permanent item) not found.");
 
   const stampRowValues = findRows(ws, /^Stamps/i).map((r) => oneLine(cellText(ws.getCell(r, 3)))).filter(Boolean);
   const reference = wb.getWorksheet("Reference");
@@ -441,16 +374,8 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
   const isAssetUpdate = (value: string) => ASSET_UPDATE.test(value) || assetNames.has(value.toLowerCase());
   const stamps = stampRowValues.filter((value) => !isAssetUpdate(value));
   const assetUpdates = stampRowValues.filter(isAssetUpdate);
-  const knownStamps = new Set([...KNOWN_STAMPS, ...referenceStamps].map((s) => s.toLowerCase()));
-  for (const s of stamps) if (!knownStamps.has(s.toLowerCase())) issue("warning", "stamps", `"${s}" is not a recognised stamp.`);
-  if (stamps.length > 4) issue("warning", "stamps", "More than four stamps selected.");
 
   const imageNote = valueOf(/^Please use/i);
-  // The image note names the US/source SKU. A form whose own SKU equals it was usually filled with the wrong number.
-  if (sku && new RegExp(`\\b${sku}\\b`).test(imageNote)) {
-    issue("warning", "sku", `SKU ${sku} also appears in the image reference ("${imageNote}"); the SKU number may be the source SKU rather than this request's SKU.`);
-  }
-
   const highlights: Record<string, string> = {};
   const mark = (field: string, cell: Cell) => {
     const color = fillOf(cell);
@@ -526,7 +451,7 @@ export function crossCheck(parsed: EuSkuRequest, fileName: string, folder?: stri
     }
   }
   // Compare the folder the request was filed under with the markets its savings actually cover.
-  const folderMarkets: Market[] | null = !folder ? null : /^uk$/i.test(folder) ? ["UK"] : /^eu$/i.test(folder) ? ["EU", "PL"] : /^all/i.test(folder) ? ["UK", "EU", "PL"] : null;
+  const folderMarkets: EuMarket[] | null = !folder ? null : /^uk$/i.test(folder) ? ["UK"] : /^eu$/i.test(folder) ? ["EU", "PL"] : /^all/i.test(folder) ? ["UK", "EU", "PL"] : null;
   if (folderMarkets) {
     const missing = folderMarkets.filter((m) => !parsed.markets.includes(m));
     const extra = parsed.markets.filter((m) => !folderMarkets.includes(m));
@@ -534,112 +459,4 @@ export function crossCheck(parsed: EuSkuRequest, fileName: string, folder?: stri
     if (extra.length) issues.push({ severity: "warning", field: "markets", message: `Filed under "${folder}" but also quotes savings for ${extra.join(", ")}.` });
   }
   return issues;
-}
-
-export interface BatchItem {
-  fileName: string;
-  folder: string;
-  parsed: EuSkuRequest;
-  modifiedAt?: Date;
-}
-
-/** Fields compared when the same SKU is submitted twice. */
-function comparable(p: EuSkuRequest, shared: Market[]) {
-  return {
-    launchDate: p.launchDate ?? "",
-    productName: p.productName.en ?? "",
-    detailDescription: p.detailDescription.en ?? "",
-    recommended: [...p.recommended].sort().join(","),
-    stamps: [...p.stamps].sort().join(","),
-    assetUpdates: [...p.assetUpdates].sort().join(","),
-    longDescription: p.longDescriptionHtml.en ?? "",
-    // Translations are compared together so a change in any language shows up as one field.
-    translatedCopy: JSON.stringify([p.productName, p.detailDescription, p.longDescriptionHtml, p.unitOfMeasure]),
-    // Only markets both requests cover can differ; a UK-only request has no EU savings to compare.
-    ...Object.fromEntries(shared.map((m) => [`savings.${m}`, JSON.stringify(p.savingsByMarket[m] ?? null)])),
-  };
-}
-
-export interface RequestDiff {
-  addedMarkets: Market[];
-  removedMarkets: Market[];
-  /** Field names whose values differ (savings are only compared for markets both cover). */
-  changed: string[];
-}
-
-/** What differs between two requests for the same SKU. `covered` is true when `a`'s markets are all in `b`. */
-export function diffRequests(a: EuSkuRequest, b: EuSkuRequest): RequestDiff & { covered: boolean } {
-  const shared = a.markets.filter((m) => b.markets.includes(m));
-  const left: Record<string, string> = comparable(a, shared);
-  const right: Record<string, string> = comparable(b, shared);
-  return {
-    addedMarkets: b.markets.filter((m) => !a.markets.includes(m)),
-    removedMarkets: a.markets.filter((m) => !b.markets.includes(m)),
-    changed: Object.keys(left).filter((k) => left[k] !== right[k]),
-    covered: a.markets.every((m) => b.markets.includes(m)),
-  };
-}
-
-/** Human-readable change list for a new version, e.g. ["added market UK", "launchDate"]. */
-export function describeChanges(previous: EuSkuRequest, next: EuSkuRequest): string[] {
-  const d = diffRequests(previous, next);
-  return [...d.addedMarkets.map((m) => `added market ${m}`), ...d.removedMarkets.map((m) => `removed market ${m}`), ...d.changed];
-}
-
-/**
- * Cross-request checks within one batch (e.g. one sprint's folder). Returns issues keyed by item index.
- * The same SKU filed twice usually means a request was widened (EU, then all markets); the report says
- * which markets the later one adds and which shared fields differ, so the newer one can supersede the older.
- */
-export function analyzeBatch(items: BatchItem[]): Map<number, ParseIssue[]> {
-  const out = new Map<number, ParseIssue[]>();
-  const add = (index: number, issue: ParseIssue) => out.set(index, [...(out.get(index) ?? []), issue]);
-
-  const bySku = new Map<string, number[]>();
-  items.forEach((item, i) => item.parsed.sku && bySku.set(item.parsed.sku, [...(bySku.get(item.parsed.sku) ?? []), i]));
-  for (const [sku, indexes] of bySku) {
-    if (indexes.length < 2) continue;
-    for (const i of indexes) {
-      for (const j of indexes.filter((x) => x !== i)) {
-        const a = items[i].parsed;
-        const b = items[j].parsed;
-        const aMarkets = a.markets.join("+") || "no markets";
-        const bMarkets = b.markets.join("+") || "no markets";
-        const { covered, changed: differs } = diffRequests(a, b);
-        add(i, {
-          severity: "warning",
-          field: "sku",
-          message: `SKU ${sku} is also requested in "${items[j].folder || items[j].fileName}" (${bMarkets}); this one covers ${aMarkets}.` +
-            (covered && a.markets.length < b.markets.length ? " The other request covers all of these markets, so one may supersede the other (check which is current)." : "") +
-            (differs.length ? ` Differs in: ${differs.join(", ")}.` : " Shared fields are identical."),
-        });
-      }
-    }
-  }
-
-  const launches = new Map<string, number>();
-  items.forEach((item) => item.parsed.launchDate && launches.set(item.parsed.launchDate, (launches.get(item.parsed.launchDate) ?? 0) + 1));
-  const common = [...launches.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  items.forEach((item, i) => {
-    if (common && item.parsed.launchDate && item.parsed.launchDate !== common) {
-      add(i, { severity: "warning", field: "launch", message: `Launch ${item.parsed.launchDate} differs from the batch's most common date (${common}).` });
-    }
-  });
-
-  // Two different SKUs with the same product name usually means a form was copied and not updated.
-  const byName = new Map<string, number[]>();
-  const norm = (s: string) => s.replace(/[®™]/g, "").replace(/s+/g, " ").trim().toLowerCase();
-  items.forEach((item, i) => {
-    const name = norm(item.parsed.productName.en ?? "");
-    if (name) byName.set(name, [...(byName.get(name) ?? []), i]);
-  });
-  for (const indexes of byName.values()) {
-    const skus = new Set(indexes.map((i) => items[i].parsed.sku));
-    if (skus.size < 2) continue;
-    for (const i of indexes) {
-      const others = [...skus].filter((s) => s !== items[i].parsed.sku);
-      add(i, { severity: "warning", field: "productName.en", message: `Same product name as SKU ${others.join(", ")}; was this form copied and not updated?` });
-    }
-  }
-  return out;
 }

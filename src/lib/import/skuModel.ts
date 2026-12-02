@@ -1,0 +1,293 @@
+/**
+ * The shared SKU request model. Every request format (EU Excel, US/CA Word, Mexico Word, ...) is parsed into this
+ * one shape, so staging, versioning, validation and the review screen never depend on which template a request
+ * arrived in. A parser's only job is reading its own format into a SkuRequest; the rules below then apply to all of them.
+ */
+
+export type IssueSeverity = "error" | "warning" | "info";
+export interface ParseIssue {
+  severity: IssueSeverity;
+  field: string;
+  message: string;
+}
+
+/** Culture codes, matching the database's Culture enum. */
+export type Culture = "enUS" | "esUS" | "enCA" | "frCA" | "esMX" | "enGB" | "enIE" | "nlNL" | "deDE" | "plPL" | "ltLT";
+
+/** A pricing market: where one savings amount, in one currency, applies. */
+export type MarketCode = "US" | "CA" | "MX" | "UK" | "EU" | "PL";
+export const MARKET_ORDER: MarketCode[] = ["US", "CA", "MX", "UK", "EU", "PL"];
+export const MARKET_INFO: Record<MarketCode, { label: string; currency: string; cultures: Culture[] }> = {
+  US: { label: "US", currency: "USD", cultures: ["enUS", "esUS"] },
+  CA: { label: "Canada", currency: "CAD", cultures: ["enCA", "frCA"] },
+  MX: { label: "Mexico", currency: "MXN", cultures: ["esMX"] },
+  UK: { label: "UK", currency: "GBP", cultures: ["enGB"] },
+  EU: { label: "IE · NL · DE · LT", currency: "EUR", cultures: ["enIE", "nlNL", "deDE", "ltLT"] },
+  PL: { label: "Poland", currency: "PLN", cultures: ["plPL"] },
+};
+export const marketOfCulture = (culture: Culture): MarketCode => MARKET_ORDER.find((m) => MARKET_INFO[m].cultures.includes(culture))!;
+const languageOf = (culture: Culture) => culture.slice(0, 2);
+
+export interface CategoryGroup {
+  group: string;
+  path: string[];
+}
+export interface Facet {
+  name: string;
+  values: string[];
+}
+export interface OffSale {
+  kind: string;
+  /** Message per market or region where the request gives one (e.g. NL: "Uitverkocht"). */
+  messages: Record<string, string>;
+}
+
+/** One block of copy, and the cultures it is used for. EU's English column is one variant covering enGB and enIE. */
+export interface SkuVariant {
+  /** Stable key, used for highlights and issue fields (e.g. "en", "nlNL", "enUS"). */
+  id: string;
+  label: string;
+  cultures: Culture[];
+  productName: string;
+  /** The abbreviated description shown near the top of the product page. */
+  shortDescription: string;
+  longDescriptionHtml: string;
+  unit: { title: string; value: string } | null;
+  miniTitle?: string;
+  optionName?: string;
+}
+
+export interface MarketSavings {
+  market: MarketCode;
+  currency: string;
+  /** The amount shown on the product page. */
+  amount: number | null;
+  /** A second figure kept for reference (EU: the direct-customer amount). */
+  reference?: number | null;
+  /** The original wording when the request gave prose rather than a number (e.g. "Save up to $2.50"). */
+  text?: string;
+}
+
+export interface SkuRequest {
+  schemaVersion: 1;
+  /** Which template this came from (an ImportProfile id). */
+  format: string;
+  /** SKU number; empty when the request does not have one yet. */
+  sku: string;
+  title: string;
+  launchDate: string | null;
+  /** The launch wording as written, for display. */
+  launchText?: string;
+  offSaleDate?: string | null;
+  /** Markets the request covers, in MARKET_ORDER. */
+  markets: MarketCode[];
+  savings: MarketSavings[];
+  /** Column headings for the two savings figures; defaults are used when absent. */
+  savingsLabels?: { amount: string; reference: string };
+  variants: SkuVariant[];
+  categories: CategoryGroup[];
+  categoriesRaw: string;
+  facets: Facet[];
+  recommended: string[];
+  accessories: string[];
+  stamps: string[];
+  /** Image/asset update markers that sit beside the stamps (e.g. "Image hero"); not stamps. */
+  assetUpdates: string[];
+  images: { note: string };
+  offSale: OffSale | null;
+  comments: string[];
+  /** Cell colours the requester used, keyed by field (e.g. "savings", "productName.nlNL"). */
+  highlights: Record<string, string>;
+}
+
+export const MIN_RECOMMENDED = 12;
+export const SHORT_DESCRIPTION_GUIDELINE = 180;
+export const MINI_TITLE_GUIDELINE = 35;
+/** Stamps the team uses (the app's stamp list); a format's own reference list can add more. */
+export const KNOWN_STAMPS = ["New", "Limited Time", "Limited Time Offer", "Savings Pack", "While Supplies Last", "Special Offer", "Black Week", "Limited Shelf Life"];
+
+const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+
+/**
+ * The rules every request is held to, whatever format it came in. These flag likely mistakes (a SKU number copied from
+ * another request, missing recommended products, a market with copy but no savings); guidelines are soft flags ("info").
+ */
+export function validateSkuRequest(request: SkuRequest, options: { knownStamps?: string[] } = {}): ParseIssue[] {
+  const issues: ParseIssue[] = [];
+  const add = (severity: IssueSeverity, field: string, message: string) => issues.push({ severity, field, message });
+  const { sku } = request;
+
+  if (!sku) add("error", "sku", "SKU number is missing.");
+  else if (!/^\d+$/.test(sku)) add("error", "sku", `SKU number "${sku}" is not numeric.`);
+
+  if (request.recommended.length < MIN_RECOMMENDED) add("warning", "recommended", `Only ${request.recommended.length} recommended SKUs (minimum ${MIN_RECOMMENDED}).`);
+  if (new Set(request.recommended).size !== request.recommended.length) add("warning", "recommended", "Recommended Products contains duplicates.");
+  if (sku && request.recommended.includes(sku)) add("error", "recommended", "SKU recommends itself.");
+
+  // Savings.
+  if (!request.savings.length) add("error", "savings", "No savings amount was found.");
+  const hasReference = request.savings.some((s) => s.reference != null);
+  for (const s of request.savings) {
+    const label = MARKET_INFO[s.market].label;
+    if (s.currency !== MARKET_INFO[s.market].currency) add("warning", `savings.${s.market}`, `${label} savings is in ${s.currency}; expected ${MARKET_INFO[s.market].currency}.`);
+    if (s.amount === null && s.text) add("warning", `savings.${s.market}`, `Review the ${label} savings: "${s.text}" could not be read as an amount.`);
+    if (s.amount !== null && s.amount <= 0) add("warning", `savings.${s.market}`, `${label} savings is zero.`);
+    if (hasReference && (s.amount === null) !== (s.reference == null)) add("error", `savings.${s.market}`, `${label} (${s.currency}) has only one of the two savings figures.`);
+    if (s.amount !== null && s.reference != null && s.amount >= s.reference) add("warning", `savings.${s.market}`, `${label} savings (${s.amount}) is not lower than the reference (${s.reference}); check for a typo.`);
+  }
+  // Every market that has copy needs savings, once any market has them.
+  if (request.savings.length) {
+    const covered = new Set(request.savings.map((s) => s.market));
+    const wanted = new Set(request.variants.flatMap((v) => v.cultures.map(marketOfCulture)));
+    for (const market of MARKET_ORDER.filter((m) => wanted.has(m) && !covered.has(m))) {
+      add("error", `savings.${market}`, `No ${MARKET_INFO[market].currency} savings for ${MARKET_INFO[market].label}, but the request has ${MARKET_INFO[market].label} content.`);
+    }
+  }
+
+  // Copy, per variant.
+  const first = request.variants[0];
+  for (const v of request.variants) {
+    if (!v.productName) add("error", `productName.${v.id}`, `Product name is missing for ${v.label}.`);
+    if (!v.shortDescription) add("error", `shortDescription.${v.id}`, `Short description is missing for ${v.label}.`);
+    if (!v.longDescriptionHtml) add("error", `longDescription.${v.id}`, `Long description is missing for ${v.label}.`);
+    if (v.unit && (!v.unit.title || !v.unit.value)) add("warning", `unitOfMeasure.${v.id}`, `Unit of measure is incomplete for ${v.label}.`);
+    if (v.shortDescription.length > SHORT_DESCRIPTION_GUIDELINE) add("info", `shortDescription.${v.id}`, `Short description is ${v.shortDescription.length} characters (guideline is ${SHORT_DESCRIPTION_GUIDELINE}; not enforced).`);
+    if (v.miniTitle && v.miniTitle.length > MINI_TITLE_GUIDELINE) add("info", `miniTitle.${v.id}`, `Mini title is ${v.miniTitle.length} characters (guideline is ${MINI_TITLE_GUIDELINE}).`);
+    // Copy in another language that is identical to the first variant was almost certainly left untranslated.
+    if (first && v !== first && v.cultures[0] && first.cultures[0] && languageOf(v.cultures[0]) !== languageOf(first.cultures[0])) {
+      if (v.shortDescription && v.shortDescription === first.shortDescription) add("warning", `shortDescription.${v.id}`, `Short description for ${v.label} is identical to ${first.label} (not translated?).`);
+      if (v.longDescriptionHtml && v.longDescriptionHtml === first.longDescriptionHtml) add("warning", `longDescription.${v.id}`, `Long description for ${v.label} is identical to ${first.label} (not translated?).`);
+    }
+  }
+
+  if (!request.offSale) add("warning", "offSale", "Off-sale messaging is missing.");
+  else if (!request.offSale.kind) add("warning", "offSale", "Off-sale kind (Limited time offer / Permanent item) not found.");
+
+  const known = new Set([...KNOWN_STAMPS, ...(options.knownStamps ?? [])].map((s) => s.toLowerCase()));
+  for (const stamp of request.stamps) if (!known.has(stamp.toLowerCase())) add("warning", "stamps", `"${stamp}" is not a recognised stamp.`);
+  if (request.stamps.length > 4) add("warning", "stamps", "More than four stamps selected.");
+
+  // The image note names the source SKU; a request whose own SKU equals it was usually filled with the wrong number.
+  if (sku && new RegExp(`\\b${sku}\\b`).test(request.images.note)) {
+    add("warning", "sku", `SKU ${sku} also appears in the image reference ("${request.images.note}"); the SKU number may be the source SKU rather than this request's SKU.`);
+  }
+  return issues;
+}
+
+export interface RequestDiff {
+  addedMarkets: MarketCode[];
+  removedMarkets: MarketCode[];
+  /** Field names whose values differ (savings only for markets both requests cover). */
+  changed: string[];
+  /** True when every market in `a` is also in `b`. */
+  covered: boolean;
+}
+
+/** The fields compared when the same SKU is submitted again. */
+function comparable(request: SkuRequest, sharedMarkets: MarketCode[], sharedVariants: Set<string>) {
+  const primary = request.variants[0];
+  return {
+    launchDate: request.launchDate ?? "",
+    offSaleDate: request.offSaleDate ?? "",
+    productName: primary?.productName ?? "",
+    shortDescription: primary?.shortDescription ?? "",
+    longDescription: primary?.longDescriptionHtml ?? "",
+    unitOfMeasure: JSON.stringify(primary?.unit ?? null),
+    // Every language both requests have, together, so a change in any of them shows up as one field.
+    translatedCopy: JSON.stringify(request.variants.filter((v) => sharedVariants.has(v.id)).map((v) => [v.id, v.productName, v.shortDescription, v.longDescriptionHtml])),
+    recommended: [...request.recommended].sort().join(","),
+    accessories: [...request.accessories].sort().join(","),
+    stamps: [...request.stamps].sort().join(","),
+    assetUpdates: [...request.assetUpdates].sort().join(","),
+    // Only markets both requests cover can differ; a UK-only request has no EU savings to compare.
+    ...Object.fromEntries(
+      sharedMarkets.map((m) => {
+        const s = request.savings.find((x) => x.market === m);
+        return [`savings.${m}`, JSON.stringify(s ? [s.amount, s.reference ?? null] : null)];
+      })
+    ),
+  };
+}
+
+export function diffSkuRequests(a: SkuRequest, b: SkuRequest): RequestDiff {
+  const shared = a.markets.filter((m) => b.markets.includes(m));
+  const sharedVariants = new Set(a.variants.map((v) => v.id).filter((id) => b.variants.some((v) => v.id === id)));
+  const left: Record<string, string> = comparable(a, shared, sharedVariants);
+  const right: Record<string, string> = comparable(b, shared, sharedVariants);
+  return {
+    addedMarkets: b.markets.filter((m) => !a.markets.includes(m)),
+    removedMarkets: a.markets.filter((m) => !b.markets.includes(m)),
+    changed: Object.keys(left).filter((key) => left[key] !== right[key]),
+    covered: a.markets.every((m) => b.markets.includes(m)),
+  };
+}
+
+/** Human-readable change list for a new version, e.g. ["added market UK", "launchDate"]. */
+export function describeSkuChanges(previous: SkuRequest, next: SkuRequest): string[] {
+  const d = diffSkuRequests(previous, next);
+  return [...d.addedMarkets.map((m) => `added market ${m}`), ...d.removedMarkets.map((m) => `removed market ${m}`), ...d.changed];
+}
+
+export interface SkuBatchItem {
+  fileName: string;
+  folder: string;
+  request: SkuRequest;
+  modifiedAt?: Date;
+}
+
+/**
+ * Checks across the requests in one upload (e.g. one sprint's folder). Returns issues keyed by item index.
+ * The same SKU filed twice usually means a request was widened (EU, then all markets); the issue says which markets each
+ * one covers and which shared fields differ, so the newer one can supersede the older.
+ */
+export function analyzeSkuBatch(items: SkuBatchItem[]): Map<number, ParseIssue[]> {
+  const out = new Map<number, ParseIssue[]>();
+  const add = (index: number, issue: ParseIssue) => out.set(index, [...(out.get(index) ?? []), issue]);
+
+  const bySku = new Map<string, number[]>();
+  items.forEach((item, i) => item.request.sku && bySku.set(item.request.sku, [...(bySku.get(item.request.sku) ?? []), i]));
+  for (const [sku, indexes] of bySku) {
+    if (indexes.length < 2) continue;
+    for (const i of indexes) {
+      for (const j of indexes.filter((x) => x !== i)) {
+        const a = items[i].request;
+        const b = items[j].request;
+        const { covered, changed } = diffSkuRequests(a, b);
+        add(i, {
+          severity: "warning",
+          field: "sku",
+          message:
+            `SKU ${sku} is also requested in "${items[j].folder || items[j].fileName}" (${b.markets.join("+") || "no markets"}); this one covers ${a.markets.join("+") || "no markets"}.` +
+            (covered && a.markets.length < b.markets.length ? " The other request covers all of these markets, so one may supersede the other (check which is current)." : "") +
+            (changed.length ? ` Differs in: ${changed.join(", ")}.` : " Shared fields are identical."),
+        });
+      }
+    }
+  }
+
+  const launches = new Map<string, number>();
+  items.forEach((item) => item.request.launchDate && launches.set(item.request.launchDate, (launches.get(item.request.launchDate) ?? 0) + 1));
+  const common = [...launches.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  items.forEach((item, i) => {
+    if (common && item.request.launchDate && item.request.launchDate !== common) {
+      add(i, { severity: "warning", field: "launch", message: `Launch ${item.request.launchDate} differs from the batch's most common date (${common}).` });
+    }
+  });
+
+  // Two different SKUs with the same product name usually means a form was copied and not updated.
+  const normName = (value: string) => oneLine(value.replace(/[®™]/g, "")).toLowerCase();
+  const byName = new Map<string, number[]>();
+  items.forEach((item, i) => {
+    const name = normName(item.request.variants[0]?.productName ?? "");
+    if (name) byName.set(name, [...(byName.get(name) ?? []), i]);
+  });
+  for (const indexes of byName.values()) {
+    const skus = new Set(indexes.map((i) => items[i].request.sku));
+    if (skus.size < 2) continue;
+    for (const i of indexes) {
+      const others = [...skus].filter((s) => s !== items[i].request.sku);
+      add(i, { severity: "warning", field: "productName", message: `Same product name as SKU ${others.join(", ")}; was this form copied and not updated?` });
+    }
+  }
+  return out;
+}

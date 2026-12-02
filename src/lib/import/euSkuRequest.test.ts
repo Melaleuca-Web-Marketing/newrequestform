@@ -2,7 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import { workbook } from "./testWorkbook";
-import { analyzeBatch, crossCheck, parseCategories, parseEuSkuWorkbook, parseFacet, parseLaunch, parseOffSale, parseSavings } from "./euSkuRequest";
+import { crossCheck, parseCategories, parseEuSkuWorkbook, parseFacet, parseLaunch, parseOffSale, parseSavings } from "./euSkuRequest";
+import { toSkuRequest } from "./euToSku";
+import { getImportProfile } from "./profiles";
+
+/** The whole EU pipeline: reader, mapping to the shared model, and the shared rules. */
+const run = (wb: ExcelJS.Workbook, fileName = "79178_Serum_EN_NL.xlsx", folder = "") => getImportProfile("EU_SKU_FORM")!.parse(wb, { fileName, folder });
 
 test("reads label-driven fields regardless of row position", () => {
   const p = parseEuSkuWorkbook(workbook({ extraRow: true }));
@@ -16,31 +21,16 @@ test("reads label-driven fields regardless of row position", () => {
   assert.deepEqual(p.offSale, { kind: "Limited time offer", titles: { UK: "Sold out", NL: "Uitverkocht" } });
 });
 
-test("reports problems instead of throwing", () => {
-  const p = parseEuSkuWorkbook(workbook({ extraRow: true }));
-  const fields = p.issues.map((i) => i.field);
-  assert.ok(fields.includes("launch"), "misspelled launch month");
-  assert.ok(fields.includes("recommended"), "too few recommended SKUs");
-  assert.equal(p.issues.find((i) => i.field === "miniTitle.en")?.severity, "info", "mini title length is a soft flag");
-  assert.ok(fields.includes("stamps"), "unknown stamp");
+test("reads a misspelled launch month and still reports the date", () => {
+  const p = parseEuSkuWorkbook(workbook());
   assert.equal(p.launchDate, "2026-11-23");
+  assert.ok(p.issues.some((i) => i.field === "launch"));
 });
 
-test("image hero is an image update marker, not a stamp, and unknown stamps are flagged", () => {
+test("image hero is an image update marker, not a stamp", () => {
   const p = parseEuSkuWorkbook(workbook());
   assert.deepEqual(p.stamps, ["Black Week", "Bogus"]);
   assert.deepEqual(p.assetUpdates, ["Image hero"]);
-  assert.deepEqual(p.issues.filter((i) => i.field === "stamps").map((i) => i.message), ['"Bogus" is not a recognised stamp.']);
-});
-
-test("the team's main stamps are recognised without a Reference sheet entry", () => {
-  const wb = workbook();
-  const ws = wb.getWorksheet("SKU Request Form")!;
-  for (const stamp of ["New", "Limited Time Offer", "Limited Shelf Life"]) ws.addRow(["Stamps Please select ONE", null, stamp]);
-  wb.removeWorksheet("Reference");
-  const p = parseEuSkuWorkbook(wb);
-  assert.deepEqual(p.stamps, ["Black Week", "Bogus", "New", "Limited Time Offer", "Limited Shelf Life"]);
-  assert.deepEqual(p.issues.filter((i) => /recognised/.test(i.message)).map((i) => i.message), ['"Bogus" is not a recognised stamp.'], "only Bogus is unrecognised");
 });
 
 test("savings keep customer tier and currency", () => {
@@ -77,38 +67,82 @@ test("rejects workbooks that are not an EU SKU request form", () => {
   assert.throws(() => parseEuSkuWorkbook(wb), /EU SKU Request Form/);
 });
 
-test("savings are grouped by market and the markets are derived from the currencies quoted", () => {
+test("markets are derived from the currencies quoted, and savings are grouped by market", () => {
   const p = parseEuSkuWorkbook(workbook());
   assert.deepEqual(p.markets, ["EU", "PL"]);
   assert.deepEqual(p.savingsByMarket, { EU: { preferred: 24.5, direct: 46.25 }, PL: { preferred: 108.75, direct: 202.5 } });
-  assert.ok(!p.issues.some((i) => i.field === "savings.UK"), "UK is not expected when an EU column is present");
 });
 
-test("detail description over 180 characters is only a soft flag", () => {
+// --- Mapping into the shared model ---
+
+test("maps the EU form into the shared model: variants, savings per market, renamed fields", () => {
+  const request = toSkuRequest(parseEuSkuWorkbook(workbook()));
+  assert.equal(request.schemaVersion, 1);
+  assert.equal(request.format, "EU_SKU_FORM");
+  assert.deepEqual(request.variants.map((v) => v.id), ["en", "nlNL"]);
+  assert.equal(request.variants[1].shortDescription, "Test Serum NL Korte tekst", "the EU 'detail description' is the shared short description");
+  assert.deepEqual(request.savings.map((s) => [s.market, s.currency, s.amount, s.reference]), [["EU", "EUR", 24.5, 46.25], ["PL", "PLN", 108.75, 202.5]]);
+  assert.deepEqual(request.offSale, { kind: "Limited time offer", messages: { UK: "Sold out", NL: "Uitverkocht" } });
+});
+
+test("the English column covers the English storefronts the request is for", () => {
+  const eu = toSkuRequest(parseEuSkuWorkbook(workbook()));
+  assert.deepEqual(eu.variants[0].cultures, ["enIE"], "EUR savings and a 'GBEN - IE' heading: Ireland, not the UK");
+  const base = parseEuSkuWorkbook(workbook());
+  const ukOnly = toSkuRequest({ ...base, englishHeader: "GBEN", locales: ["en"], markets: ["UK"], savingsByMarket: { UK: { preferred: 1, direct: 2 } } });
+  assert.deepEqual(ukOnly.variants[0].cultures, ["enGB"]);
+  const all = toSkuRequest({ ...base, markets: ["UK", "EU", "PL"] });
+  assert.deepEqual(all.variants[0].cultures, ["enGB", "enIE"]);
+  assert.equal(all.variants[0].label, "English (UK · IE)");
+});
+
+// --- The EU pipeline: shared rules applied to EU requests ---
+
+test("applies the shared rules to an EU request and keeps guidelines soft", () => {
+  const { issues } = run(workbook({ extraRow: true }));
+  const fields = issues.map((i) => i.field);
+  assert.ok(fields.includes("recommended"), "too few recommended SKUs");
+  assert.equal(issues.find((i) => i.field === "miniTitle.en")?.severity, "info", "mini title length is a soft flag");
+  assert.deepEqual(issues.filter((i) => /recognised/.test(i.message)).map((i) => i.message), ['"Bogus" is not a recognised stamp.']);
+  assert.ok(!issues.some((i) => i.field === "savings.UK"), "UK is not expected when an EU column is present");
+});
+
+test("the team's main stamps are recognised without a Reference sheet entry", () => {
+  const wb = workbook();
+  const ws = wb.getWorksheet("SKU Request Form")!;
+  for (const stamp of ["New", "Limited Time Offer", "Limited Shelf Life"]) ws.addRow(["Stamps Please select ONE", null, stamp]);
+  wb.removeWorksheet("Reference");
+  const { data, issues } = run(wb);
+  assert.deepEqual((data as { stamps: string[] }).stamps, ["Black Week", "Bogus", "New", "Limited Time Offer", "Limited Shelf Life"]);
+  assert.deepEqual(issues.filter((i) => /recognised/.test(i.message)).map((i) => i.message), ['"Bogus" is not a recognised stamp.'], "only Bogus is unrecognised");
+});
+
+test("a short description over 180 characters is only a soft flag", () => {
   const wb = workbook();
   const ws = wb.getWorksheet("SKU Request Form")!;
   ws.eachRow((row) => {
     if (String(row.getCell(1).value).startsWith("Detail description")) ws.getRow(row.number + 1).getCell(4).value = "x".repeat(250);
   });
-  const issue = parseEuSkuWorkbook(wb).issues.find((i) => i.field === "detailDescription.nlNL");
-  assert.equal(issue?.severity, "info");
+  assert.equal(run(wb).issues.find((i) => i.field === "shortDescription.nlNL")?.severity, "info");
 });
 
 test("flags a SKU number that matches the image reference SKU", () => {
   const wb = workbook({ sku: "50068" });
   wb.getWorksheet("SKU Request Form")!.addRow(["Please use", null, "US image of SKU 50068"]);
-  assert.ok(parseEuSkuWorkbook(wb).issues.some((i) => i.field === "sku" && /image reference/.test(i.message)));
+  assert.ok(run(wb, "50068_x_EN_NL.xlsx").issues.some((i) => i.field === "sku" && /image reference/.test(i.message)));
 });
 
-test("a SKU filed twice in a batch is flagged with the market it adds and what changed", () => {
-  const eu = parseEuSkuWorkbook(workbook());
-  const all = parseEuSkuWorkbook(workbook());
-  all.markets = ["UK", "EU", "PL"];
-  all.savingsByMarket.UK = { preferred: 1, direct: 2 };
-  all.launchDate = "2026-12-01";
-  const result = analyzeBatch([
-    { fileName: "a.xlsx", folder: "EU", parsed: eu },
-    { fileName: "b.xlsx", folder: "All Markets", parsed: all },
+test("a SKU filed twice in an upload is flagged with the market it adds and what changed", () => {
+  const profile = getImportProfile("EU_SKU_FORM")!;
+  const eu = run(workbook());
+  const all = run(workbook());
+  const data = all.data as ReturnType<typeof toSkuRequest>;
+  data.markets = ["UK", "EU", "PL"];
+  data.savings = [{ market: "UK", currency: "GBP", amount: 1, reference: 2 }, ...data.savings];
+  data.launchDate = "2026-12-01";
+  const result = profile.analyzeBatch([
+    { fileName: "a.xlsx", folder: "EU", entity: eu },
+    { fileName: "b.xlsx", folder: "All Markets", entity: all },
   ]);
   const first = result.get(0)![0].message;
   assert.match(first, /supersede/);
@@ -118,8 +152,10 @@ test("a SKU filed twice in a batch is flagged with the market it adds and what c
 });
 
 test("two different SKUs sharing a product name are flagged as a possible copy", () => {
-  const a = parseEuSkuWorkbook(workbook({ sku: "111" }));
-  const b = parseEuSkuWorkbook(workbook({ sku: "222" }));
-  const result = analyzeBatch([{ fileName: "111.xlsx", folder: "", parsed: a }, { fileName: "222.xlsx", folder: "", parsed: b }]);
+  const profile = getImportProfile("EU_SKU_FORM")!;
+  const result = profile.analyzeBatch([
+    { fileName: "111.xlsx", folder: "", entity: run(workbook({ sku: "111" }), "111.xlsx") },
+    { fileName: "222.xlsx", folder: "", entity: run(workbook({ sku: "222" }), "222.xlsx") },
+  ]);
   assert.match(result.get(0)![0].message, /copied/);
 });

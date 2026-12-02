@@ -6,6 +6,7 @@ import { AlertCircle, AlertTriangle, Check, CheckCircle2, RefreshCw, Search, Upl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
+import { MARKET_INFO, MARKET_ORDER } from "@/lib/import/skuModel";
 import type { ImportBatchSummary, ImportRowSummary } from "@/lib/import/stage.server";
 import ImportRowDetail from "./ImportRowDetail";
 import ImportUploadDialog from "./ImportUploadDialog";
@@ -82,6 +83,9 @@ export default function ImportReview({ initialBatches, initialRows, profiles }: 
   };
   // A changed resubmission of an accepted request always gets an individual review, never a bulk accept.
   const cleanCount = latest.filter((r) => r.status === "STAGED" && r.errorCount === 0 && !changedAfterAccepted(r)).length;
+
+  // One savings column per market that appears in this batch, so EU, US/CA and Mexico requests share the same table.
+  const savingColumns = useMemo(() => MARKET_ORDER.filter((m) => rows.some((r) => r.markets.includes(m))), [rows]);
 
   const visible = useMemo(
     () =>
@@ -203,9 +207,7 @@ export default function ImportReview({ initialBatches, initialRows, profiles }: 
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 font-medium">Markets</th>
                   <th className="px-4 py-2.5 font-medium">Go live</th>
-                  <th className="px-4 py-2.5 text-right font-medium">UK</th>
-                  <th className="px-4 py-2.5 text-right font-medium" title="Ireland, Netherlands, Germany, Lithuania">EU</th>
-                  <th className="px-4 py-2.5 text-right font-medium">PL</th>
+                  {savingColumns.map((m) => <th key={m} className="px-4 py-2.5 text-right font-medium" title={`${MARKET_INFO[m].label} (${MARKET_INFO[m].currency})`}>{m}</th>)}
                   <th className="px-4 py-2.5 font-medium">Checks</th>
                 </tr>
               </thead>
@@ -234,9 +236,7 @@ export default function ImportReview({ initialBatches, initialRows, profiles }: 
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{row.markets.join(" · ") || "—"}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{day(row.launchDate)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{money(row.summary.savingsUK)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{money(row.summary.savingsEU)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{money(row.summary.savingsPL)}</td>
+                    {savingColumns.map((m) => <td key={m} className="px-4 py-3 text-right tabular-nums">{money(row.summary[`savings.${m}`])}</td>)}
                     <td className="whitespace-nowrap px-4 py-3">
                       {row.errorCount > 0 || row.warningCount > 0 ? (
                         <span className="inline-flex items-center gap-3">

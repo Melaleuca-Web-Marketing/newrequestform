@@ -127,7 +127,15 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
           continue;
         }
         const version = (latest?.version ?? 0) + 1;
-        const changes = latest ? profile.describeChanges(readJson(latest.parsedJson, entity.data), entity.data) : [];
+        let changes: string[] = [];
+        if (latest) {
+          try {
+            changes = profile.describeChanges(readJson(latest.parsedJson, entity.data), entity.data);
+          } catch {
+            // The previous version was staged before the shared model existed, so it cannot be compared field by field.
+            changes = ["previous version used an older format"];
+          }
+        }
         const row = await tx.importRow.create({
           data: {
             batchId: created.id,

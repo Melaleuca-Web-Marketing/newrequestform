@@ -104,6 +104,35 @@ test("staging versions repeat requests per sprint, skips identical re-uploads, a
 
     await assert.rejects(stageImportFiles([], { ...options, profile: "NOPE" }), UnknownImportProfile);
 
+    // Mixed formats in one upload: each file is detected and read by its own parser; non-requests are refused.
+    const { skuTableDocx, paragraphsDocx } = await import("./testDocx");
+    const mixedFormats = await stageImportFiles(
+      [
+        { fileName: "555.docx", data: await skuTableDocx({ markets: ["United States", "Canada"], rows: { sku: "555" } }) },
+        { fileName: "556_EN_NL.xlsx", data: await xlsx({ sku: "556" }) },
+        { fileName: "notes.docx", data: await paragraphsDocx(["Meeting notes", "Action items"]) },
+      ],
+      { ...options, profile: "AUTO", sprintMonth: "2027-02" }
+    );
+    assert.deepEqual(mixedFormats.outcomes.map((o) => o.status), ["staged", "staged", "failed"]);
+    const formatRows = (await getBatchRows(mixedFormats.batchId))!;
+    assert.deepEqual(formatRows.map((r) => [r.entityKey, r.markets]).sort(), [["555", ["US", "CA"]], ["556", ["EU", "PL"]]]);
+    const failedNotes = mixedFormats.outcomes[2];
+    assert.ok(failedNotes.status === "failed" && /known request template/.test(failedNotes.error));
+
+    // The same SKU arriving in two different formats is caught like any other duplicate.
+    const crossFormat = await stageImportFiles(
+      [
+        { fileName: "557.docx", data: await skuTableDocx({ markets: ["Mexico"], rows: { sku: "557" } }), modifiedAt: new Date("2026-11-01T10:00:00Z") },
+        { fileName: "557_EN_NL.xlsx", data: await xlsx({ sku: "557" }), modifiedAt: new Date("2026-11-02T10:00:00Z") },
+      ],
+      { ...options, profile: "AUTO", sprintMonth: "2027-02" }
+    );
+    const [wordOutcome, excelOutcome] = crossFormat.outcomes;
+    assert.ok(wordOutcome.status === "staged" && excelOutcome.status === "staged");
+    assert.ok(wordOutcome.status === "staged" && wordOutcome.issues.some((i) => /SKU 557 is also requested/.test(i.message)));
+    assert.ok(excelOutcome.status === "staged" && excelOutcome.version === 2 && excelOutcome.changes.includes("added market EU"));
+
     // Review: a superseded version cannot be accepted, errors need an explicit acknowledgement, stale edits conflict.
     const { setRowStatus, acceptCleanRows, RowBlocked, RowConflict } = await import("./review.server");
     const oldRow = firstBatch![0];

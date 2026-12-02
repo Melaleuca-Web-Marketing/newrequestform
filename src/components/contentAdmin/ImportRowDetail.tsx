@@ -215,8 +215,14 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
             <Group title="Request">
               <dl className="divide-y">
                 <Row label={<>Sprint</>}>{row.sprintMonth ? formatSprintMonth(row.sprintMonth) : "Unassigned"}{marked("sku")}</Row>
-                <Row label="Launch">{p.launchText || "—"}</Row>
-                <Row label="Image">{p.images.note || "—"}</Row>
+                <Row label="Launch">{p.launchText || p.launchDate || "—"}</Row>
+                {p.offSaleDate && <Row label="Off sale">{p.offSaleDate}</Row>}
+                {p.marketDates && new Set(Object.values(p.marketDates).map((d) => `${d?.onSale}|${d?.offSale}`)).size > 1 && (
+                  <Row label="Dates by market">{Object.entries(p.marketDates).map(([m, d]) => <div key={m}>{MARKET_INFO[m as keyof typeof MARKET_INFO].label}: {d?.onSale ?? "—"} to {d?.offSale ?? "ongoing"}</div>)}</Row>
+                )}
+                <Row label="Image"><span className="whitespace-pre-wrap">{p.images.note || "—"}</span></Row>
+                {p.images.labelNote && <Row label="Label"><span className="whitespace-pre-wrap">{p.images.labelNote}</span></Row>}
+                {p.keywords && p.keywords.length > 0 && <Row label="Key words">{p.keywords.join(", ")}</Row>}
                 <Row label={<>Categories{marked("category")}</>}>{p.categories.length ? p.categories.map((c) => <div key={c.group}><span className="font-medium">{c.group}</span>{c.path.length ? ` › ${c.path.join(" › ")}` : ""}</div>) : p.categoriesRaw || "—"}</Row>
                 <Row label={<>Facets{marked("facets")}</>}>{p.facets.length ? p.facets.map((f) => <div key={f.name}><span className="font-medium">{f.name}</span>: {f.values.join(", ") || "—"}</div>) : "—"}</Row>
                 <Row label={<>Recommended ({p.recommended.length}){marked("recommended")}</>}>{p.recommended.length ? p.recommended.join(", ") : <span className="text-red-700 dark:text-red-300">None supplied</span>}</Row>

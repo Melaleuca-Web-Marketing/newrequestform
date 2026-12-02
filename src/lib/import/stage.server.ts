@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import ExcelJS from "exceljs";
 import prisma from "../../../lib/prisma";
 import { defaultSprintMonth, sprintMonthSchema } from "@/lib/contentAdmin/sprints";
-import { getImportProfile, type BatchEntry } from "./profiles";
-import type { ParseIssue } from "./euSkuRequest";
+import { AUTO_PROFILE, getImportProfile, type BatchEntry, type ImportProfile } from "./profiles";
+import { parseImportFile } from "./parseFile";
+import type { ParseIssue } from "./skuModel";
 
 export interface StageFile {
   fileName: string;
@@ -74,34 +74,34 @@ export function commonSprint(launchDates: (string | null)[]): string {
  * with the change list against the previous version; a byte-identical re-upload is skipped.
  */
 export async function stageImportFiles(files: StageFile[], options: StageOptions): Promise<StageResult> {
-  const profile = getImportProfile(options.profile);
-  if (!profile) throw new UnknownImportProfile(`Unknown import profile "${options.profile}".`);
+  if (options.profile !== AUTO_PROFILE && !getImportProfile(options.profile)) throw new UnknownImportProfile(`Unknown import profile "${options.profile}".`);
   const batchSprint = options.sprintMonth ? sprintMonthSchema.parse(options.sprintMonth) : null;
   const root = options.uploadsDir ?? path.join(process.cwd(), "uploads", "imports");
 
   const outcomes = new Map<string, StageOutcome>();
-  type Parsed = BatchEntry & { file: StageFile; hash: string; key: string };
+  type Parsed = BatchEntry & { file: StageFile; hash: string; key: string; profile: ImportProfile };
   const parsed: Parsed[] = [];
   for (const file of files) {
     const key = `${file.folder ?? ""}/${file.fileName}`;
-    if (!profile.extension.test(file.fileName)) {
-      outcomes.set(key, { fileName: file.fileName, status: "failed", error: `Expected a file matching ${profile.extension}.` });
+    const result = await parseImportFile(file.data, file.fileName, file.folder ?? "", options.profile);
+    if (!result.ok) {
+      outcomes.set(key, { fileName: file.fileName, status: "failed", error: result.error });
       continue;
     }
-    try {
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(file.data as unknown as ArrayBuffer);
-      const entity = profile.parse(workbook, { fileName: file.fileName, folder: file.folder ?? "" });
-      if (!entity.entityKey) throw new Error("No SKU number found, so this request cannot be tracked.");
-      parsed.push({ fileName: file.fileName, folder: file.folder ?? "", entity, modifiedAt: file.modifiedAt, file, hash: sha256(file.data), key });
-    } catch (error) {
-      outcomes.set(key, { fileName: file.fileName, status: "failed", error: error instanceof Error ? error.message : "Could not read this file." });
+    if (!result.entity.entityKey) {
+      outcomes.set(key, { fileName: file.fileName, status: "failed", error: "No SKU number found, so this request cannot be tracked." });
+      continue;
     }
+    parsed.push({ fileName: file.fileName, folder: file.folder ?? "", entity: result.entity, modifiedAt: file.modifiedAt, file, hash: sha256(file.data), key, profile: result.profile });
   }
 
   // Oldest first, so when a request is widened later the newer file becomes the higher version.
   parsed.sort((a, b) => (a.modifiedAt?.getTime() ?? 0) - (b.modifiedAt?.getTime() ?? 0) || a.fileName.localeCompare(b.fileName));
-  profile.analyzeBatch(parsed).forEach((issues, index) => parsed[index].entity.issues.push(...issues));
+  // Cross-file checks run across every file of the same kind of request, whichever format each one came in.
+  for (const entityType of new Set(parsed.map((p) => p.profile.entityType))) {
+    const group = parsed.map((item, index) => ({ item, index })).filter(({ item }) => item.profile.entityType === entityType);
+    group[0].item.profile.analyzeBatch(group.map(({ item }) => item)).forEach((issues, i) => parsed[group[i].index].entity.issues.push(...issues));
+  }
 
   // Without an explicit sprint, the whole upload shares its most common sprint. Deriving it per file would let a
   // stale launch date (a form copied and not updated) push one file into another sprint and hide the duplicate.
@@ -113,13 +113,13 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
   const batch = await prisma
     .$transaction(async (tx) => {
       const created = await tx.importBatch.create({
-        data: { profile: profile.id, label: options.label?.trim() ?? "", sprintMonth: batchSprint, uploadedBy: options.uploadedBy },
+        data: { profile: options.profile, label: options.label?.trim() ?? "", sprintMonth: batchSprint, uploadedBy: options.uploadedBy },
       });
       for (const item of parsed) {
         const entity = item.entity;
         const sprintMonth = uploadSprint;
         const latest = await tx.importRow.findFirst({
-          where: { entityType: profile.entityType, entityKey: entity.entityKey, sprintMonth },
+          where: { entityType: item.profile.entityType, entityKey: entity.entityKey, sprintMonth },
           orderBy: { version: "desc" },
         });
         if (latest && latest.fileHash === item.hash) {
@@ -130,7 +130,7 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
         let changes: string[] = [];
         if (latest) {
           try {
-            changes = profile.describeChanges(readJson(latest.parsedJson, entity.data), entity.data);
+            changes = item.profile.describeChanges(readJson(latest.parsedJson, entity.data), entity.data);
           } catch {
             // The previous version was staged before the shared model existed, so it cannot be compared field by field.
             changes = ["previous version used an older format"];
@@ -144,7 +144,7 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
             sourceModifiedAt: item.modifiedAt,
             fileHash: item.hash,
             storagePath: storagePaths.get(item.key),
-            entityType: profile.entityType,
+            entityType: item.profile.entityType,
             entityKey: entity.entityKey,
             entityLabel: entity.label,
             summaryJson: JSON.stringify(entity.summary),

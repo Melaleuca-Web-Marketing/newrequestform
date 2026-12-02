@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
-import { IMPORT_PROFILES } from "@/lib/import/profiles";
+import { AUTO_PROFILE, IMPORT_PROFILES } from "@/lib/import/profiles";
 import { StageConflict, UnknownImportProfile, listBatches, stageImportFiles, type StageFile } from "@/lib/import/stage.server";
 import { sprintMonthSchema } from "@/lib/contentAdmin/sprints";
 
@@ -13,7 +13,7 @@ const forbidden = () => NextResponse.json({ error: "Content Admin access is requ
 export async function GET() {
   if (!(await getCurrentRequestAccess()).canViewAllRequests) return forbidden();
   return NextResponse.json({
-    profiles: IMPORT_PROFILES.map(({ id, label, entityType }) => ({ id, label, entityType })),
+    profiles: [{ id: AUTO_PROFILE, label: "Detect automatically", entityType: "" }, ...IMPORT_PROFILES.map(({ id, label, entityType }) => ({ id, label, entityType }))],
     batches: await listBatches(),
   });
 }
@@ -54,7 +54,7 @@ export async function POST(req: Request) {
 
   try {
     const result = await stageImportFiles(files, {
-      profile: String(form.get("profile") ?? "EU_SKU_FORM"),
+      profile: String(form.get("profile") ?? AUTO_PROFILE),
       sprintMonth: sprint || null,
       label: String(form.get("label") ?? "").slice(0, 200),
       uploadedBy: access.email,

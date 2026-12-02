@@ -34,7 +34,7 @@ export default function ImportUploadDialog({ profiles, onClose, onUploaded }: {
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   function pick(list: FileList | null) {
-    const files = Array.from(list ?? []).filter((f) => /\.xlsx$/i.test(f.name) && !f.name.startsWith("~$"));
+    const files = Array.from(list ?? []).filter((f) => /\.(xlsx|docx)$/i.test(f.name) && !f.name.startsWith("~$"));
     setPicked(files.map((file) => ({ file, folder: folderOf(file) })));
     setFailed([]);
   }
@@ -86,7 +86,7 @@ export default function ImportUploadDialog({ profiles, onClose, onUploaded }: {
         <div className="space-y-5 p-5">
           <div className="space-y-2">
             <div className="flex flex-wrap gap-2">
-              <label className="inline-flex"><input type="file" className="peer sr-only" accept=".xlsx" multiple disabled={busy} onChange={(e) => pick(e.target.files)} />
+              <label className="inline-flex"><input type="file" className="peer sr-only" accept=".xlsx,.docx" multiple disabled={busy} onChange={(e) => pick(e.target.files)} />
                 <span className={pickerClass}><Upload className="h-4 w-4" />Choose files</span></label>
               <label className="inline-flex"><input type="file" className="peer sr-only" disabled={busy} ref={(el) => { if (el) el.setAttribute("webkitdirectory", ""); }} onChange={(e) => pick(e.target.files)} />
                 <span className={pickerClass}><FolderOpen className="h-4 w-4" />Choose a folder</span></label>
@@ -94,7 +94,7 @@ export default function ImportUploadDialog({ profiles, onClose, onUploaded }: {
             <p className="text-sm text-muted-foreground" aria-live="polite">
               {picked.length
                 ? `${picked.length} workbook${picked.length === 1 ? "" : "s"} selected${folders.length ? ` · ${folders.join(", ")}` : ""}`
-                : "Excel workbooks (.xlsx). Choosing a folder keeps its UK, EU, and All Markets subfolders."}
+                : "Excel workbooks and Word documents; each file's format is detected automatically. Choosing a folder keeps its subfolders (UK, EU, All Markets...)."}
             </p>
           </div>
 

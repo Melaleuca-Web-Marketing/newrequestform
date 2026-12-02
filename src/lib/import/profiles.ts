@@ -1,7 +1,9 @@
 import type { Workbook } from "exceljs";
+import type { FormatId } from "./detect";
 import { crossCheck, parseEuSkuWorkbook } from "./euSkuRequest";
 import { EU_FORMAT_ID, toSkuRequest } from "./euToSku";
 import { analyzeSkuBatch, describeSkuChanges, validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
+import { WORD_TABLE_FORMAT_ID, parseWordTableRequest } from "./wordTableRequest";
 
 /** What a profile hands to the staging layer for one source file. */
 export interface ParsedEntity<T = unknown> {
@@ -25,17 +27,25 @@ export interface BatchEntry<T = unknown> {
   modifiedAt?: Date;
 }
 
+/** A file's content, opened for its container type. */
+export type ImportSource = { kind: "xlsx"; workbook: Workbook } | { kind: "docx"; documentXml: string };
+
+/** Pass as the profile to detect each file's format automatically. */
+export const AUTO_PROFILE = "AUTO";
+
 /**
  * A source format we know how to read. Every SKU request format parses into the shared SkuRequest model, so
  * staging, versioning, validation and review work the same whichever template a request came in. New formats
- * (US/CA Word, Mexico Word, ...) are added here; Incrementals and Coupons will bring their own entity types.
+ * (the paragraph-style US/CA Word form, ...) are added here; Incrementals and Coupons will bring their own entity types.
  */
 export interface ImportProfile<T = unknown> {
   id: string;
   label: string;
   entityType: string;
-  extension: RegExp;
-  parse(workbook: Workbook, context: { fileName: string; folder: string }): ParsedEntity<T>;
+  /** The detected template this profile reads (see detect.ts). */
+  format: FormatId;
+  kinds: ImportSource["kind"][];
+  parse(source: ImportSource, context: { fileName: string; folder: string }): ParsedEntity<T>;
   describeChanges(previous: T, next: T): string[];
   /** Cross-file checks within one upload; keyed by the entry's index. */
   analyzeBatch(entries: BatchEntry<T>[]): Map<number, ParseIssue[]>;
@@ -66,9 +76,11 @@ const euSkuForm: ImportProfile<SkuRequest> = {
   id: EU_FORMAT_ID,
   label: "EU SKU Request Form (Excel)",
   entityType: "SKU",
-  extension: /\.xlsx$/i,
-  parse(workbook, { fileName, folder }) {
-    const eu = parseEuSkuWorkbook(workbook);
+  format: "EU_SKU_XLSX",
+  kinds: ["xlsx"],
+  parse(source, { fileName, folder }) {
+    if (source.kind !== "xlsx") throw new Error("The EU SKU Request Form is an Excel workbook.");
+    const eu = parseEuSkuWorkbook(source.workbook);
     const request = toSkuRequest(eu);
     // Parse-level issues from the reader, the shared rules, and the EU naming conventions (file name, folder).
     return skuEntity(request, [...eu.issues, ...validateSkuRequest(request, { knownStamps: eu.referenceStamps }), ...crossCheck(eu, fileName, folder)]);
@@ -77,9 +89,29 @@ const euSkuForm: ImportProfile<SkuRequest> = {
   analyzeBatch: skuBatchAnalysis,
 };
 
+const wordTableForm: ImportProfile<SkuRequest> = {
+  id: WORD_TABLE_FORMAT_ID,
+  label: "SKU Request Form (Word table: US / Canada / Mexico)",
+  entityType: "SKU",
+  format: "SKU_WORD_TABLE",
+  kinds: ["docx"],
+  parse(source) {
+    if (source.kind !== "docx") throw new Error("This SKU Request Form is a Word document.");
+    const { request, issues } = parseWordTableRequest(source.documentXml);
+    // Savings only matter for bundles and savings offers, and this template has no off-sale messaging.
+    return skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, offSaleRequired: false })]);
+  },
+  describeChanges: describeSkuChanges,
+  analyzeBatch: skuBatchAnalysis,
+};
+
 // Profiles differ in their data type; callers only see the erased interface.
-export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm as unknown as ImportProfile];
+export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm] as unknown as ImportProfile[];
 
 export function getImportProfile(id: string): ImportProfile | undefined {
   return IMPORT_PROFILES.find((profile) => profile.id === id);
+}
+
+export function profileForFormat(format: FormatId): ImportProfile | undefined {
+  return IMPORT_PROFILES.find((profile) => profile.format === format);
 }

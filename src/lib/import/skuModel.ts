@@ -26,6 +26,13 @@ export const MARKET_INFO: Record<MarketCode, { label: string; currency: string; 
   PL: { label: "Poland", currency: "PLN", cultures: ["plPL"] },
 };
 export const marketOfCulture = (culture: Culture): MarketCode => MARKET_ORDER.find((m) => MARKET_INFO[m].cultures.includes(culture))!;
+/** The market a table column heading names ("United States", "Canada", "Mexico"), or null. */
+const HEADINGS: [RegExp, MarketCode][] = [
+  [/^(united states|usa?)$/i, "US"],
+  [/^(canada|cdn|ca)$/i, "CA"],
+  [/^(mexico|méxico|mx)$/i, "MX"],
+];
+export const marketFromHeading = (text: string): MarketCode | null => HEADINGS.find(([re]) => re.test(text.trim()))?.[1] ?? null;
 const languageOf = (culture: Culture) => culture.slice(0, 2);
 
 export interface CategoryGroup {
@@ -79,6 +86,8 @@ export interface SkuRequest {
   /** The launch wording as written, for display. */
   launchText?: string;
   offSaleDate?: string | null;
+  /** On-sale and off-sale dates per market, for requests that give them separately. */
+  marketDates?: Partial<Record<MarketCode, { onSale: string | null; offSale: string | null }>>;
   /** Markets the request covers, in MARKET_ORDER. */
   markets: MarketCode[];
   savings: MarketSavings[];
@@ -93,7 +102,9 @@ export interface SkuRequest {
   stamps: string[];
   /** Image/asset update markers that sit beside the stamps (e.g. "Image hero"); not stamps. */
   assetUpdates: string[];
-  images: { note: string };
+  images: { note: string; /** The label to feature, when the request describes one. */ labelNote?: string };
+  /** Search key words, when the request lists them. */
+  keywords?: string[];
   offSale: OffSale | null;
   comments: string[];
   /** Cell colours the requester used, keyed by field (e.g. "savings", "productName.nlNL"). */
@@ -112,7 +123,16 @@ const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
  * The rules every request is held to, whatever format it came in. These flag likely mistakes (a SKU number copied from
  * another request, missing recommended products, a market with copy but no savings); guidelines are soft flags ("info").
  */
-export function validateSkuRequest(request: SkuRequest, options: { knownStamps?: string[] } = {}): ParseIssue[] {
+export interface ValidationOptions {
+  /** Stamp names a format adds to the team's list. */
+  knownStamps?: string[];
+  /** EU requests always carry savings; US/CA/MX singles often have none. Default true. */
+  savingsRequired?: boolean;
+  /** Whether the format has off-sale messaging at all. Default true. */
+  offSaleRequired?: boolean;
+}
+
+export function validateSkuRequest(request: SkuRequest, options: ValidationOptions = {}): ParseIssue[] {
   const issues: ParseIssue[] = [];
   const add = (severity: IssueSeverity, field: string, message: string) => issues.push({ severity, field, message });
   const { sku } = request;
@@ -125,7 +145,10 @@ export function validateSkuRequest(request: SkuRequest, options: { knownStamps?:
   if (sku && request.recommended.includes(sku)) add("error", "recommended", "SKU recommends itself.");
 
   // Savings.
-  if (!request.savings.length) add("error", "savings", "No savings amount was found.");
+  if (!request.savings.length) {
+    if (options.savingsRequired === false) add("info", "savings", "No savings amount (only needed for bundles, packs and savings offers).");
+    else add("error", "savings", "No savings amount was found.");
+  }
   const hasReference = request.savings.some((s) => s.reference != null);
   for (const s of request.savings) {
     const label = MARKET_INFO[s.market].label;
@@ -160,12 +183,21 @@ export function validateSkuRequest(request: SkuRequest, options: { knownStamps?:
     }
   }
 
-  if (!request.offSale) add("warning", "offSale", "Off-sale messaging is missing.");
-  else if (!request.offSale.kind) add("warning", "offSale", "Off-sale kind (Limited time offer / Permanent item) not found.");
+  if (!request.offSale) {
+    if (options.offSaleRequired !== false) add("warning", "offSale", "Off-sale messaging is missing.");
+  } else if (!request.offSale.kind) add("warning", "offSale", "Off-sale kind (Limited time offer / Permanent item) not found.");
 
   const known = new Set([...KNOWN_STAMPS, ...(options.knownStamps ?? [])].map((s) => s.toLowerCase()));
   for (const stamp of request.stamps) if (!known.has(stamp.toLowerCase())) add("warning", "stamps", `"${stamp}" is not a recognised stamp.`);
   if (request.stamps.length > 4) add("warning", "stamps", "More than four stamps selected.");
+
+  const orderedDates: [string, string | null | undefined, string | null | undefined][] = [
+    ["", request.launchDate, request.offSaleDate],
+    ...Object.entries(request.marketDates ?? {}).map(([m, d]): [string, string | null, string | null] => [` (${MARKET_INFO[m as MarketCode].label})`, d?.onSale ?? null, d?.offSale ?? null]),
+  ];
+  for (const [suffix, on, off] of orderedDates) {
+    if (on && off && off < on) add("error", "offSaleDate", `Off-sale date ${off} is before the on-sale date ${on}${suffix}.`);
+  }
 
   // The image note names the source SKU; a request whose own SKU equals it was usually filled with the wrong number.
   if (sku && new RegExp(`\\b${sku}\\b`).test(request.images.note)) {
@@ -198,6 +230,7 @@ function comparable(request: SkuRequest, sharedMarkets: MarketCode[], sharedVari
     recommended: [...request.recommended].sort().join(","),
     accessories: [...request.accessories].sort().join(","),
     stamps: [...request.stamps].sort().join(","),
+    keywords: [...(request.keywords ?? [])].sort().join(","),
     assetUpdates: [...request.assetUpdates].sort().join(","),
     // Only markets both requests cover can differ; a UK-only request has no EU savings to compare.
     ...Object.fromEntries(

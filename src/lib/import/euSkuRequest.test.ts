@@ -7,7 +7,7 @@ import { toSkuRequest } from "./euToSku";
 import { getImportProfile } from "./profiles";
 
 /** The whole EU pipeline: reader, mapping to the shared model, and the shared rules. */
-const run = (wb: ExcelJS.Workbook, fileName = "79178_Serum_EN_NL.xlsx", folder = "") => getImportProfile("EU_SKU_FORM")!.parse(wb, { fileName, folder });
+const run = (wb: ExcelJS.Workbook, fileName = "79178_Serum_EN_NL.xlsx", folder = "") => getImportProfile("EU_SKU_FORM")!.parse({ kind: "xlsx", workbook: wb }, { fileName, folder });
 
 test("reads label-driven fields regardless of row position", () => {
   const p = parseEuSkuWorkbook(workbook({ extraRow: true }));

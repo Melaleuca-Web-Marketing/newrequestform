@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
 import { getBatchRows, listBatches } from "@/lib/import/stage.server";
-import { IMPORT_PROFILES } from "@/lib/import/profiles";
+import { AUTO_PROFILE, IMPORT_PROFILES } from "@/lib/import/profiles";
 import ImportReview from "@/components/contentAdmin/ImportReview";
 
 export const dynamic = "force-dynamic";
@@ -18,5 +18,5 @@ export default async function ContentAdminImportsPage() {
   // so a fetch on mount can arrive without it.
   const batches = await listBatches();
   const initialRows = batches[0] ? (await getBatchRows(batches[0].id)) ?? [] : [];
-  return <ImportReview initialBatches={batches} initialRows={initialRows} profiles={IMPORT_PROFILES.map(({ id, label }) => ({ id, label }))} />;
+  return <ImportReview initialBatches={batches} initialRows={initialRows} profiles={[{ id: AUTO_PROFILE, label: "Detect automatically" }, ...IMPORT_PROFILES.map(({ id, label }) => ({ id, label }))]} />;
 }

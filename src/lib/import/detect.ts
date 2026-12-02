@@ -1,5 +1,10 @@
 import JSZip from "jszip";
 import ExcelJS from "exceljs";
+import { readDocxStructure, type DocxStructure } from "./docx";
+import { marketFromHeading } from "./skuModel";
+
+export { readDocxStructure };
+export type { DocxStructure };
 
 /**
  * Structure-based format detection. Requests arrive as Excel workbooks and Word documents in several
@@ -9,6 +14,13 @@ import ExcelJS from "exceljs";
  */
 
 export type FormatId = "EU_SKU_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "TRANSLATION_WORD" | "UNKNOWN";
+export const FORMAT_LABEL: Record<FormatId, string> = {
+  EU_SKU_XLSX: "EU SKU Request Form (Excel)",
+  SKU_WORD_PARAGRAPHS: "SKU Request Form (Word, paragraph style)",
+  SKU_WORD_TABLE: "SKU Request Form (Word table)",
+  TRANSLATION_WORD: "translation hand-off",
+  UNKNOWN: "unknown format",
+};
 export type ContainerKind = "xlsx" | "docx" | "legacy-office" | "unknown";
 
 export interface Detection {
@@ -30,12 +42,6 @@ export interface Detection {
 export const MIN_CONFIDENCE = 0.6;
 const MIN_MARGIN = 0.2;
 
-/** Word content reduced to what fingerprints need: paragraphs outside tables, and table cell text. */
-export interface DocxStructure {
-  paragraphs: string[];
-  tables: string[][][];
-}
-
 export interface XlsxStructure {
   sheetNames: string[];
   /** Column A text of the first sheet. */
@@ -46,40 +52,12 @@ export interface XlsxStructure {
 
 type Signal = { label: string; weight: number; test: () => boolean };
 
-const clean = (xml: string) =>
-  [...xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:(?:br|tab)\b[^>]*\/>/g)]
-    .map((m) => (m[1] === undefined ? " " : m[1]))
-    .join("")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/\s+/g, " ")
-    .trim();
-
-export function readDocxStructure(documentXml: string): DocxStructure {
-  const tables: string[][][] = [...documentXml.matchAll(/<w:tbl>([\s\S]*?)<\/w:tbl>/g)].map((table) =>
-    [...table[1].matchAll(/<w:tr[ >][\s\S]*?<\/w:tr>/g)].map((row) => [...row[0].matchAll(/<w:tc>([\s\S]*?)<\/w:tc>/g)].map((cell) => clean(cell[1])))
-  );
-  const outside = documentXml.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g, "");
-  const paragraphs = [...outside.matchAll(/<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g)].map((p) => clean(p[1])).filter(Boolean);
-  return { paragraphs, tables };
-}
-
 const norm = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
 const startsWithAny = (values: string[], pattern: RegExp) => values.some((v) => pattern.test(v));
 
-const MARKET_HEADINGS: [RegExp, string][] = [
-  [/^(united states|usa?)$/i, "US"],
-  [/^(canada|cdn|ca)$/i, "CA"],
-  [/^(mexico|méxico|mx)$/i, "MX"],
-];
-
 /** The heading row of a market-column table (first column blank, then one heading per market). */
 function tableMarkets(table: string[][] | undefined): string[] {
-  const header = table?.[0] ?? [];
-  return header.slice(1).flatMap((cell) => MARKET_HEADINGS.filter(([re]) => re.test(cell.trim())).map(([, market]) => market));
+  return (table?.[0] ?? []).slice(1).flatMap((cell) => marketFromHeading(cell) ?? []);
 }
 
 function firstColumn(table: string[][] | undefined) {

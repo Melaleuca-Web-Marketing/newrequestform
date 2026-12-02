@@ -1,0 +1,209 @@
+import JSZip from "jszip";
+import ExcelJS from "exceljs";
+
+/**
+ * Structure-based format detection. Requests arrive as Excel workbooks and Word documents in several
+ * templates; each known template has a fingerprint (labels and layout it always has). A file is scored against
+ * every fingerprint and the best match above a threshold wins. Nothing here depends on the file name, the
+ * market, or the language, so the same template is recognised for US, Canada, Mexico or the EU.
+ */
+
+export type FormatId = "EU_SKU_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "TRANSLATION_WORD" | "UNKNOWN";
+export type ContainerKind = "xlsx" | "docx" | "legacy-office" | "unknown";
+
+export interface Detection {
+  container: ContainerKind;
+  format: FormatId;
+  /** 0..1: share of the winning fingerprint's weighted signals that were found. */
+  confidence: number;
+  /** True when the best match is not clearly ahead of the runner-up, so a person should confirm it. */
+  ambiguous: boolean;
+  /** Signals that matched, for showing why a format was chosen. */
+  evidence: string[];
+  /** Markets named by the document's structure (table column headings). Other templates leave this empty; their parser reads markets from the content. */
+  markets: string[];
+  alternatives: { format: FormatId; confidence: number }[];
+  /** Why nothing matched, when format is UNKNOWN. */
+  reason?: string;
+}
+
+export const MIN_CONFIDENCE = 0.6;
+const MIN_MARGIN = 0.2;
+
+/** Word content reduced to what fingerprints need: paragraphs outside tables, and table cell text. */
+export interface DocxStructure {
+  paragraphs: string[];
+  tables: string[][][];
+}
+
+export interface XlsxStructure {
+  sheetNames: string[];
+  /** Column A text of the first sheet. */
+  labels: string[];
+  /** Header-like cells (columns C onwards) on the first sheet's first rows. */
+  headerCells: string[];
+}
+
+type Signal = { label: string; weight: number; test: () => boolean };
+
+const clean = (xml: string) =>
+  [...xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:(?:br|tab)\b[^>]*\/>/g)]
+    .map((m) => (m[1] === undefined ? " " : m[1]))
+    .join("")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+
+export function readDocxStructure(documentXml: string): DocxStructure {
+  const tables: string[][][] = [...documentXml.matchAll(/<w:tbl>([\s\S]*?)<\/w:tbl>/g)].map((table) =>
+    [...table[1].matchAll(/<w:tr[ >][\s\S]*?<\/w:tr>/g)].map((row) => [...row[0].matchAll(/<w:tc>([\s\S]*?)<\/w:tc>/g)].map((cell) => clean(cell[1])))
+  );
+  const outside = documentXml.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g, "");
+  const paragraphs = [...outside.matchAll(/<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g)].map((p) => clean(p[1])).filter(Boolean);
+  return { paragraphs, tables };
+}
+
+const norm = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
+const startsWithAny = (values: string[], pattern: RegExp) => values.some((v) => pattern.test(v));
+
+const MARKET_HEADINGS: [RegExp, string][] = [
+  [/^(united states|usa?)$/i, "US"],
+  [/^(canada|cdn|ca)$/i, "CA"],
+  [/^(mexico|méxico|mx)$/i, "MX"],
+];
+
+/** The heading row of a market-column table (first column blank, then one heading per market). */
+function tableMarkets(table: string[][] | undefined): string[] {
+  const header = table?.[0] ?? [];
+  return header.slice(1).flatMap((cell) => MARKET_HEADINGS.filter(([re]) => re.test(cell.trim())).map(([, market]) => market));
+}
+
+function firstColumn(table: string[][] | undefined) {
+  return (table ?? []).map((row) => norm(row[0] ?? ""));
+}
+
+function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): Record<Exclude<FormatId, "UNKNOWN">, Signal[]> {
+  const paragraphs = docx?.paragraphs ?? [];
+  // Some templates put headings in table cells, so text signals look at both.
+  const anyText = [...paragraphs, ...(docx?.tables.flat(2) ?? [])];
+  const table = docx?.tables[0];
+  const column = firstColumn(table);
+  const labels = (xlsx?.labels ?? []).map(norm);
+  const has = (values: string[], re: RegExp) => values.some((v) => re.test(v));
+  return {
+    // The one-SKU-per-workbook form used by the EU team.
+    EU_SKU_XLSX: [
+      { label: 'sheet "SKU Request Form"', weight: 1, test: () => Boolean(xlsx?.sheetNames.some((n) => /^sku request form$/i.test(n))) },
+      { label: 'label "SKU number"', weight: 2, test: () => has(labels, /^sku number\b/) },
+      { label: 'label "Product Name"', weight: 1, test: () => has(labels, /^product name\b/) },
+      { label: 'label "Recommended Products"', weight: 1, test: () => has(labels, /^recommended products/) },
+      { label: 'label "Unit of Measure"', weight: 1, test: () => has(labels, /^unit of measure/) },
+      { label: 'label "Item Off-Sale Title"', weight: 2, test: () => has(labels, /^item off-sale title/) },
+      { label: "language heading row (GB/NL/DE...)", weight: 2, test: () => Boolean(xlsx?.headerCells.some((c) => /^(gb|nl|de|pl|lt)/i.test(c.trim()))) },
+      { label: 'sheet "Reference"', weight: 1, test: () => Boolean(xlsx?.sheetNames.includes("Reference")) },
+    ],
+    // The original US/Canada Word form: labelled paragraphs ("Product Name:", "SKU Number:", ...).
+    SKU_WORD_PARAGRAPHS: [
+      { label: 'heading "SKU Request Form"', weight: 3, test: () => paragraphs.some((p) => /^sku request form$/i.test(p)) },
+      { label: 'label "Product Name:"', weight: 2, test: () => startsWithAny(paragraphs, /^product name\s*:/i) },
+      { label: 'label "SKU Number:"', weight: 2, test: () => startsWithAny(paragraphs, /^sku number\s*:/i) },
+      { label: 'label "On sale date:"', weight: 1, test: () => startsWithAny(paragraphs, /^on sale date\s*:/i) },
+      { label: 'label "Short Description:"', weight: 1, test: () => startsWithAny(paragraphs, /^short description\s*:/i) },
+      { label: 'label "Long Description:"', weight: 1, test: () => startsWithAny(paragraphs, /^long description\s*:/i) },
+      { label: 'label "Savings Call Out"', weight: 1, test: () => startsWithAny(paragraphs, /^savings call out/i) },
+      { label: "no market-column table", weight: 1, test: () => tableMarkets(table).length === 0 },
+    ],
+    // The newer Word form: one table, labels down the first column, one column per market.
+    SKU_WORD_TABLE: [
+      { label: "table with market columns", weight: 3, test: () => tableMarkets(table).length > 0 },
+      { label: 'row "SKU Number"', weight: 2, test: () => has(column, /^sku number/) },
+      { label: 'row "Product Name"', weight: 2, test: () => has(column, /^product name/) },
+      { label: 'row "On Sale Date"', weight: 1, test: () => has(column, /^on sale date/) },
+      { label: 'row "Recommended Products"', weight: 1, test: () => has(column, /^recommended products/) },
+      { label: 'row "Unit of Measure"', weight: 1, test: () => has(column, /^unit of measure/) },
+      { label: 'rows "Short"/"Long Description"', weight: 1, test: () => has(column, /^short description/) && has(column, /^long description/) },
+    ],
+    // A translation hand-off (English text and translated text), not a request.
+    TRANSLATION_WORD: [
+      { label: 'heading "Translations"', weight: 2, test: () => anyText.some((p) => /^translations$/i.test(p)) },
+      { label: '"English Text"', weight: 2, test: () => anyText.some((p) => /^english text$/i.test(p)) },
+      { label: '"Translated Text"', weight: 2, test: () => anyText.some((p) => /^translated text$/i.test(p)) },
+      { label: '"Project Name"', weight: 1, test: () => startsWithAny(anyText, /^project name\s*:/i) },
+    ],
+  };
+}
+
+function score(docx: DocxStructure | null, xlsx: XlsxStructure | null) {
+  const all = fingerprints(docx, xlsx);
+  return (Object.keys(all) as Exclude<FormatId, "UNKNOWN">[]).map((format) => {
+    const signals = all[format];
+    const matched = signals.filter((s) => s.test());
+    const total = signals.reduce((sum, s) => sum + s.weight, 0);
+    return { format, confidence: matched.reduce((sum, s) => sum + s.weight, 0) / total, evidence: matched.map((s) => s.label) };
+  }).sort((a, b) => b.confidence - a.confidence);
+}
+
+function decide(container: ContainerKind, scored: ReturnType<typeof score>, markets: string[]): Detection {
+  const [best, next] = scored;
+  const alternatives = scored.slice(1).filter((s) => s.confidence > 0).map(({ format, confidence }) => ({ format, confidence }));
+  if (!best || best.confidence < MIN_CONFIDENCE) {
+    return { container, format: "UNKNOWN", confidence: best?.confidence ?? 0, ambiguous: false, evidence: [], markets: [], alternatives: scored.filter((s) => s.confidence > 0).map(({ format, confidence }) => ({ format, confidence })), reason: "This does not match a known request template." };
+  }
+  return { container, format: best.format, confidence: best.confidence, ambiguous: Boolean(next && best.confidence - next.confidence < MIN_MARGIN), evidence: best.evidence, markets, alternatives };
+}
+
+export function detectFromStructure(input: { docx?: DocxStructure; xlsx?: XlsxStructure }): Detection {
+  const docx = input.docx ?? null;
+  const xlsx = input.xlsx ?? null;
+  const container: ContainerKind = docx ? "docx" : xlsx ? "xlsx" : "unknown";
+  const scored = score(docx, xlsx);
+  const detection = decide(container, scored, []);
+  if (detection.format === "SKU_WORD_TABLE") detection.markets = tableMarkets(docx?.tables[0]);
+  return detection;
+}
+
+/** Identify a file's container from its bytes, then score it against every known template. */
+export async function detectFormat(data: Buffer | ArrayBuffer): Promise<Detection> {
+  const bytes = Buffer.from(data as ArrayBuffer);
+  if (bytes.length >= 4 && bytes.readUInt32BE(0) === 0xd0cf11e0) {
+    return { container: "legacy-office", format: "UNKNOWN", confidence: 0, ambiguous: false, evidence: [], markets: [], alternatives: [], reason: "Old .doc/.xls files are not supported. Save as .docx or .xlsx." };
+  }
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(bytes);
+  } catch {
+    return { container: "unknown", format: "UNKNOWN", confidence: 0, ambiguous: false, evidence: [], markets: [], alternatives: [], reason: "This is not a readable Word or Excel file." };
+  }
+  const document = zip.file("word/document.xml");
+  if (document) return detectFromStructure({ docx: readDocxStructure(await document.async("string")) });
+  if (zip.file("xl/workbook.xml")) {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(bytes as unknown as ArrayBuffer);
+    const sheet = workbook.worksheets[0];
+    const text = (cell: ExcelJS.Cell) => {
+      const v = cell.value as unknown;
+      if (v == null) return "";
+      if (typeof v === "object") {
+        const o = v as { richText?: { text: string }[]; text?: string; result?: unknown };
+        if (o.richText) return o.richText.map((r) => r.text).join("");
+        if (typeof o.text === "string") return o.text;
+        if (o.result != null) return String(o.result);
+        return "";
+      }
+      return String(v);
+    };
+    const labels: string[] = [];
+    const headerCells: string[] = [];
+    sheet?.eachRow((row, n) => {
+      if (n > 120) return;
+      labels.push(text(row.getCell(1)).trim());
+      if (n <= 40) row.eachCell({ includeEmpty: false }, (cell, col) => { if (col >= 3) headerCells.push(text(cell).trim()); });
+    });
+    return detectFromStructure({ xlsx: { sheetNames: workbook.worksheets.map((s) => s.name), labels, headerCells } });
+  }
+  return { container: "unknown", format: "UNKNOWN", confidence: 0, ambiguous: false, evidence: [], markets: [], alternatives: [], reason: "This is a zip archive, not a Word or Excel file." };
+}

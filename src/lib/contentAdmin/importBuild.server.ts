@@ -4,7 +4,8 @@ import type { QaFinding, QaResult } from "@/lib/qa/types";
 import { richTextToPlainText } from "@/lib/richText";
 import type { ParseIssue, SkuRequest } from "@/lib/import/skuModel";
 import { applyCheckoff, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
-import { savingsCultures, stepFingerprints } from "./stepFingerprints";
+import { INCREMENTAL_ENTITY, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
+import { incrementalFingerprints, savingsCultures, stepFingerprints } from "./stepFingerprints";
 import type { ContentSku, TrackingForm } from "./types";
 
 /**
@@ -13,7 +14,7 @@ import type { ContentSku, TrackingForm } from "./types";
  * request and sprint, so a revised file keeps it. A newer staged version is shown as pending until it is accepted.
  */
 
-export const IMPORT_ENTITY = "SKU";
+export const IMPORT_ENTITIES = ["SKU", INCREMENTAL_ENTITY];
 export class ImportTrackingConflict extends Error {}
 
 type Client = Pick<Prisma.TransactionClient, "importTracking">;
@@ -77,9 +78,9 @@ export function serializeImportItem(
   tracking: Tracking,
   pending: { version: number; changes: string[] } | null
 ): ContentSku {
-  const request = JSON.parse(row.parsedJson) as SkuRequest;
+  const part = row.entityType === INCREMENTAL_ENTITY ? incrementalPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
-  const fingerprints = stepFingerprints(request);
+  const fingerprints = part.fingerprints;
   // A step is current when the data behind it is unchanged since it was checked, even if the request was revised or
   // re-accepted since; only steps whose data changed fall back to their old timestamp and show as needing a re-check.
   const checkoffs = Object.fromEntries(
@@ -101,44 +102,104 @@ export function serializeImportItem(
     notes: tracking.notes,
     build,
   };
-  const savings: Record<string, string> = {};
-  for (const s of request.savings) for (const culture of savingsCultures(request, s.market)) savings[culture] = s.amount === null ? "" : String(s.amount);
-
   return {
     id: tracking.id,
     origin: "import",
     key: `import:${tracking.id}`,
+    kind: part.kind,
+    cancelled: part.cancelled,
+    titles: part.titles,
     importInfo: {
       rowId: row.id,
       version: row.version,
       sourceFile: row.sourceFile,
-      aiExtracted: Boolean(request.aiExtracted),
+      aiExtracted: part.aiExtracted,
       pendingVersion: pending?.version ?? null,
       pendingChanges: pending?.changes ?? [],
     },
-    sku: request.sku || "No SKU yet",
-    name: request.variants[0]?.productName || request.title || "Untitled request",
+    sku: part.sku,
+    name: part.name,
     requestId: 0,
     requestTitle: row.sourceFile,
     requester: row.batch.uploadedBy || "Import",
     submissionStatus: "ACCEPTED",
     receivedAt: row.createdAt.toISOString(),
-    goLiveDate: request.launchDate,
+    goLiveDate: part.goLiveDate,
     sourceUpdatedAt,
     sprintMonth: row.sprintMonth || null,
     requestSprintMonth: row.sprintMonth || null,
     requestSprintOverride: null,
     requestUpdatedAt: sourceUpdatedAt,
-    markets: [...new Set(request.variants.flatMap((v) => v.cultures))],
+    markets: part.markets,
     tracking: trackingForm,
     validation: validationFrom(row),
     validationStale: false,
     precheck: null,
     precheckStale: false,
-    contentBundle: contentBundle(row, request),
+    contentBundle: part.contentBundle,
     build,
-    source: { adoStory: "", adoUrl: "", stamp: request.stamps[0] ?? "", savings, isPdpRequested: false, pdpStory: "" },
+    source: part.source,
     checkoffs,
+  };
+}
+
+/** What differs between the kinds of imported request when they become build rows. */
+interface Part {
+  kind: ContentSku["kind"];
+  cancelled: boolean;
+  aiExtracted: boolean;
+  sku: string;
+  name: string;
+  goLiveDate: string | null;
+  markets: string[];
+  contentBundle: string;
+  source: ContentSku["source"];
+  titles?: Record<string, string>;
+  fingerprints: Record<string, string>;
+}
+
+function skuPart(row: AcceptedRow): Part {
+  const request = JSON.parse(row.parsedJson) as SkuRequest;
+  const savings: Record<string, string> = {};
+  for (const s of request.savings) for (const culture of savingsCultures(request, s.market)) savings[culture] = s.amount === null ? "" : String(s.amount);
+  return {
+    kind: "sku",
+    cancelled: false,
+    aiExtracted: Boolean(request.aiExtracted),
+    sku: request.sku || "No SKU yet",
+    name: request.variants[0]?.productName || request.title || "Untitled request",
+    goLiveDate: request.launchDate,
+    markets: [...new Set(request.variants.flatMap((v) => v.cultures))],
+    contentBundle: contentBundle(row, request),
+    source: { adoStory: "", adoUrl: "", stamp: request.stamps[0] ?? "", savings, isPdpRequested: false, pdpStory: "" },
+    fingerprints: stepFingerprints(request),
+  };
+}
+
+const CULTURE_LABEL = { enUS: "US English", esUS: "US Spanish", enCA: "Canada English", frCA: "Canada French" } as const;
+
+function incrementalPart(row: AcceptedRow): Part {
+  const request = JSON.parse(row.parsedJson) as IncrementalRequest;
+  const cultures = offeredCultures(request);
+  return {
+    kind: "incremental",
+    cancelled: request.cancelled,
+    aiExtracted: false,
+    sku: request.sku,
+    name: request.titles.enUS || request.titles.enCA || `SKU ${request.sku}`,
+    goLiveDate: row.launchDate,
+    markets: cultures,
+    titles: Object.fromEntries(cultures.map((c) => [c, request.titles[c]])),
+    // Savings are not a field on an Incremental; they are written into the title.
+    source: { adoStory: "", adoUrl: "", stamp: "", savings: {}, isPdpRequested: false, pdpStory: "" },
+    contentBundle: [
+      `Incremental SKU: ${request.sku}${request.cancelled ? " (CANCELLED for this month)" : ""}`,
+      `Request: ${row.sourceFile} (version ${row.version})`,
+      "Hidden SKU: turn the CMS Hidden toggle on.",
+      "",
+      ...cultures.map((c) => `${CULTURE_LABEL[c]} title: ${request.titles[c]}`),
+    ].join("\n"),
+    fingerprints: incrementalFingerprints(request),
   };
 }
 
@@ -146,7 +207,7 @@ const include = { batch: { select: { uploadedBy: true } } } as const;
 
 /** The latest accepted version of each imported SKU request, with its tracking and any newer version awaiting review. */
 export async function getImportBuildItems(): Promise<ContentSku[]> {
-  const accepted = await prisma.importRow.findMany({ where: { status: "ACCEPTED", entityType: IMPORT_ENTITY }, orderBy: { version: "desc" }, include });
+  const accepted = await prisma.importRow.findMany({ where: { status: "ACCEPTED", entityType: { in: IMPORT_ENTITIES } }, orderBy: { version: "desc" }, include });
   const latest = new Map<string, AcceptedRow>();
   for (const row of accepted) if (!latest.has(keyOf(row))) latest.set(keyOf(row), row);
   const rows = [...latest.values()];
@@ -211,6 +272,10 @@ export async function saveImportTracking(trackingId: number, version: number, ch
   if (!saved.count) throw new ImportTrackingConflict();
 }
 
+/** The data fingerprint of each step for a stored request, whichever kind it is. */
+const fingerprintsFor = (row: { entityType: string; parsedJson: string }) =>
+  row.entityType === INCREMENTAL_ENTITY ? incrementalFingerprints(JSON.parse(row.parsedJson) as IncrementalRequest) : stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest);
+
 /** The request changed (re-accepted or replaced) after the person loaded the sheet. */
 export class ImportSourceChanged extends Error {}
 
@@ -230,7 +295,7 @@ export async function recordImportCheckoff(trackingId: number, input: CheckoffAc
   if (input.sourceUpdatedAt !== sourceUpdatedAt) throw new ImportSourceChanged();
   if (input.version !== tracking.version) throw new ImportTrackingConflict();
   const checkoffs = applyCheckoff(readCheckoffs(tracking.checkoffsJson), input, actorEmail, sourceUpdatedAt);
-  if (checkoffs[input.key]) checkoffs[input.key] = { ...checkoffs[input.key], fingerprint: stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest)[input.key] };
+  if (checkoffs[input.key]) checkoffs[input.key] = { ...checkoffs[input.key], fingerprint: fingerprintsFor(row)[input.key] };
   await saveImportTracking(tracking.id, tracking.version, { checkoffsJson: JSON.stringify(checkoffs) });
   return getImportBuildItem(tracking.id);
 }

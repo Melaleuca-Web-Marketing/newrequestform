@@ -42,6 +42,10 @@ export interface IncrementalRequest {
 const MARKET_CULTURES: Record<IncrementalMarket, IncrementalCulture[]> = { US: ["enUS", "esUS"], CA: ["enCA", "frCA"] };
 const MARKET_CULTURES_ORDER: IncrementalMarket[] = ["US", "CA"];
 
+/** The cultures an Incremental is offered in: both languages of every market it has rows for. */
+export const offeredCultures = (request: Pick<IncrementalRequest, "markets">): IncrementalCulture[] =>
+  MARKET_CULTURES_ORDER.filter((m) => request.markets.includes(m)).flatMap((m) => MARKET_CULTURES[m]);
+
 const culture = (value: string): IncrementalCulture | null => {
   const found = INCREMENTAL_CULTURES.find((c) => c.toLowerCase() === value.trim().toLowerCase());
   return found ?? null;

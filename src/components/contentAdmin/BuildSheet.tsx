@@ -19,7 +19,7 @@ const th = "border-r border-cyan-500 px-3 py-4 text-center align-middle font-sem
 const td = "border-r border-b border-border px-3 py-3 align-top text-center";
 type Column = { id: string; label: string; width?: number; render: (item: ContentSku) => React.ReactNode };
 
-function Step({ item, step, label, disabled, initials, onCheckoff }: {
+export function Step({ item, step, label, disabled, initials, onCheckoff }: {
   item: ContentSku; step: string; label: string; disabled: boolean; initials: string; onCheckoff: Props["onCheckoff"];
 }) {
   const [open, setOpen] = useState(false);
@@ -45,11 +45,16 @@ function Step({ item, step, label, disabled, initials, onCheckoff }: {
   </button>;
 }
 
-export default function BuildSheet({ items, disabled, onEdit, onCheckoff, onSave }: Props) {
-  const [region, setRegion] = useState<"NA" | "EU" | "MX" | "ALL">("NA");
+/** The initials recorded on a checkoff: the initials of the author's name, or the start of their email. */
+export function useAuthorInitials() {
   const { profile } = useUserProfilePreferences();
   const parts = profile.name.trim().split(/\s+/).filter(Boolean);
-  const initials = (parts.length ? parts.map((p) => p[0]).join("") : profile.email.split("@")[0].slice(0, 2)).toUpperCase().slice(0, 16) || "CA";
+  return (parts.length ? parts.map((p) => p[0]).join("") : profile.email.split("@")[0].slice(0, 2)).toUpperCase().slice(0, 16) || "CA";
+}
+
+export default function BuildSheet({ items, disabled, onEdit, onCheckoff, onSave }: Props) {
+  const [region, setRegion] = useState<"NA" | "EU" | "MX" | "ALL">("NA");
+  const initials = useAuthorInitials();
   const step = (item: ContentSku, key: string, label: string) => <Step item={item} step={key} label={label} disabled={disabled} initials={initials} onCheckoff={onCheckoff} />;
   const cellFields: Record<string, CellField[]> = {
     "SKU validation issue": ["issueStatus"], "issue type": ["issueTypes"], "ADO user story": ["adoStory"], notes: ["notes"],

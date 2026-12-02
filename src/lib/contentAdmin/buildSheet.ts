@@ -10,10 +10,16 @@ export const BUILD_STEPS = {
   categoryList: "Category list", sortOrder: "Sort order", longDescription: "Long description / PDP",
   ingredientLabel: "Ingredient label", liveSku: "Live SKU",
 } as const;
+/**
+ * The checklist for an Incremental (a hidden promo SKU shown in the cart). The product title in each language reuses the
+ * copy.<culture> steps, and the last step reuses liveSku; these two are the steps unique to Incrementals.
+ */
+export const INCREMENTAL_STEPS = { incrementalSku: "SKU entered", hidden: "Hidden toggle on" } as const;
 export const STEP_KEYS = [
   ...Object.keys(COPY_LOCALES).map((locale) => `copy.${locale}`),
   ...["enUS", "enCA", "esMX", "enGB", "enIE", "nlNL", "deDE", "ltLT", "plPL"].map((locale) => `savings.${locale}`),
   ...Object.keys(BUILD_STEPS),
+  ...Object.keys(INCREMENTAL_STEPS),
 ] as [string, ...string[]];
 export const ISSUE_TYPES = ["Web Sales Channels", "Price", "Points", "Kit Details", "Other"] as const;
 const day = z.string().refine((value) => !value || (/^\d{4}-\d{2}-\d{2}$/.test(value) &&

@@ -46,6 +46,12 @@ export type ContentSku = {
   origin: "form" | "import";
   /** Unique across origins ("form:12", "import:3"); use this, not `id`, to select or key a row. */
   key: string;
+  /** A full SKU, or an Incremental: a hidden promo SKU shown in the cart, which has its own short checklist. */
+  kind: "sku" | "incremental";
+  /** An Incremental that was cancelled for the month: kept for visibility, nothing to build. */
+  cancelled: boolean;
+  /** For Incrementals: the customer-facing title in each language the SKU is offered in. */
+  titles?: Record<string, string>;
   importInfo?: ImportInfo;
   sku: string;
   name: string;
@@ -78,7 +84,17 @@ export function validationLabel(item: Pick<ContentSku, "validation" | "validatio
   if (item.validation.warningCount) return `${item.validation.warningCount} ${item.validation.warningCount === 1 ? "warning" : "warnings"}`;
   return "No content issues";
 }
+/** The steps an Incremental needs: its SKU, a title in every language it is offered in, the Hidden toggle, and the live check. */
+export function incrementalRequiredSteps(item: Pick<ContentSku, "markets">) {
+  return ["incrementalSku", ...item.markets.map((l) => `copy.${l}`), "hidden", "liveSku"];
+}
+
 export function isBuildComplete(item: ContentSku) {
+  if (item.kind === "incremental") {
+    // Incrementals arrive already translated and have no CMS family, categories or testing stages: the checklist is the build.
+    return Boolean(!item.cancelled && !item.tracking.blocker && item.validation && item.validation.errorCount === 0 &&
+      incrementalRequiredSteps(item).every((key) => item.checkoffs[key] && item.checkoffs[key].sourceUpdatedAt === item.sourceUpdatedAt));
+  }
   const locales = new Set(item.markets);
   // Form SKUs always get US Spanish and CDN French copy; an imported request lists exactly the languages it has.
   if (item.origin === "form" && locales.has("enUS")) locales.add("esUS");

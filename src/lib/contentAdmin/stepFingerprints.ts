@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import { MARKET_INFO, type Culture, type MarketCode, type SkuRequest } from "@/lib/import/skuModel";
 
 const hash = (value: unknown) => createHash("sha1").update(JSON.stringify(value)).digest("hex").slice(0, 16);
@@ -11,6 +12,19 @@ export function savingsCultures(request: SkuRequest, market: MarketCode): Cultur
   const have = new Set(request.variants.flatMap((v) => v.cultures));
   const present = MARKET_INFO[market].cultures.filter((c) => have.has(c));
   return present.length ? present : [MARKET_INFO[market].cultures[0]];
+}
+
+/**
+ * The same idea for an Incremental: each language's title, the SKU number, and the live check (which depends on the SKU and
+ * every title, since a changed title on a live SKU has to be looked at again). The Hidden toggle never depends on the request.
+ */
+export function incrementalFingerprints(request: IncrementalRequest): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const culture of offeredCultures(request)) out[`copy.${culture}`] = hash(request.titles[culture]);
+  out.incrementalSku = hash(request.sku);
+  out.hidden = hash(true);
+  out.liveSku = hash([request.sku, offeredCultures(request).map((c) => request.titles[c])]);
+  return out;
 }
 
 /**

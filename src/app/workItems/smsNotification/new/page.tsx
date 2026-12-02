@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams, useRouter } from "next/navigation";
-import { useMemo, useRef, useState, Suspense } from "react";
+import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import {
   Card,
   CardContent,
@@ -17,6 +17,7 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   ArrowLeft,
   ChevronRight,
+  Copy,
   FileUp,
   Link as LinkIcon,
   MessageSquare,
@@ -39,6 +40,23 @@ import {
 const SEND_LIST_OPTIONS: string[] = [];
 const SEND_LIST_DATALIST_ID = "sms-send-list-options";
 const SMS_BODY_LIMIT = 160;
+const SMS_BITLY_LINK_ESTIMATE = 28;
+const SEND_TIME_PRESETS = [
+  { label: "9:00 AM", value: "09:00" },
+  { label: "12:00 PM", value: "12:00" },
+  { label: "3:00 PM", value: "15:00" },
+  { label: "6:00 PM", value: "18:00" },
+] as const;
+
+const WORK_REQUEST_COUNTRY_MARKETS: Record<string, string[]> = {
+  "United States": ["US"],
+  Canada: ["CA"],
+  Mexico: ["MX"],
+  "United States \\ Canada": ["US", "CA"],
+  "North America": ["US", "CA", "MX"],
+  "All Countries": ["US", "CA", "MX"],
+  "All Countries (Excluding China)": ["US", "CA", "MX"],
+};
 
 type SmsMarketMessage = {
   market: string;
@@ -46,7 +64,26 @@ type SmsMarketMessage = {
   subtitle: string;
   bodyCopy: string;
   ctaLink: string;
+  pushTitle: string;
+  pushSubtitle: string;
+  pushBodyCopy: string;
+  pushCtaLink: string;
 };
+
+type DeliveryMethod = "SMS" | "PUSH" | "PUSH_SMS_FALLBACK" | "SMS_AND_PUSH";
+
+function requiresSms(method: DeliveryMethod) {
+  return method !== "PUSH";
+}
+
+function requiresPush(method: DeliveryMethod) {
+  return method !== "SMS";
+}
+
+function estimatedSmsCharacters(body: string, link: string) {
+  const hasHttpLink = /^https?:\/\//i.test(link.trim());
+  return body.length + (hasHttpLink ? SMS_BITLY_LINK_ESTIMATE : 0);
+}
 
 function SmsPreview({
   title,
@@ -54,12 +91,14 @@ function SmsPreview({
   bodyCopy,
   ctaLink,
   label,
+  emptyText,
 }: {
   title: string;
   subtitle: string;
   bodyCopy: string;
   ctaLink: string;
   label: string;
+  emptyText: string;
 }) {
   return (
     <div className="rounded-md border bg-muted/25 p-4 lg:self-start">
@@ -71,7 +110,7 @@ function SmsPreview({
         {title && <p className="text-sm font-semibold">{title}</p>}
         {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
         <p className="mt-2 whitespace-pre-wrap text-sm">
-          {bodyCopy || "SMS message body"}
+          {bodyCopy || emptyText}
         </p>
         {ctaLink && (
           <p className="mt-3 flex items-center gap-1.5 truncate text-xs text-primaryCol">
@@ -106,20 +145,90 @@ function NewSmsNotificationContent() {
   const [saving, setSaving] = useState(false);
   const [campaignName, setCampaignName] = useState("");
   const [sendDate, setSendDate] = useState("");
+  const [sendTime, setSendTime] = useState("");
   const [requestorName, setRequestorName] = useState("");
   const [sendList, setSendList] = useState("");
-  const [smsNeeded, setSmsNeeded] = useState("");
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>("SMS_AND_PUSH");
   const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
   const [bodyCopy, setBodyCopy] = useState("");
   const [ctaLink, setCtaLink] = useState("");
+  const [pushTitle, setPushTitle] = useState("");
+  const [pushSubtitle, setPushSubtitle] = useState("");
+  const [pushBodyCopy, setPushBodyCopy] = useState("");
+  const [pushCtaLink, setPushCtaLink] = useState("");
   const [sendListFiles, setSendListFiles] = useState<File[]>([]);
   const [markets, setMarkets] = useState<string[]>([]);
   const [cultures, setCultures] = useState<string[]>([]);
   const [useMarketSpecificContent, setUseMarketSpecificContent] = useState(false);
   const [marketMessages, setMarketMessages] = useState<SmsMarketMessage[]>([]);
 
-  const charactersRemaining = SMS_BODY_LIMIT - bodyCopy.length;
+  useEffect(() => {
+    if (!requestId) return;
+
+    let cancelled = false;
+
+    fetch(`/api/workRequest/${requestId}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((request) => {
+        if (cancelled || !request) return;
+
+        if (request.requesterName) {
+          setRequestorName(String(request.requesterName));
+        }
+
+        if (request.dueDate) {
+          setSendDate(String(request.dueDate).slice(0, 10));
+        }
+
+        if (!request.country) return;
+
+        const country = String(request.country).trim();
+        const marketsFromRequest =
+          WORK_REQUEST_COUNTRY_MARKETS[country] ??
+          country
+            .split(/\\|\/|,|;/)
+            .map((part: string) => WORK_REQUEST_COUNTRY_MARKETS[part.trim()] ?? [])
+            .flat();
+        const nextMarkets = Array.from(new Set(marketsFromRequest));
+
+        if (!nextMarkets.length) return;
+
+        setMarkets(nextMarkets);
+        setCultures(
+          nextMarkets.flatMap((market) =>
+            market === "US"
+              ? ["en-US", "es-US"]
+              : market === "CA"
+                ? ["en-CA", "fr-CA"]
+                : market === "MX"
+                  ? ["es-MX"]
+                  : []
+          )
+        );
+      })
+      .catch(() => {
+        // Market selection remains available if the request cannot be loaded.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [requestId]);
+
+  const needsSms = requiresSms(deliveryMethod);
+  const needsPush = requiresPush(deliveryMethod);
+  const deliveryDescription =
+    deliveryMethod === "SMS"
+      ? "This campaign will be sent by SMS."
+      : deliveryMethod === "PUSH"
+      ? "This campaign will be sent by push notification."
+      : deliveryMethod === "PUSH_SMS_FALLBACK"
+      ? "Push with SMS fallback sends SMS only to customers who are not opted into push but are opted into SMS."
+      : "This campaign will send separate SMS and push messages.";
+  const estimatedCharacters = estimatedSmsCharacters(bodyCopy, ctaLink);
+  const charactersRemaining = SMS_BODY_LIMIT - estimatedCharacters;
+  const pushCharactersRemaining = SMS_BODY_LIMIT - pushBodyCopy.length;
   const selectedSendListSummary = useMemo(() => {
     if (sendListFiles.length === 0) return "No file selected";
     if (sendListFiles.length === 1) return sendListFiles[0].name;
@@ -130,11 +239,29 @@ function NewSmsNotificationContent() {
     setSendListFiles(Array.from(files ?? []));
   }
 
+  function applySendTimePreset(time: string) {
+    if (!sendDate) {
+      toast.info("Select a send date first.");
+      return;
+    }
+    setSendTime(time);
+  }
+
   function syncMarketMessages(nextMarkets: string[]) {
     setMarketMessages((current) =>
       nextMarkets.map((market) => {
         const existing = current.find((message) => message.market === market);
-        return existing ?? { market, title: "", subtitle: "", bodyCopy: "", ctaLink: "" };
+        return existing ?? {
+          market,
+          title: "",
+          subtitle: "",
+          bodyCopy: "",
+          ctaLink: "",
+          pushTitle: "",
+          pushSubtitle: "",
+          pushBodyCopy: "",
+          pushCtaLink: "",
+        };
       })
     );
   }
@@ -151,6 +278,15 @@ function NewSmsNotificationContent() {
     );
   }
 
+  function copySmsBodyToPush() {
+    setPushBodyCopy(bodyCopy);
+  }
+
+  function copyMarketSmsBodyToPush(market: string) {
+    const message = marketMessages.find((item) => item.market === market);
+    setMarketMessageField(market, "pushBodyCopy", message?.bodyCopy ?? "");
+  }
+
   function marketLabel(market: string) {
     return MARKET_LABELS[market] ?? market;
   }
@@ -164,11 +300,25 @@ function NewSmsNotificationContent() {
       toast.error("Campaign name is required.");
       return;
     }
+    if (!sendDate) {
+      toast.error("Review and confirm the send date from the Work Request.");
+      return;
+    }
+    if (!sendTime) {
+      toast.error("Send time is required. Choose a time for this campaign.");
+      return;
+    }
 
+    const needsSms = requiresSms(deliveryMethod);
+    const needsPush = requiresPush(deliveryMethod);
     let submitTitle = title;
     let submitSubtitle = subtitle;
     let submitBodyCopy = bodyCopy;
     let submitCtaLink = ctaLink;
+    let submitPushTitle = pushTitle;
+    let submitPushSubtitle = pushSubtitle;
+    let submitPushBodyCopy = pushBodyCopy;
+    let submitPushCtaLink = pushCtaLink;
     let messageVariants: SmsMarketMessage[] = [];
 
     if (useMarketSpecificContent) {
@@ -185,18 +335,28 @@ function NewSmsNotificationContent() {
           subtitle: message?.subtitle.trim() ?? "",
           bodyCopy: message?.bodyCopy.trim() ?? "",
           ctaLink: message?.ctaLink.trim() ?? "",
+          pushTitle: message?.pushTitle.trim() ?? "",
+          pushSubtitle: message?.pushSubtitle.trim() ?? "",
+          pushBodyCopy: message?.pushBodyCopy.trim() ?? "",
+          pushCtaLink: message?.pushCtaLink.trim() ?? "",
         };
       });
 
-      const missingMarket = messageVariants.find((message) => !message.bodyCopy);
+      const missingMarket = messageVariants.find(
+        (message) => (needsSms && !message.bodyCopy) || (needsPush && !message.pushBodyCopy)
+      );
       if (missingMarket) {
-        toast.error(`${marketLabel(missingMarket.market)} body copy is required.`);
+        toast.error(`${marketLabel(missingMarket.market)} needs complete ${needsSms && needsPush ? "SMS and push" : needsSms ? "SMS" : "push"} copy.`);
         return;
       }
 
-      const overLimitMarket = messageVariants.find((message) => message.bodyCopy.length > SMS_BODY_LIMIT);
+      const overLimitMarket = messageVariants.find(
+        (message) =>
+          (needsSms && estimatedSmsCharacters(message.bodyCopy, message.ctaLink) > SMS_BODY_LIMIT) ||
+          (needsPush && message.pushBodyCopy.length > SMS_BODY_LIMIT)
+      );
       if (overLimitMarket) {
-        toast.error(`${marketLabel(overLimitMarket.market)} body copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
+        toast.error(`${marketLabel(overLimitMarket.market)} message copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
         return;
       }
 
@@ -205,13 +365,21 @@ function NewSmsNotificationContent() {
       submitSubtitle = primaryMessage.subtitle;
       submitBodyCopy = primaryMessage.bodyCopy;
       submitCtaLink = primaryMessage.ctaLink;
+        submitPushTitle = primaryMessage.pushTitle;
+        submitPushSubtitle = primaryMessage.pushSubtitle;
+        submitPushBodyCopy = primaryMessage.pushBodyCopy;
+        submitPushCtaLink = primaryMessage.pushCtaLink;
     } else {
-      if (!bodyCopy.trim()) {
-        toast.error("Body copy is required.");
+      if (needsSms && !bodyCopy.trim()) {
+        toast.error("SMS body copy is required.");
         return;
       }
-      if (bodyCopy.length > SMS_BODY_LIMIT) {
-        toast.error(`Body copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
+      if (needsPush && !pushBodyCopy.trim()) {
+        toast.error("Push body copy is required.");
+        return;
+      }
+      if ((needsSms && estimatedCharacters > SMS_BODY_LIMIT) || (needsPush && pushBodyCopy.length > SMS_BODY_LIMIT)) {
+        toast.error(`Message copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
         return;
       }
     }
@@ -220,14 +388,18 @@ function NewSmsNotificationContent() {
     try {
       const body = new FormData();
       body.append("campaignName", campaignName.trim());
-      body.append("sendDate", sendDate || "");
+      body.append("deliveryMethod", deliveryMethod);
+      body.append("sendDate", `${sendDate}T${sendTime}`);
       body.append("requestorName", requestorName || "");
       body.append("sendList", sendList || "");
-      body.append("smsNeeded", smsNeeded || "");
       body.append("title", submitTitle || "");
       body.append("subtitle", submitSubtitle || "");
       body.append("bodyCopy", submitBodyCopy.trim());
       body.append("ctaLink", submitCtaLink || "");
+      body.append("pushTitle", submitPushTitle || "");
+      body.append("pushSubtitle", submitPushSubtitle || "");
+      body.append("pushBodyCopy", submitPushBodyCopy.trim());
+      body.append("pushCtaLink", submitPushCtaLink || "");
       body.append("markets", JSON.stringify(markets));
       body.append("cultures", JSON.stringify(cultures));
       body.append("messageVariants", JSON.stringify(messageVariants));
@@ -245,7 +417,7 @@ function NewSmsNotificationContent() {
 
       router.push(`/workRequest/${requestId}`);
     } catch (e: unknown) {
-      toast.error((e as Error)?.message || "Failed to save SMS notification.");
+      toast.error((e as Error)?.message || "Failed to save SMS / Push Campaign.");
     } finally {
       setSaving(false);
     }
@@ -267,7 +439,7 @@ function NewSmsNotificationContent() {
             <ChevronRight className="h-3.5 w-3.5" />
           </>
         )}
-        <span>Add SMS Notification</span>
+        <span>Add SMS / Push Campaign</span>
       </div>
 
       <div className="mb-8 flex items-center gap-3">
@@ -275,9 +447,9 @@ function NewSmsNotificationContent() {
           <MessageSquare className="h-6 w-6 text-white" />
         </div>
         <div>
-          <h1 className="text-2xl font-bold">Add SMS Notification</h1>
+          <h1 className="text-2xl font-bold">Add SMS / Push Campaign</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Fill in the SMS request details for the web marketing team.
+            Fill in the SMS and push campaign details for the web marketing team.
           </p>
         </div>
       </div>
@@ -288,6 +460,8 @@ function NewSmsNotificationContent() {
             <MarketLanguageSelector
               markets={markets}
               cultures={cultures}
+              compact
+              description="Markets are preselected from the Work Request. Confirm or adjust them, then choose the language versions needed for this campaign."
               onChange={({ markets: nextMarkets, cultures: nextCultures }) => {
                 setMarkets(nextMarkets);
                 setCultures(nextCultures);
@@ -302,8 +476,8 @@ function NewSmsNotificationContent() {
 
         <Card>
           <CardHeader className="border-b">
-            <CardTitle>SMS Details</CardTitle>
-            <CardDescription>Campaign identity, timing, and audience setup.</CardDescription>
+            <CardTitle>Campaign Details</CardTitle>
+            <CardDescription>Choose the delivery channel and define the campaign setup.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-6 pt-6">
             <FieldSet>
@@ -320,22 +494,29 @@ function NewSmsNotificationContent() {
                     placeholder="Campaign name"
                   />
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor="send-date">Send Date / Time</FieldLabel>
-                  <Input
-                    id="send-date"
-                    type="datetime-local"
-                    value={sendDate}
-                    onChange={(e) => setSendDate(e.target.value)}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="requestor-name">Requestor&apos;s Name</FieldLabel>
+                <Field className="md:col-span-2">
+                  <FieldLabel htmlFor="requestor-name">Requester</FieldLabel>
                   <Input
                     id="requestor-name"
                     value={requestorName}
                     onChange={(e) => setRequestorName(e.target.value)}
+                    placeholder="Requester name"
                   />
+                </Field>
+                <Field className="md:col-span-2">
+                  <FieldLabel htmlFor="delivery-method">Delivery Method</FieldLabel>
+                  <select
+                    id="delivery-method"
+                    value={deliveryMethod}
+                    onChange={(e) => setDeliveryMethod(e.target.value as DeliveryMethod)}
+                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    <option value="SMS">SMS only</option>
+                    <option value="PUSH">Push only</option>
+                    <option value="PUSH_SMS_FALLBACK">Push with SMS fallback</option>
+                    <option value="SMS_AND_PUSH">SMS and push</option>
+                  </select>
+                  <FieldDescription>{deliveryDescription}</FieldDescription>
                 </Field>
               </FieldGroup>
             </FieldSet>
@@ -357,18 +538,6 @@ function NewSmsNotificationContent() {
                       <option key={option} value={option} />
                     ))}
                   </datalist>
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="sms-needed">SMS Needed</FieldLabel>
-                  <Input
-                    id="sms-needed"
-                    value={smsNeeded}
-                    onChange={(e) => setSmsNeeded(e.target.value)}
-                    placeholder="Describe SMS and push need"
-                  />
-                  <FieldDescription>
-                    Use this to clarify whether the message should send as SMS, push, or push with SMS fallback for customers who are opted into SMS but not push.
-                  </FieldDescription>
                 </Field>
                 <Field className="md:col-span-2">
                   <FieldLabel htmlFor="send-list-files">Targeted Send List Upload</FieldLabel>
@@ -406,13 +575,53 @@ function NewSmsNotificationContent() {
                 </Field>
               </FieldGroup>
             </FieldSet>
+
+            <FieldSet>
+              <FieldLegend>Schedule</FieldLegend>
+              <FieldGroup className="grid gap-4 md:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="send-date">Send Date</FieldLabel>
+                  <Input
+                    id="send-date"
+                    type="date"
+                    value={sendDate}
+                    onChange={(e) => setSendDate(e.target.value)}
+                  />
+                  <FieldDescription>Prepopulated from the Work Request. Review this date before submitting.</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="send-time">Send Time <span className="text-destructive">*</span></FieldLabel>
+                  <Input
+                    id="send-time"
+                    type="time"
+                    value={sendTime}
+                    onChange={(e) => setSendTime(e.target.value)}
+                  />
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted-foreground">Common times:</span>
+                    {SEND_TIME_PRESETS.map((preset) => (
+                      <Button
+                        key={preset.value}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!sendDate}
+                        onClick={() => applySendTimePreset(preset.value)}
+                      >
+                        {preset.label}
+                      </Button>
+                    ))}
+                  </div>
+                </Field>
+              </FieldGroup>
+            </FieldSet>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="border-b">
             <CardTitle>Message Content</CardTitle>
-            <CardDescription>Compose the customer-facing SMS and destination behavior.</CardDescription>
+            <CardDescription>Compose the selected SMS and push messages. Copy can differ by channel and market.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-5 pt-6">
             <div className="flex flex-col gap-3 rounded-md border bg-muted/25 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -440,97 +649,104 @@ function NewSmsNotificationContent() {
                 {markets.map((market) => {
                   const message =
                     marketMessages.find((item) => item.market === market) ??
-                    { market, title: "", subtitle: "", bodyCopy: "", ctaLink: "" };
-                  const marketCharactersRemaining = SMS_BODY_LIMIT - message.bodyCopy.length;
+                    { market, title: "", subtitle: "", bodyCopy: "", ctaLink: "", pushTitle: "", pushSubtitle: "", pushBodyCopy: "", pushCtaLink: "" };
+                  const marketEstimatedCharacters = estimatedSmsCharacters(message.bodyCopy, message.ctaLink);
+                  const marketCharactersRemaining = SMS_BODY_LIMIT - marketEstimatedCharacters;
+                  const marketPushCharactersRemaining = SMS_BODY_LIMIT - message.pushBodyCopy.length;
 
                   return (
-                    <div key={market} className="rounded-md border bg-muted/20">
-                      <div className="border-b px-4 py-3">
-                        <h3 className="text-sm font-semibold">{marketLabel(market)}</h3>
-                        <p className="text-xs text-muted-foreground">{market} message content</p>
+                    <div key={market} className="overflow-hidden rounded-lg border bg-muted/15">
+                      <div className="flex flex-col gap-1 border-b bg-muted/30 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <h3 className="text-base font-semibold">{marketLabel(market)}</h3>
+                          <p className="text-xs text-muted-foreground">Market-specific content for {market}</p>
+                        </div>
+                        <span className="text-xs text-muted-foreground">Edit copy and previews below</span>
                       </div>
-                      <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-                        <FieldGroup className="grid gap-4">
-                          <FieldGroup className="grid gap-4 md:grid-cols-2">
-                            <Field>
-                              <FieldLabel htmlFor={`title-${market}`}>Title</FieldLabel>
-                              <Input
-                                id={`title-${market}`}
-                                value={message.title}
-                                onChange={(e) => setMarketMessageField(market, "title", e.target.value)}
-                                placeholder="Optional title"
-                              />
-                            </Field>
-                            <Field>
-                              <FieldLabel htmlFor={`subtitle-${market}`}>Subtitle</FieldLabel>
-                              <Input
-                                id={`subtitle-${market}`}
-                                value={message.subtitle}
-                                onChange={(e) => setMarketMessageField(market, "subtitle", e.target.value)}
-                                placeholder="Optional subtitle"
-                              />
-                            </Field>
-                          </FieldGroup>
-
-                          <Field>
-                            <div className="flex items-center justify-between gap-3">
-                              <FieldLabel htmlFor={`body-copy-${market}`}>
-                                Body Copy <span className="text-destructive">*</span>
-                              </FieldLabel>
-                              <span
-                                className={cn(
-                                  "text-xs font-medium",
-                                  marketCharactersRemaining < 0 ? "text-destructive" : "text-muted-foreground"
-                                )}
-                              >
-                                {message.bodyCopy.length}/{SMS_BODY_LIMIT}
-                              </span>
+                      <div className={cn("grid gap-4 p-4", needsSms && needsPush && "lg:grid-cols-2")}>
+                        {needsSms && (
+                          <div className="flex flex-col gap-4 rounded-md border bg-background p-4">
+                            <div>
+                              <p className="text-sm font-semibold">SMS message</p>
+                              <p className="mt-1 text-xs text-muted-foreground">Text message content and optional link.</p>
                             </div>
-                            <Textarea
-                              id={`body-copy-${market}`}
-                              className="min-h-32 resize-y"
-                              maxLength={SMS_BODY_LIMIT + 40}
-                              value={message.bodyCopy}
-                              onChange={(e) => setMarketMessageField(market, "bodyCopy", e.target.value)}
-                              placeholder="SMS message body"
-                            />
-                            <FieldDescription
-                              className={cn(
-                                marketCharactersRemaining < 0 ? "text-destructive" : "text-muted-foreground"
-                              )}
-                            >
-                              {marketCharactersRemaining >= 0
-                                ? `${marketCharactersRemaining} characters remaining.`
-                                : `${Math.abs(marketCharactersRemaining)} characters over the 160-character SMS limit.`}
-                            </FieldDescription>
-                          </Field>
-
-                          <Field>
-                            <FieldLabel htmlFor={`cta-link-${market}`}>CTA / Link / Open Behavior</FieldLabel>
-                            <Input
-                              id={`cta-link-${market}`}
-                              value={message.ctaLink}
-                              onChange={(e) => setMarketMessageField(market, "ctaLink", e.target.value)}
-                              placeholder="Destination URL or open behavior"
-                            />
-                          </Field>
-                        </FieldGroup>
-
-                        <SmsPreview
-                          title={message.title}
-                          subtitle={message.subtitle}
-                          bodyCopy={message.bodyCopy}
-                          ctaLink={message.ctaLink}
-                          label={`${marketLabel(market)} Preview`}
-                        />
+                            <FieldGroup className="grid gap-4">
+                              <FieldGroup className="grid gap-4 md:grid-cols-2">
+                                <Field>
+                                  <FieldLabel htmlFor={`title-${market}`}>Title</FieldLabel>
+                                  <Input id={`title-${market}`} value={message.title} onChange={(e) => setMarketMessageField(market, "title", e.target.value)} placeholder="Optional title" />
+                                </Field>
+                                <Field>
+                                  <FieldLabel htmlFor={`subtitle-${market}`}>Subtitle</FieldLabel>
+                                  <Input id={`subtitle-${market}`} value={message.subtitle} onChange={(e) => setMarketMessageField(market, "subtitle", e.target.value)} placeholder="Optional subtitle" />
+                                </Field>
+                              </FieldGroup>
+                              <Field>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <FieldLabel htmlFor={`body-copy-${market}`}>Body Copy <span className="text-destructive">*</span></FieldLabel>
+                                  <div className="flex items-center gap-2">
+                                    {needsPush && <Button type="button" variant="outline" size="sm" onClick={() => copyMarketSmsBodyToPush(market)}><Copy data-icon="inline-start" />Copy to Push</Button>}
+                                    <span className={cn("text-xs font-medium", marketCharactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>{marketEstimatedCharacters}/{SMS_BODY_LIMIT}</span>
+                                  </div>
+                                </div>
+                                <Textarea id={`body-copy-${market}`} className="min-h-32 resize-y" maxLength={SMS_BODY_LIMIT + 40} value={message.bodyCopy} onChange={(e) => setMarketMessageField(market, "bodyCopy", e.target.value)} placeholder="SMS message body" />
+                                <FieldDescription className={cn(marketCharactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>
+                                  {marketCharactersRemaining >= 0 ? `${marketCharactersRemaining} characters remaining${/^https?:\/\//i.test(message.ctaLink.trim()) ? ` · includes ${SMS_BITLY_LINK_ESTIMATE}-character Bitly estimate` : ""}.` : `${Math.abs(marketCharactersRemaining)} characters over the 160-character SMS estimate.`}
+                                </FieldDescription>
+                              </Field>
+                              <Field>
+                                <FieldLabel htmlFor={`cta-link-${market}`}>Link or action</FieldLabel>
+                                <Input id={`cta-link-${market}`} value={message.ctaLink} onChange={(e) => setMarketMessageField(market, "ctaLink", e.target.value)} placeholder="Destination URL or open behavior" />
+                              </Field>
+                              <SmsPreview title={message.title} subtitle={message.subtitle} bodyCopy={message.bodyCopy} ctaLink={message.ctaLink} label={`${marketLabel(market)} SMS Preview`} emptyText="SMS message body" />
+                            </FieldGroup>
+                          </div>
+                        )}
+                        {needsPush && (
+                          <div className="flex flex-col gap-4 rounded-md border bg-background p-4">
+                            <div>
+                              <p className="text-sm font-semibold">Push message</p>
+                              <p className="mt-1 text-xs text-muted-foreground">Push notification content and destination.</p>
+                            </div>
+                            <FieldGroup className="grid gap-4">
+                              <FieldGroup className="grid gap-4 md:grid-cols-2">
+                                <Field>
+                                  <FieldLabel htmlFor={`push-title-${market}`}>Title</FieldLabel>
+                                  <Input id={`push-title-${market}`} value={message.pushTitle} onChange={(e) => setMarketMessageField(market, "pushTitle", e.target.value)} placeholder="Push title" />
+                                </Field>
+                                <Field>
+                                  <FieldLabel htmlFor={`push-subtitle-${market}`}>Subtitle</FieldLabel>
+                                  <Input id={`push-subtitle-${market}`} value={message.pushSubtitle} onChange={(e) => setMarketMessageField(market, "pushSubtitle", e.target.value)} placeholder="Optional subtitle" />
+                                </Field>
+                              </FieldGroup>
+                              <Field>
+                                <div className="flex items-center justify-between gap-2">
+                                  <FieldLabel htmlFor={`push-body-copy-${market}`}>Body Copy <span className="text-destructive">*</span></FieldLabel>
+                                  <span className={cn("text-xs font-medium", marketPushCharactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>{message.pushBodyCopy.length}/{SMS_BODY_LIMIT}</span>
+                                </div>
+                                <Textarea id={`push-body-copy-${market}`} className="min-h-32 resize-y" maxLength={SMS_BODY_LIMIT + 40} value={message.pushBodyCopy} onChange={(e) => setMarketMessageField(market, "pushBodyCopy", e.target.value)} placeholder="Push message body" />
+                              </Field>
+                              <Field>
+                                <FieldLabel htmlFor={`push-cta-link-${market}`}>Deep Link / Open Behavior</FieldLabel>
+                                <Input id={`push-cta-link-${market}`} value={message.pushCtaLink} onChange={(e) => setMarketMessageField(market, "pushCtaLink", e.target.value)} placeholder="Destination URL or open behavior" />
+                              </Field>
+                              <SmsPreview title={message.pushTitle} subtitle={message.pushSubtitle} bodyCopy={message.pushBodyCopy} ctaLink={message.pushCtaLink} label={`${marketLabel(market)} Push Preview`} emptyText="Push message body" />
+                            </FieldGroup>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
-                <FieldGroup className="grid gap-4">
+              <div className="grid gap-4 lg:grid-cols-2">
+                {needsSms && <div className="rounded-lg border bg-muted/10 p-4">
+                  <FieldGroup className="grid gap-4">
+                  <div>
+                    <p className="text-base font-semibold">SMS message</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Text message content and optional link.</p>
+                  </div>
                   <FieldGroup className="grid gap-4 md:grid-cols-2">
                     <Field>
                       <FieldLabel htmlFor="title">Title</FieldLabel>
@@ -554,16 +770,29 @@ function NewSmsNotificationContent() {
 
                   <Field>
                     <div className="flex items-center justify-between gap-3">
-                      <FieldLabel htmlFor="body-copy">
-                        Body Copy <span className="text-destructive">*</span>
-                      </FieldLabel>
+                      <div className="flex min-w-0 items-center gap-3">
+                        <FieldLabel htmlFor="body-copy">
+                          Body Copy <span className="text-destructive">*</span>
+                        </FieldLabel>
+                        {needsSms && needsPush && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={copySmsBodyToPush}
+                          >
+                            <Copy data-icon="inline-start" />
+                            Copy to Push
+                          </Button>
+                        )}
+                      </div>
                       <span
                         className={cn(
                           "text-xs font-medium",
                           charactersRemaining < 0 ? "text-destructive" : "text-muted-foreground"
                         )}
                       >
-                        {bodyCopy.length}/{SMS_BODY_LIMIT}
+                        {estimatedCharacters}/{SMS_BODY_LIMIT}
                       </span>
                     </div>
                     <Textarea
@@ -580,13 +809,13 @@ function NewSmsNotificationContent() {
                       )}
                     >
                       {charactersRemaining >= 0
-                        ? `${charactersRemaining} characters remaining.`
-                        : `${Math.abs(charactersRemaining)} characters over the 160-character SMS limit.`}
+                        ? `${charactersRemaining} characters remaining${/^https?:\/\//i.test(ctaLink.trim()) ? ` · includes ${SMS_BITLY_LINK_ESTIMATE}-character Bitly estimate` : ""}.`
+                        : `${Math.abs(charactersRemaining)} characters over the 160-character SMS estimate.`}
                     </FieldDescription>
                   </Field>
 
                   <Field>
-                    <FieldLabel htmlFor="cta-link">CTA / Link / Open Behavior</FieldLabel>
+                    <FieldLabel htmlFor="cta-link">Link or action</FieldLabel>
                     <Input
                       id="cta-link"
                       value={ctaLink}
@@ -594,15 +823,37 @@ function NewSmsNotificationContent() {
                       placeholder="Destination URL or open behavior"
                     />
                   </Field>
-                </FieldGroup>
+                  <SmsPreview title={title} subtitle={subtitle} bodyCopy={bodyCopy} ctaLink={ctaLink} label="SMS Preview" emptyText="SMS message body" />
+                  </FieldGroup>
+                </div>}
 
-                <SmsPreview
-                  title={title}
-                  subtitle={subtitle}
-                  bodyCopy={bodyCopy}
-                  ctaLink={ctaLink}
-                  label="SMS Preview"
-                />
+                {needsPush && <div className="rounded-lg border bg-muted/10 p-4">
+                  <FieldGroup className="grid gap-4">
+                  <div>
+                    <p className="text-base font-semibold">Push message</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Push notification content and destination.</p>
+                  </div>
+                  <FieldGroup className="grid gap-4 md:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="push-title">Title</FieldLabel>
+                      <Input id="push-title" value={pushTitle} onChange={(e) => setPushTitle(e.target.value)} placeholder="Push title" />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="push-subtitle">Subtitle</FieldLabel>
+                      <Input id="push-subtitle" value={pushSubtitle} onChange={(e) => setPushSubtitle(e.target.value)} placeholder="Optional subtitle" />
+                    </Field>
+                  </FieldGroup>
+                  <Field>
+                    <div className="flex items-center justify-between gap-3"><FieldLabel htmlFor="push-body-copy">Body Copy <span className="text-destructive">*</span></FieldLabel><span className={cn("text-xs font-medium", pushCharactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>{pushBodyCopy.length}/{SMS_BODY_LIMIT}</span></div>
+                    <Textarea id="push-body-copy" className="min-h-40 resize-y" maxLength={SMS_BODY_LIMIT + 40} value={pushBodyCopy} onChange={(e) => setPushBodyCopy(e.target.value)} placeholder="Push message body" />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="push-cta-link">Deep Link / Open Behavior</FieldLabel>
+                    <Input id="push-cta-link" value={pushCtaLink} onChange={(e) => setPushCtaLink(e.target.value)} placeholder="Destination URL or open behavior" />
+                  </Field>
+                  <SmsPreview title={pushTitle} subtitle={pushSubtitle} bodyCopy={pushBodyCopy} ctaLink={pushCtaLink} label="Push Preview" emptyText="Push message body" />
+                  </FieldGroup>
+                </div>}
               </div>
             )}
           </CardContent>
@@ -614,7 +865,7 @@ function NewSmsNotificationContent() {
             onClick={submit}
             disabled={saving}
           >
-            {saving ? <><Spinner /> Saving...</> : "Submit SMS Notification"}
+            {saving ? <><Spinner /> Saving...</> : "Submit SMS / Push Campaign"}
           </Button>
           <Button variant="outline" asChild>
             <Link href={requestId ? `/workRequest/${requestId}` : "/"}>Cancel</Link>

@@ -10,11 +10,11 @@ const LINKS = [
   { href: "/brand-dictionary", label: "Brand Dictionary", match: (p: string) => p.startsWith("/brand-dictionary") },
 ];
 
-export default function NavLinks() {
+export default function NavLinks({ showContentAdmin = false }: { showContentAdmin?: boolean }) {
   const pathname = usePathname();
   return (
     <>
-      {LINKS.map((link) => {
+      {[...LINKS, ...(showContentAdmin ? [{ href: "/content-admin", label: "Content Admin", match: (p: string) => p.startsWith("/content-admin") }] : [])].map((link) => {
         const active = link.match(pathname);
         return (
           <Button

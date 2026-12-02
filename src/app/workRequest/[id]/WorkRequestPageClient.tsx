@@ -1,4 +1,6 @@
 "use client";
+import RequestSprintControl from "@/components/contentAdmin/RequestSprintControl";
+import { formatSprintMonth, resolveSprintMonth } from "@/lib/contentAdmin/sprints";
 
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, useCallback, type ReactNode } from "react";
@@ -117,6 +119,11 @@ import {
   WORK_REQUEST_CHANNELS,
 } from "@/lib/workRequestMetadata";
 import { WORK_ITEM_REQUEST_CATEGORIES } from "@/lib/workItemRequestTypes";
+import {
+  CUSTOM_EMAIL_SEND_FROM,
+  EMAIL_SEND_FROM_OPTIONS,
+  getEmailSendFromSelection,
+} from "@/lib/emailRequestOptions";
 import { getUpdateApprovalWarning } from "@/lib/workRequestUpdatePolicy";
 
 // ── Request type registry ─────────────────────────────────────────
@@ -190,11 +197,11 @@ const REQUEST_TYPES: RequestType[] = [
   },
   {
     id: "sms",
-    label: "SMS Notification",
-    shortLabel: "SMS",
-    description: "SMS copy, send date, audience, and CTA/open behavior.",
+    label: "SMS / Push Campaign",
+    shortLabel: "SMS / Push",
+    description: "SMS and push copy, send date, audience, and links.",
     plainDescription:
-      "Use this when you need the team to send an SMS notification - including campaign name, body copy, send date, send list, markets, and languages.",
+      "Use this when you need the team to plan an SMS or push campaign - including campaign name, channel copy, send date, send list, markets, and languages.",
     icon: MessageSquare,
     href: (id) => `/workItems/smsNotification/new?requestId=${id}`,
     available: true,
@@ -263,6 +270,7 @@ type EmailRequestData = {
   deptBilled?: string | null;
   sendList?: string | null;
   sendFrom?: string | null;
+  sendBasedOnCustomerPreferences: boolean;
   markets: { market: string }[];
   cultures: { cultureCode: string }[];
   assets: { id: number; imagePath?: string | null; linkTo?: string | null; orderIndex: number }[];
@@ -278,6 +286,7 @@ type EmailRequestData = {
 type SmsNotificationData = {
   id: number;
   campaignName: string;
+  deliveryMethod?: "SMS" | "PUSH" | "PUSH_SMS_FALLBACK" | "SMS_AND_PUSH" | string;
   sendDate?: string | null;
   requestorName?: string | null;
   sendList?: string | null;
@@ -286,6 +295,10 @@ type SmsNotificationData = {
   subtitle?: string | null;
   bodyCopy: string;
   ctaLink?: string | null;
+  pushTitle?: string | null;
+  pushSubtitle?: string | null;
+  pushBodyCopy?: string | null;
+  pushCtaLink?: string | null;
   markets: { market: string }[];
   cultures: { cultureCode: string }[];
   messageVariants: {
@@ -295,6 +308,10 @@ type SmsNotificationData = {
     subtitle?: string | null;
     bodyCopy: string;
     ctaLink?: string | null;
+    pushTitle?: string | null;
+    pushSubtitle?: string | null;
+    pushBodyCopy?: string | null;
+    pushCtaLink?: string | null;
   }[];
   sendListAttachments: {
     id: number;
@@ -1362,6 +1379,7 @@ export default function WorkRequestPageClient({
         }
       />
       <DetailField label="Go-Live Date" value={formatDate(data.dueDate?.toString() || "") || null} />
+      <DetailField label="Content Sprint" value={formatSprintMonth(resolveSprintMonth(data.dueDate, data.sprintMonth))} />
       <DetailField
         label="Country"
         value={
@@ -1570,6 +1588,7 @@ export default function WorkRequestPageClient({
               <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
                 {requestDetailFields}
               </dl>
+              {initialData.canManageStatuses && <div className="mt-5"><RequestSprintControl key={`${data.id}-${data.updatedAt}`} request={{ id: data.id, dueDate: data.dueDate, sprintMonth: data.sprintMonth, updatedAt: data.updatedAt }} onSaved={(request) => { setData((current) => ({ ...current, sprintMonth: request.sprintMonth, updatedAt: request.updatedAt })); refetchActivities(); }} /></div>}
               {data.notes && (
                 <div className="mt-5 pt-5 border-t">
                   <div className="mb-2 flex items-center justify-between gap-3">
@@ -1740,7 +1759,7 @@ export default function WorkRequestPageClient({
                 </WorkItemSection>
               )}
               {smsNotification && (
-                <WorkItemSection label="SMS Notification" icon={MessageSquare}>
+                <WorkItemSection label="SMS / Push Campaign" icon={MessageSquare}>
                   <SmsNotificationCard
                     sms={smsNotification}
                     requestId={id}
@@ -4970,6 +4989,8 @@ function EmailRequestCard({
     deptBilled: email.deptBilled ?? "",
     sendList: email.sendList ?? "",
     sendFrom: email.sendFrom ?? "",
+    sendFromSelection: getEmailSendFromSelection(email.sendFrom),
+    sendBasedOnCustomerPreferences: email.sendBasedOnCustomerPreferences,
     markets: email.markets.map((market) => market.market).join(", "),
     cultures: email.cultures.map((culture) => culture.cultureCode).join(", "),
     assets: email.assets.map((asset) => `${asset.imagePath ?? ""}|${asset.linkTo ?? ""}`).join("\n"),
@@ -4987,6 +5008,8 @@ function EmailRequestCard({
       deptBilled: email.deptBilled ?? "",
       sendList: email.sendList ?? "",
       sendFrom: email.sendFrom ?? "",
+      sendFromSelection: getEmailSendFromSelection(email.sendFrom),
+      sendBasedOnCustomerPreferences: email.sendBasedOnCustomerPreferences,
       markets: email.markets.map((market) => market.market).join(", "),
       cultures: email.cultures.map((culture) => culture.cultureCode).join(", "),
       assets: email.assets.map((asset) => `${asset.imagePath ?? ""}|${asset.linkTo ?? ""}`).join("\n"),
@@ -5009,6 +5032,7 @@ function EmailRequestCard({
       body.append("deptBilled", form.deptBilled);
       body.append("sendList", form.sendList);
       body.append("sendFrom", form.sendFrom);
+      body.append("sendBasedOnCustomerPreferences", String(form.sendBasedOnCustomerPreferences));
       body.append("markets", JSON.stringify(form.markets.split(",").map((value) => value.trim()).filter(Boolean)));
       body.append("cultures", JSON.stringify(form.cultures.split(",").map((value) => value.trim()).filter(Boolean)));
       body.append(
@@ -5110,18 +5134,63 @@ function EmailRequestCard({
               </span>
               <Input value={form.subject} onChange={(event) => setForm((current) => ({ ...current, subject: event.target.value }))} />
             </label>
+            <label className="flex items-start gap-3 rounded-md border bg-muted/20 p-3 text-sm sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={form.sendBasedOnCustomerPreferences}
+                onChange={(event) => setForm((current) => ({ ...current, sendBasedOnCustomerPreferences: event.target.checked }))}
+                className="mt-1 size-4 accent-primary"
+              />
+              <span>
+                <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Send based on customer preferences
+                </span>
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Audience or send timing depends on customer opt-in, profile, or communication preferences.
+                </span>
+              </span>
+            </label>
             <label className="block text-sm">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Department Billed
               </span>
               <Input value={form.deptBilled} onChange={(event) => setForm((current) => ({ ...current, deptBilled: event.target.value }))} />
             </label>
-            <label className="block text-sm">
+            <div className="block text-sm">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Send From
               </span>
-              <Input value={form.sendFrom} onChange={(event) => setForm((current) => ({ ...current, sendFrom: event.target.value }))} />
-            </label>
+              <Select
+                value={form.sendFromSelection}
+                onValueChange={(value) =>
+                  setForm((current) => ({
+                    ...current,
+                    sendFromSelection: value,
+                    sendFrom: value === CUSTOM_EMAIL_SEND_FROM ? "" : value,
+                  }))
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Select a sender..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {EMAIL_SEND_FROM_OPTIONS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={CUSTOM_EMAIL_SEND_FROM}>Custom sender...</SelectItem>
+                </SelectContent>
+              </Select>
+              {form.sendFromSelection === CUSTOM_EMAIL_SEND_FROM && (
+                <Input
+                  value={form.sendFrom}
+                  onChange={(event) => setForm((current) => ({ ...current, sendFrom: event.target.value }))}
+                  placeholder="Enter a custom sender name"
+                  className="mt-2"
+                />
+              )}
+            </div>
             <div className="sm:col-span-2">
               <MarketLanguageSelector
                 markets={["MX"]}
@@ -5211,6 +5280,9 @@ function EmailRequestCard({
         {email.deptBilled && <DetailField label="Department Billed" value={email.deptBilled} />}
         {email.sendList && <DetailField label="Send List" value={email.sendList} />}
         {email.sendFrom && <DetailField label="Send From" value={email.sendFrom} />}
+        {email.sendBasedOnCustomerPreferences && (
+          <DetailField label="Audience Rule" value="Send based on customer preferences" />
+        )}
       </dl>
 
       {(email.markets.length > 0 || email.cultures.length > 0) && (
@@ -5320,14 +5392,18 @@ function SmsNotificationCard({
   const sendListFileRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState({
     campaignName: sms.campaignName,
+    deliveryMethod: sms.deliveryMethod ?? "SMS",
     sendDate: sms.sendDate ? sms.sendDate.slice(0, 16) : "",
     requestorName: sms.requestorName ?? "",
     sendList: sms.sendList ?? "",
-    smsNeeded: sms.smsNeeded ?? "",
     title: sms.title ?? "",
     subtitle: sms.subtitle ?? "",
     bodyCopy: sms.bodyCopy,
     ctaLink: sms.ctaLink ?? "",
+    pushTitle: sms.pushTitle ?? "",
+    pushSubtitle: sms.pushSubtitle ?? "",
+    pushBodyCopy: sms.pushBodyCopy ?? "",
+    pushCtaLink: sms.pushCtaLink ?? "",
     markets: sms.markets.map((market) => market.market).join(", "),
     cultures: sms.cultures.map((culture) => culture.cultureCode).join(", "),
     messageVariants: sms.messageVariants.map((variant) => ({
@@ -5336,15 +5412,23 @@ function SmsNotificationCard({
       subtitle: variant.subtitle ?? "",
       bodyCopy: variant.bodyCopy,
       ctaLink: variant.ctaLink ?? "",
+      pushTitle: variant.pushTitle ?? "",
+      pushSubtitle: variant.pushSubtitle ?? "",
+      pushBodyCopy: variant.pushBodyCopy ?? "",
+      pushCtaLink: variant.pushCtaLink ?? "",
     })),
     changeReason: "",
   });
 
   const charactersRemaining = SMS_BODY_LIMIT - form.bodyCopy.length;
 
+  const needsSms = form.deliveryMethod !== "PUSH";
+  const needsPush = form.deliveryMethod !== "SMS";
+  const pushCharactersRemaining = SMS_BODY_LIMIT - form.pushBodyCopy.length;
+
   function setVariantField(
     market: string,
-    field: "title" | "subtitle" | "bodyCopy" | "ctaLink",
+    field: "title" | "subtitle" | "bodyCopy" | "ctaLink" | "pushTitle" | "pushSubtitle" | "pushBodyCopy" | "pushCtaLink",
     value: string
   ) {
     setForm((current) => ({
@@ -5358,14 +5442,18 @@ function SmsNotificationCard({
   function resetForm() {
     setForm({
       campaignName: sms.campaignName,
+      deliveryMethod: sms.deliveryMethod ?? "SMS",
       sendDate: sms.sendDate ? sms.sendDate.slice(0, 16) : "",
       requestorName: sms.requestorName ?? "",
       sendList: sms.sendList ?? "",
-      smsNeeded: sms.smsNeeded ?? "",
       title: sms.title ?? "",
       subtitle: sms.subtitle ?? "",
       bodyCopy: sms.bodyCopy,
       ctaLink: sms.ctaLink ?? "",
+      pushTitle: sms.pushTitle ?? "",
+      pushSubtitle: sms.pushSubtitle ?? "",
+      pushBodyCopy: sms.pushBodyCopy ?? "",
+      pushCtaLink: sms.pushCtaLink ?? "",
       markets: sms.markets.map((market) => market.market).join(", "),
       cultures: sms.cultures.map((culture) => culture.cultureCode).join(", "),
       messageVariants: sms.messageVariants.map((variant) => ({
@@ -5374,19 +5462,30 @@ function SmsNotificationCard({
         subtitle: variant.subtitle ?? "",
         bodyCopy: variant.bodyCopy,
         ctaLink: variant.ctaLink ?? "",
+        pushTitle: variant.pushTitle ?? "",
+        pushSubtitle: variant.pushSubtitle ?? "",
+        pushBodyCopy: variant.pushBodyCopy ?? "",
+        pushCtaLink: variant.pushCtaLink ?? "",
       })),
       changeReason: "",
     });
   }
 
   async function save() {
-    if (form.bodyCopy.length > SMS_BODY_LIMIT) {
-      toast.error(`Body copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
+    if ((needsSms && !form.bodyCopy.trim()) || (needsPush && !form.pushBodyCopy.trim())) {
+      toast.error(`Complete the ${needsSms && needsPush ? "SMS and push" : needsSms ? "SMS" : "push"} body copy before saving.`);
       return;
     }
-    const overLimitVariant = form.messageVariants.find((variant) => variant.bodyCopy.length > SMS_BODY_LIMIT);
+    if ((needsSms && form.bodyCopy.length > SMS_BODY_LIMIT) || (needsPush && form.pushBodyCopy.length > SMS_BODY_LIMIT)) {
+      toast.error(`Message copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
+      return;
+    }
+    const overLimitVariant = form.messageVariants.find((variant) =>
+      (needsSms && variant.bodyCopy.length > SMS_BODY_LIMIT) ||
+      (needsPush && variant.pushBodyCopy.length > SMS_BODY_LIMIT)
+    );
     if (overLimitVariant) {
-      toast.error(`${MARKET_LABELS[overLimitVariant.market] ?? overLimitVariant.market} body copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
+      toast.error(`${MARKET_LABELS[overLimitVariant.market] ?? overLimitVariant.market} message copy must be ${SMS_BODY_LIMIT} characters or fewer.`);
       return;
     }
 
@@ -5396,25 +5495,33 @@ function SmsNotificationCard({
     try {
       const body = new FormData();
       body.append("campaignName", form.campaignName);
+      body.append("deliveryMethod", form.deliveryMethod);
       body.append("sendDate", form.sendDate);
       body.append("requestorName", form.requestorName);
       body.append("sendList", form.sendList);
-      body.append("smsNeeded", form.smsNeeded);
       body.append("title", form.title);
       body.append("subtitle", form.subtitle);
       body.append("bodyCopy", form.bodyCopy);
       body.append("ctaLink", form.ctaLink);
+      body.append("pushTitle", form.pushTitle);
+      body.append("pushSubtitle", form.pushSubtitle);
+      body.append("pushBodyCopy", form.pushBodyCopy);
+      body.append("pushCtaLink", form.pushCtaLink);
       body.append("markets", JSON.stringify(form.markets.split(",").map((value) => value.trim()).filter(Boolean)));
       body.append("cultures", JSON.stringify(form.cultures.split(",").map((value) => value.trim()).filter(Boolean)));
       body.append("messageVariants", JSON.stringify(
         form.messageVariants
-          .filter((variant) => variant.market && variant.bodyCopy.trim())
+          .filter((variant) => variant.market && ((needsSms && variant.bodyCopy.trim()) || (needsPush && variant.pushBodyCopy.trim())))
           .map((variant) => ({
             market: variant.market,
             title: variant.title.trim() || null,
             subtitle: variant.subtitle.trim() || null,
             bodyCopy: variant.bodyCopy.trim(),
             ctaLink: variant.ctaLink.trim() || null,
+            pushTitle: variant.pushTitle.trim() || null,
+            pushSubtitle: variant.pushSubtitle.trim() || null,
+            pushBodyCopy: variant.pushBodyCopy.trim(),
+            pushCtaLink: variant.pushCtaLink.trim() || null,
           }))
       ));
       body.append("changeReason", form.changeReason);
@@ -5432,7 +5539,7 @@ function SmsNotificationCard({
         throw new Error(
           typeof result?.error === "string"
             ? result.error
-            : "Unable to update SMS notification"
+            : "Unable to update SMS / Push Campaign"
         );
       }
 
@@ -5441,7 +5548,7 @@ function SmsNotificationCard({
       if (sendListFileRef.current) sendListFileRef.current.value = "";
       onUpdated();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to update SMS notification.");
+      toast.error(error instanceof Error ? error.message : "Unable to update SMS / Push Campaign.");
     } finally {
       setSaving(false);
     }
@@ -5450,7 +5557,7 @@ function SmsNotificationCard({
   return (
     <WorkItemSingleRecordTable
       title={sms.campaignName}
-      subtitle={`${sms.bodyCopy.length}/${SMS_BODY_LIMIT} characters`}
+      subtitle={`${sms.deliveryMethod === "PUSH" ? "Push" : sms.deliveryMethod === "SMS_AND_PUSH" ? "SMS and push" : sms.deliveryMethod === "PUSH_SMS_FALLBACK" ? "Push with SMS fallback" : "SMS"} campaign`}
       detailLabel="Send list"
       detailValue={sms.sendList || "Not specified"}
       secondaryLabel={sms.sendDate ? "Send date" : undefined}
@@ -5498,18 +5605,24 @@ function SmsNotificationCard({
               <Input value={form.requestorName} onChange={(event) => setForm((current) => ({ ...current, requestorName: event.target.value }))} />
             </label>
             <label className="block text-sm">
-              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">SMS Needed</span>
-              <Input value={form.smsNeeded} onChange={(event) => setForm((current) => ({ ...current, smsNeeded: event.target.value }))} />
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Delivery Method</span>
+              <select value={form.deliveryMethod} onChange={(event) => setForm((current) => ({ ...current, deliveryMethod: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+                <option value="SMS">SMS only</option>
+                <option value="PUSH">Push only</option>
+                <option value="PUSH_SMS_FALLBACK">Push with SMS fallback</option>
+                <option value="SMS_AND_PUSH">SMS and push</option>
+              </select>
             </label>
             <div className="sm:col-span-2">
               <MarketLanguageSelector
                 markets={commaListToArray(form.markets)}
                 cultures={commaListToArray(form.cultures)}
+                compact
                 onChange={({ markets, cultures }) =>
                   setForm((current) => {
                     const nextVariants = markets.map((market) => {
                       const existing = current.messageVariants.find((variant) => variant.market === market);
-                      return existing ?? { market, title: "", subtitle: "", bodyCopy: "", ctaLink: "" };
+                      return existing ?? { market, title: "", subtitle: "", bodyCopy: "", ctaLink: "", pushTitle: "", pushSubtitle: "", pushBodyCopy: "", pushCtaLink: "" };
                     });
                     return {
                       ...current,
@@ -5548,15 +5661,15 @@ function SmsNotificationCard({
                 Optional. Existing uploaded send-list documents stay attached; new files are added to this version.
               </span>
             </label>
-            <label className="block text-sm">
+            {needsSms && <label className="block text-sm">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Title</span>
               <Input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} />
-            </label>
-            <label className="block text-sm">
+            </label>}
+            {needsSms && <label className="block text-sm">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Subtitle</span>
               <Input value={form.subtitle} onChange={(event) => setForm((current) => ({ ...current, subtitle: event.target.value }))} />
-            </label>
-            <label className="block text-sm sm:col-span-2">
+            </label>}
+            {needsSms && <label className="block text-sm sm:col-span-2">
               <span className="mb-1 flex items-center justify-between gap-3">
                 <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Body Copy</span>
                 <span className={cn("text-xs font-medium", charactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>
@@ -5567,11 +5680,30 @@ function SmsNotificationCard({
               <span className={cn("mt-1.5 block text-xs", charactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>
                 {charactersRemaining >= 0 ? `${charactersRemaining} characters remaining.` : `${Math.abs(charactersRemaining)} characters over the SMS limit.`}
               </span>
-            </label>
-            <label className="block text-sm sm:col-span-2">
+            </label>}
+            {needsSms && <label className="block text-sm sm:col-span-2">
               <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">CTA / Link / Open Behavior</span>
               <Input value={form.ctaLink} onChange={(event) => setForm((current) => ({ ...current, ctaLink: event.target.value }))} />
+            </label>}
+            {needsPush && <>
+            <p className="sm:col-span-2 border-t pt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push message</p>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push Title</span>
+              <Input value={form.pushTitle} onChange={(event) => setForm((current) => ({ ...current, pushTitle: event.target.value }))} />
             </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push Subtitle</span>
+              <Input value={form.pushSubtitle} onChange={(event) => setForm((current) => ({ ...current, pushSubtitle: event.target.value }))} />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 flex items-center justify-between gap-3"><span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push Body Copy</span><span className={cn("text-xs font-medium", pushCharactersRemaining < 0 ? "text-destructive" : "text-muted-foreground")}>{form.pushBodyCopy.length}/{SMS_BODY_LIMIT}</span></span>
+              <Textarea value={form.pushBodyCopy} onChange={(event) => setForm((current) => ({ ...current, pushBodyCopy: event.target.value }))} className="min-h-24" />
+            </label>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push Deep Link / Open Behavior</span>
+              <Input value={form.pushCtaLink} onChange={(event) => setForm((current) => ({ ...current, pushCtaLink: event.target.value }))} />
+            </label>
+            </>}
             {form.messageVariants.length > 0 && (
               <div className="sm:col-span-2 rounded-md border bg-muted/20 p-3">
                 <div className="mb-3">
@@ -5585,6 +5717,7 @@ function SmsNotificationCard({
                       <div key={variant.market} className="rounded-md border bg-background p-3">
                         <p className="mb-3 text-sm font-medium">{MARKET_LABELS[variant.market] ?? variant.market}</p>
                         <div className="grid gap-3 sm:grid-cols-2">
+                          {needsSms && <>
                           <label className="block text-sm">
                             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Title</span>
                             <Input value={variant.title} onChange={(event) => setVariantField(variant.market, "title", event.target.value)} />
@@ -5606,6 +5739,26 @@ function SmsNotificationCard({
                             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">CTA / Link / Open Behavior</span>
                             <Input value={variant.ctaLink} onChange={(event) => setVariantField(variant.market, "ctaLink", event.target.value)} />
                           </label>
+                          </>}
+                          {needsPush && <>
+                          <p className="sm:col-span-2 border-t pt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push message</p>
+                          <label className="block text-sm">
+                            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push Title</span>
+                            <Input value={variant.pushTitle} onChange={(event) => setVariantField(variant.market, "pushTitle", event.target.value)} />
+                          </label>
+                          <label className="block text-sm">
+                            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push Subtitle</span>
+                            <Input value={variant.pushSubtitle} onChange={(event) => setVariantField(variant.market, "pushSubtitle", event.target.value)} />
+                          </label>
+                          <label className="block text-sm sm:col-span-2">
+                            <span className="mb-1 flex items-center justify-between gap-3"><span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push Body Copy</span><span className="text-xs text-muted-foreground">{variant.pushBodyCopy.length}/{SMS_BODY_LIMIT}</span></span>
+                            <Textarea value={variant.pushBodyCopy} onChange={(event) => setVariantField(variant.market, "pushBodyCopy", event.target.value)} className="min-h-24" />
+                          </label>
+                          <label className="block text-sm sm:col-span-2">
+                            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push Deep Link / Open Behavior</span>
+                            <Input value={variant.pushCtaLink} onChange={(event) => setVariantField(variant.market, "pushCtaLink", event.target.value)} />
+                          </label>
+                          </>}
                         </div>
                       </div>
                     );
@@ -5630,8 +5783,9 @@ function SmsNotificationCard({
         {sms.sendDate && <DetailField label="Send Date / Time" value={formatDateTime(sms.sendDate)} />}
         {sms.requestorName && <DetailField label="Requestor" value={sms.requestorName} />}
         {sms.sendList && <DetailField label="Send List" value={sms.sendList} />}
-        {sms.smsNeeded && <DetailField label="SMS Needed" value={sms.smsNeeded} />}
-        <DetailField label="Character Count" value={`${sms.bodyCopy.length}/${SMS_BODY_LIMIT}`} />
+        <DetailField label="Delivery Method" value={sms.deliveryMethod === "PUSH" ? "Push only" : sms.deliveryMethod === "SMS_AND_PUSH" ? "SMS and push" : sms.deliveryMethod === "PUSH_SMS_FALLBACK" ? "Push with SMS fallback" : "SMS only"} />
+        {needsSms && <DetailField label="SMS Character Count" value={`${sms.bodyCopy.length}/${SMS_BODY_LIMIT}`} />}
+        {needsPush && <DetailField label="Push Character Count" value={`${sms.pushBodyCopy?.length ?? 0}/${SMS_BODY_LIMIT}`} />}
       </dl>
 
       {(sms.markets.length > 0 || sms.cultures.length > 0) && (
@@ -5647,26 +5801,35 @@ function SmsNotificationCard({
       )}
 
       <div className="space-y-3 border-t pt-3">
-        {sms.title && (
+        {needsSms && sms.title && (
           <div>
             <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Title</dt>
             <dd className="text-sm">{sms.title}</dd>
           </div>
         )}
-        {sms.subtitle && (
+        {needsSms && sms.subtitle && (
           <div>
             <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Subtitle</dt>
             <dd className="text-sm">{sms.subtitle}</dd>
           </div>
         )}
-        <div>
+        {needsSms && <div>
           <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Body Copy</dt>
           <dd className="whitespace-pre-wrap text-sm leading-relaxed">{sms.bodyCopy}</dd>
-        </div>
-        {sms.ctaLink && (
+        </div>}
+        {needsSms && sms.ctaLink && (
           <div>
             <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">CTA / Link / Open Behavior</dt>
             <dd className="break-all text-sm">{sms.ctaLink}</dd>
+          </div>
+        )}
+        {needsPush && (
+          <div className="border-t pt-3">
+            <dt className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Push Message</dt>
+            {sms.pushTitle && <dd className="text-sm font-semibold">{sms.pushTitle}</dd>}
+            {sms.pushSubtitle && <dd className="text-xs text-muted-foreground">{sms.pushSubtitle}</dd>}
+            <dd className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{sms.pushBodyCopy}</dd>
+            {sms.pushCtaLink && <dd className="mt-1 break-all text-sm">{sms.pushCtaLink}</dd>}
           </div>
         )}
         {sms.messageVariants.length > 0 && (

@@ -13,6 +13,7 @@ import {
 } from "@/lib/smsNotificationFiles";
 
 const MARKET_VALUES = ["US", "CA", "MX", "GB", "IE", "NL", "DE", "PL", "LT"] as const;
+const DELIVERY_METHODS = ["SMS", "PUSH", "PUSH_SMS_FALLBACK", "SMS_AND_PUSH"] as const;
 
 const nullifyEmpty = z
   .string()
@@ -22,10 +23,12 @@ const nullifyEmpty = z
 
 const Body = z.object({
   campaignName: z.string().min(1, "Campaign name is required"),
-  bodyCopy: z
-    .string()
-    .min(1, "Body copy is required")
-    .max(160, "SMS body copy must be 160 characters or fewer"),
+  deliveryMethod: z.enum(DELIVERY_METHODS).default("SMS"),
+  bodyCopy: z.string().max(160, "SMS body copy must be 160 characters or fewer").default(""),
+  pushTitle: nullifyEmpty,
+  pushSubtitle: nullifyEmpty,
+  pushBodyCopy: z.string().max(160, "Push body copy must be 160 characters or fewer").default(""),
+  pushCtaLink: nullifyEmpty,
   sendDate: nullifyEmpty,
   requestorName: nullifyEmpty,
   sendList: nullifyEmpty,
@@ -48,8 +51,12 @@ const Body = z.object({
       market: z.enum(MARKET_VALUES),
       title: nullifyEmpty,
       subtitle: nullifyEmpty,
-      bodyCopy: z.string().max(160, "SMS body copy must be 160 characters or fewer"),
+      bodyCopy: z.string().max(160, "SMS body copy must be 160 characters or fewer").default(""),
       ctaLink: nullifyEmpty,
+      pushTitle: nullifyEmpty,
+      pushSubtitle: nullifyEmpty,
+      pushBodyCopy: z.string().max(160, "Push body copy must be 160 characters or fewer").default(""),
+      pushCtaLink: nullifyEmpty,
     }))
     .optional(),
   changeReason: nullifyEmpty,
@@ -73,7 +80,8 @@ function getSendListFiles(form: FormData) {
 
 function cleanMessageVariants(
   variants: z.infer<typeof Body>["messageVariants"],
-  markets: z.infer<typeof Body>["markets"]
+  markets: z.infer<typeof Body>["markets"],
+  deliveryMethod: z.infer<typeof Body>["deliveryMethod"]
 ) {
   const selectedMarkets = new Set(markets);
   const seenMarkets = new Set<string>();
@@ -84,12 +92,24 @@ function cleanMessageVariants(
       bodyCopy: variant.bodyCopy.trim(),
     }))
     .filter((variant) => {
-      if (!selectedMarkets.has(variant.market) || seenMarkets.has(variant.market) || !variant.bodyCopy) {
+      const hasSms = deliveryMethod !== "PUSH" && Boolean(variant.bodyCopy.trim());
+      const hasPush = deliveryMethod !== "SMS" && Boolean(variant.pushBodyCopy.trim());
+      if (!selectedMarkets.has(variant.market) || seenMarkets.has(variant.market) || (!hasSms && !hasPush)) {
         return false;
       }
       seenMarkets.add(variant.market);
       return true;
     });
+}
+
+function validateDeliveryContent(data: z.infer<typeof Body>) {
+  const needsSms = data.deliveryMethod !== "PUSH";
+  const needsPush = data.deliveryMethod !== "SMS";
+  const errors: string[] = [];
+
+  if (needsSms && !data.bodyCopy.trim()) errors.push("SMS body copy is required.");
+  if (needsPush && !data.pushBodyCopy.trim()) errors.push("Push body copy is required.");
+  return errors;
 }
 
 async function parseRequest(req: Request) {
@@ -99,7 +119,12 @@ async function parseRequest(req: Request) {
     return {
       raw: {
         campaignName: form.get("campaignName"),
-        bodyCopy: form.get("bodyCopy"),
+        deliveryMethod: form.get("deliveryMethod") || "SMS",
+        bodyCopy: form.get("bodyCopy") || "",
+        pushTitle: form.get("pushTitle"),
+        pushSubtitle: form.get("pushSubtitle"),
+        pushBodyCopy: form.get("pushBodyCopy") || "",
+        pushCtaLink: form.get("pushCtaLink"),
         sendDate: form.get("sendDate"),
         requestorName: form.get("requestorName"),
         sendList: form.get("sendList"),
@@ -186,7 +211,11 @@ export async function POST(
     }
 
     const d = parsed.data;
-    const messageVariants = cleanMessageVariants(d.messageVariants, d.markets);
+    const deliveryErrors = validateDeliveryContent(d);
+    if (deliveryErrors.length) {
+      return NextResponse.json({ error: deliveryErrors[0] }, { status: 400 });
+    }
+    const messageVariants = cleanMessageVariants(d.messageVariants, d.markets, d.deliveryMethod);
     const storedSendListFiles = await Promise.all(
       requestPayload.sendListFiles.map((file) =>
         storeSmsSendListAttachment({ workRequestId, file })
@@ -198,6 +227,7 @@ export async function POST(
         data: {
           workRequestId,
           campaignName: d.campaignName,
+          deliveryMethod: d.deliveryMethod,
           sendDate: parseSendDate(d.sendDate),
           requestorName: d.requestorName,
           sendList: d.sendList,
@@ -206,6 +236,10 @@ export async function POST(
           subtitle: d.subtitle,
           bodyCopy: d.bodyCopy.trim(),
           ctaLink: d.ctaLink,
+          pushTitle: d.pushTitle,
+          pushSubtitle: d.pushSubtitle,
+          pushBodyCopy: d.pushBodyCopy.trim() || null,
+          pushCtaLink: d.pushCtaLink,
           markets: { createMany: { data: d.markets.map((m) => ({ market: m })) } },
           cultures: { createMany: { data: d.cultures.map((c) => ({ cultureCode: c })) } },
           messageVariants: {
@@ -215,6 +249,10 @@ export async function POST(
               subtitle: variant.subtitle,
               bodyCopy: variant.bodyCopy,
               ctaLink: variant.ctaLink,
+              pushTitle: variant.pushTitle,
+              pushSubtitle: variant.pushSubtitle,
+              pushBodyCopy: variant.pushBodyCopy.trim() || null,
+              pushCtaLink: variant.pushCtaLink,
             })),
           },
           sendListAttachments: {
@@ -296,9 +334,13 @@ export async function PUT(
     }
 
     const d = parsed.data;
+    const deliveryErrors = validateDeliveryContent(d);
+    if (deliveryErrors.length) {
+      return NextResponse.json({ error: deliveryErrors[0] }, { status: 400 });
+    }
     const changeReason = normalizeRevisionReason(d.changeReason);
     const shouldUpdateMessageVariants = d.messageVariants !== undefined;
-    const messageVariants = cleanMessageVariants(d.messageVariants, d.markets);
+    const messageVariants = cleanMessageVariants(d.messageVariants, d.markets, d.deliveryMethod);
     const storedSendListFiles = await Promise.all(
       requestPayload.sendListFiles.map((file) =>
         storeSmsSendListAttachment({ workRequestId, file })
@@ -316,6 +358,7 @@ export async function PUT(
         where: { workRequestId },
         data: {
           campaignName: d.campaignName,
+          deliveryMethod: d.deliveryMethod,
           sendDate: parseSendDate(d.sendDate),
           requestorName: d.requestorName,
           sendList: d.sendList,
@@ -324,6 +367,10 @@ export async function PUT(
           subtitle: d.subtitle,
           bodyCopy: d.bodyCopy.trim(),
           ctaLink: d.ctaLink,
+          pushTitle: d.pushTitle,
+          pushSubtitle: d.pushSubtitle,
+          pushBodyCopy: d.pushBodyCopy.trim() || null,
+          pushCtaLink: d.pushCtaLink,
           markets: {
             deleteMany: {},
             createMany: { data: d.markets.map((market) => ({ market })) },
@@ -342,6 +389,10 @@ export async function PUT(
                     subtitle: variant.subtitle,
                     bodyCopy: variant.bodyCopy,
                     ctaLink: variant.ctaLink,
+                    pushTitle: variant.pushTitle,
+                    pushSubtitle: variant.pushSubtitle,
+                    pushBodyCopy: variant.pushBodyCopy.trim() || null,
+                    pushCtaLink: variant.pushCtaLink,
                   })),
                 },
               }

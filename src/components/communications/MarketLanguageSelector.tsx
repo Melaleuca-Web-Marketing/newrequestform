@@ -1,6 +1,7 @@
 "use client";
 
-import { Check } from "lucide-react";
+import { useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
 import { FlagLabel } from "@/components/ui/flag-label";
 import { getMarketFlag } from "@/lib/flags";
 import { cn } from "@/lib/utils";
@@ -40,6 +41,7 @@ type MarketLanguageSelectorProps = {
   description?: string;
   availableMarkets?: string[];
   lockedMarkets?: string[];
+  compact?: boolean;
 };
 
 function orderedValues(values: string[], order: readonly string[]) {
@@ -75,6 +77,7 @@ export function MarketLanguageSelector({
   description = "Select the market, then choose the language versions needed for that market.",
   availableMarkets,
   lockedMarkets = [],
+  compact = false,
 }: MarketLanguageSelectorProps) {
   const selectedMarkets = new Set(markets);
   const selectedCultures = new Set(cultures);
@@ -82,6 +85,7 @@ export function MarketLanguageSelector({
     ? COMMUNICATION_MARKETS.filter((item) => availableMarkets.includes(item.market))
     : COMMUNICATION_MARKETS;
   const lockedMarketSet = new Set(lockedMarkets);
+  const [compactExpanded, setCompactExpanded] = useState(!compact);
 
   function setNext(nextMarkets: string[], nextCultures: string[]) {
     onChange({
@@ -113,7 +117,7 @@ export function MarketLanguageSelector({
     setNext(selectedMarkets.has(market) ? markets : [...markets, market], [...cultures, cultureCode]);
   }
 
-  return (
+  const selectorContent = (
     <div className={cn("space-y-3", className)}>
       <div>
         <h2 className="text-base font-semibold">Markets &amp; Languages</h2>
@@ -198,6 +202,32 @@ export function MarketLanguageSelector({
           );
         })}
       </div>
+    </div>
+  );
+
+  if (!compact) return selectorContent;
+
+  return (
+    <div className={cn("space-y-3", className)}>
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold">Markets &amp; Languages</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {markets.length} market{markets.length === 1 ? "" : "s"} selected · {cultures.length} language{cultures.length === 1 ? "" : "s"} selected
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCompactExpanded((value) => !value)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
+          aria-expanded={compactExpanded}
+        >
+          {compactExpanded ? "Hide options" : "Edit"}
+          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", compactExpanded && "rotate-180")} />
+        </button>
+      </div>
+      <MarketLanguageSummary markets={markets} cultures={cultures} />
+      <div className={cn(!compactExpanded && "hidden")}>{selectorContent}</div>
     </div>
   );
 }

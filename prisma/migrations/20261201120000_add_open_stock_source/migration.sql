@@ -1,0 +1,2 @@
+ALTER TABLE "OpenStock" ADD COLUMN "sourceType" TEXT NOT NULL DEFAULT 'FORM';
+ALTER TABLE "OpenStock" ADD COLUMN "sourceFile" TEXT;

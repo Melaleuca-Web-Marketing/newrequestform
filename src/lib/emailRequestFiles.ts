@@ -64,6 +64,7 @@ export function buildEmailRequestSnapshot(item: EmailRequestWithDetails) {
     deptBilled: item.deptBilled,
     sendList: item.sendList,
     sendFrom: item.sendFrom,
+    sendBasedOnCustomerPreferences: item.sendBasedOnCustomerPreferences,
     markets: item.markets.map((market) => market.market),
     cultures: item.cultures.map((culture) => culture.cultureCode),
     assets: item.assets.map((asset) => ({

@@ -20,6 +20,12 @@ interface DatePickerProps {
 export function DatePicker({ date, setDate, disabled }: DatePickerProps) {
   const [open, setOpen] = React.useState(false);
   const id = React.useId();
+  // Year dropdowns otherwise stop at the current year.
+  const endMonth = new Date(
+    Math.max(new Date().getFullYear() + 10, date?.getFullYear() ?? 0),
+    11,
+    31,
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -38,6 +44,8 @@ export function DatePicker({ date, setDate, disabled }: DatePickerProps) {
           <Calendar
             mode="single"
             selected={date}
+            defaultMonth={date}
+            endMonth={endMonth}
             disabled={disabled}
             captionLayout="dropdown"
             onSelect={(date) => {

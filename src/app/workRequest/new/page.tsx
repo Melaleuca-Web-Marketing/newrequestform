@@ -426,7 +426,7 @@ export default function NewWorkRequest() {
                     <FieldLabel htmlFor="title">Request Title *</FieldLabel>
                     <Input
                       id="title"
-                      placeholder="NA March 1 SKU Requests"
+                      placeholder="Enter Request Title"
                       {...register("title", { required: "Title is required" })}
                     />
                     <FieldError

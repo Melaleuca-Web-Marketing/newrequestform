@@ -27,6 +27,17 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { MarketLanguageSelector } from "@/components/communications/MarketLanguageSelector";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  CUSTOM_EMAIL_SEND_FROM,
+  EMAIL_SEND_FROM_OPTIONS,
+} from "@/lib/emailRequestOptions";
+import {
   Field,
   FieldDescription,
   FieldGroup,
@@ -69,8 +80,10 @@ function NewEmailRequestContent() {
   const [bodyCopy, setBodyCopy] = useState("");
   const [deptBilled, setDeptBilled] = useState("");
   const [sendList, setSendList] = useState("");
+  const [sendBasedOnCustomerPreferences, setSendBasedOnCustomerPreferences] = useState(false);
   const [sendListFiles, setSendListFiles] = useState<File[]>([]);
   const [sendFrom, setSendFrom] = useState("");
+  const [sendFromSelection, setSendFromSelection] = useState("");
   const [markets, setMarkets] = useState<string[]>([]);
   const [cultures, setCultures] = useState<string[]>([]);
   const [assets, setAssets] = useState<Asset[]>([{ imagePath: "", linkTo: "" }]);
@@ -112,6 +125,7 @@ function NewEmailRequestContent() {
       body.append("deptBilled", deptBilled || "");
       body.append("sendList", sendList || "");
       body.append("sendFrom", sendFrom || "");
+      body.append("sendBasedOnCustomerPreferences", String(sendBasedOnCustomerPreferences));
       body.append("markets", JSON.stringify(markets));
       body.append("cultures", JSON.stringify(cultures));
       body.append(
@@ -214,6 +228,14 @@ function NewEmailRequestContent() {
                     placeholder="e.g., March SKU Request Announcement"
                   />
                 </Field>
+                <Field className="md:col-span-2">
+                  <FieldLabel htmlFor="requestor-name">Requestor&apos;s Name</FieldLabel>
+                  <Input
+                    id="requestor-name"
+                    value={requestorName}
+                    onChange={(e) => setRequestorName(e.target.value)}
+                  />
+                </Field>
                 <Field>
                   <FieldLabel htmlFor="send-date">Send Date</FieldLabel>
                   <Input
@@ -223,13 +245,22 @@ function NewEmailRequestContent() {
                     onChange={(e) => setSendDate(e.target.value)}
                   />
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor="requestor-name">Requestor&apos;s Name</FieldLabel>
-                  <Input
-                    id="requestor-name"
-                    value={requestorName}
-                    onChange={(e) => setRequestorName(e.target.value)}
-                  />
+                <Field className="md:col-span-3">
+                  <label className="flex items-start gap-3 rounded-md border bg-muted/20 p-3">
+                    <input
+                      id="send-based-on-customer-preferences"
+                      type="checkbox"
+                      checked={sendBasedOnCustomerPreferences}
+                      onChange={(event) => setSendBasedOnCustomerPreferences(event.target.checked)}
+                      className="mt-1 size-4 accent-primary"
+                    />
+                    <span>
+                      <span className="block text-sm font-medium">Send based on customer preferences</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        Select this when the audience or send timing depends on customer opt-in, profile, or communication preferences.
+                      </span>
+                    </span>
+                  </label>
                 </Field>
               </FieldGroup>
             </FieldSet>
@@ -247,12 +278,33 @@ function NewEmailRequestContent() {
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="send-from">Send From</FieldLabel>
-                  <Input
-                    id="send-from"
-                    value={sendFrom}
-                    onChange={(e) => setSendFrom(e.target.value)}
-                    placeholder="Display name"
-                  />
+                  <Select
+                    value={sendFromSelection}
+                    onValueChange={(value) => {
+                      setSendFromSelection(value);
+                      setSendFrom(value === CUSTOM_EMAIL_SEND_FROM ? "" : value);
+                    }}
+                  >
+                    <SelectTrigger id="send-from">
+                      <SelectValue placeholder="Select a sender..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {EMAIL_SEND_FROM_OPTIONS.map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value={CUSTOM_EMAIL_SEND_FROM}>Custom sender...</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {sendFromSelection === CUSTOM_EMAIL_SEND_FROM && (
+                    <Input
+                      value={sendFrom}
+                      onChange={(e) => setSendFrom(e.target.value)}
+                      placeholder="Enter a custom sender name"
+                      className="mt-2"
+                    />
+                  )}
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="send-list">Send List</FieldLabel>

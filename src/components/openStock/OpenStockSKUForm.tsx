@@ -62,6 +62,7 @@ import type {
   QaSpellField,
 } from "@/lib/qa/types";
 import type { ImportPayload } from "@/lib/openStock/excelTemplate";
+import type { WordSkuImport } from "@/lib/openStock/wordImport";
 import {
   addMonths,
   addWeeks,
@@ -1139,6 +1140,8 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
   const [liveImportOpenToken, setLiveImportOpenToken] = useState(0);
   const [prefilledUnsaved, setPrefilledUnsaved] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const wordInputRef = useRef<HTMLInputElement>(null);
+  const [wordImport, setWordImport] = useState<(WordSkuImport & { fileName: string }) | null>(null);
   const initialImportAppliedRef = useRef(false);
 
   const confirmLateUpdate = useCallback(() => {
@@ -1586,9 +1589,50 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || `Import failed (HTTP ${res.status})`);
       applyImport(json);
+      setWordImport(null);
+      setPrefilledUnsaved(true);
       toast.success("Imported from Excel. Review the fields, then save.");
     } catch (err) {
       toast.error((err as Error)?.message || "Could not import the file.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  function loadWordSku(payload: ImportPayload) {
+    applyImport(payload);
+    setPrefilledUnsaved(true);
+    toast.success("Imported from Word. Review the fields, then save.");
+  }
+
+  async function handleWordImport(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 5_000_000) {
+      toast.error("File is too large (max 5 MB).");
+      return;
+    }
+    setImporting(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch("/api/openStock/import-word", { method: "POST", body });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || `Import failed (HTTP ${res.status})`);
+      const result = json as WordSkuImport;
+      const items = result.items.map((item) => ({
+        ...item,
+        fields: {
+          ...item.fields,
+          notes: [`Source document: ${file.name}`, item.fields.notes].filter(Boolean).join("\n"),
+        },
+      }));
+      setWordImport({ ...result, items, fileName: file.name });
+      if (items.length === 1) loadWordSku(items[0]);
+      else toast.success("Choose a SKU from the Word document to load into the form.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not import the Word document.");
     } finally {
       setImporting(false);
     }
@@ -1864,16 +1908,16 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
       onKeyDown={handleFormKeyDown}
       className="flex min-w-0 flex-col"
     >
-      {/* ── Import from Excel ──────────────────────────────────────────────── */}
+      {/* ── Import existing content ────────────────────────────────────────── */}
       <div className="mb-4 rounded-xl border bg-muted/30 px-4 py-3">
         <div className="flex flex-col gap-3">
           <div className="min-w-0">
             <p className="text-sm font-semibold">Start from existing data</p>
             <p className="max-w-2xl text-xs text-muted-foreground">
-              Use a spreadsheet template or optionally pull content from a live SKU, then review and save.
+              Import a Word SKU request, use a spreadsheet template, or pull content from a live SKU, then review and save.
             </p>
           </div>
-          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
             <Button asChild variant="outline" size="sm" className="justify-center whitespace-nowrap">
               <a href="/api/openStock/template">
                 <Download className="mr-1 h-3.5 w-3.5" />
@@ -1900,6 +1944,17 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
               variant="outline"
               size="sm"
               className="justify-center whitespace-nowrap"
+              disabled={importing || submitting}
+              onClick={() => wordInputRef.current?.click()}
+            >
+              <Upload className="mr-1 h-3.5 w-3.5" />
+              Import from Word
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="justify-center whitespace-nowrap"
               onClick={() => setLiveImportOpenToken((current) => current + 1)}
             >
               <Search className="mr-1 h-3.5 w-3.5" />
@@ -1912,11 +1967,53 @@ const OpenStockSKUForm = forwardRef<OpenStockSKUFormHandle, OpenStockFormParams>
               className="hidden"
               onChange={handleImportFile}
             />
+            <input
+              ref={wordInputRef}
+              type="file"
+              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              aria-label="Import Word SKU request"
+              className="hidden"
+              onChange={handleWordImport}
+            />
           </div>
+          {wordImport && (
+            <div className="space-y-2 border-t pt-3 text-sm" aria-live="polite">
+              <p className="break-words font-medium">Word document: {wordImport.fileName}</p>
+              {wordImport.items.length > 1 && (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    Choose one SKU to load. Each button replaces the current form. Save each SKU before loading the next, or import this document again from a new SKU request.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {wordImport.items.map((item) => (
+                      <Button
+                        key={item.fields.skuNumber}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={submitting || importing}
+                        onClick={() => loadWordSku(item)}
+                      >
+                        Load SKU {item.fields.skuNumber}
+                      </Button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {wordImport.warnings.length > 0 && (
+                <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+                  {wordImport.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
 
         <LiveImportPanel
-          onImport={applyImport}
+          onImport={(payload) => {
+            setWordImport(null);
+            applyImport(payload);
+          }}
           embedded
           hideCollapsedHeader
           openToken={liveImportOpenToken}

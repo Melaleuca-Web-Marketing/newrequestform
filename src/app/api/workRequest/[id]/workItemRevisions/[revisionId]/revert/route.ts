@@ -441,6 +441,7 @@ export async function POST(
             where: { id: entityId },
             data: {
               campaignName: text(snapshot.campaignName) || existing.campaignName,
+              deliveryMethod: text(snapshot.deliveryMethod) || existing.deliveryMethod,
               sendDate: dateOrNull(snapshot.sendDate),
               requestorName: nullableText(snapshot.requestorName),
               sendList: nullableText(snapshot.sendList),
@@ -449,6 +450,10 @@ export async function POST(
               subtitle: nullableText(snapshot.subtitle),
               bodyCopy: text(snapshot.bodyCopy) || existing.bodyCopy,
               ctaLink: nullableText(snapshot.ctaLink),
+              pushTitle: nullableText(snapshot.pushTitle),
+              pushSubtitle: nullableText(snapshot.pushSubtitle),
+              pushBodyCopy: nullableText(snapshot.pushBodyCopy),
+              pushCtaLink: nullableText(snapshot.pushCtaLink),
               markets: {
                 deleteMany: {},
                 create: listEntries(snapshot.markets)
@@ -472,14 +477,22 @@ export async function POST(
                     subtitle: nullableText((entry as SnapshotRecord).subtitle),
                     bodyCopy: text((entry as SnapshotRecord).bodyCopy),
                     ctaLink: nullableText((entry as SnapshotRecord).ctaLink),
+                    pushTitle: nullableText((entry as SnapshotRecord).pushTitle),
+                    pushSubtitle: nullableText((entry as SnapshotRecord).pushSubtitle),
+                    pushBodyCopy: nullableText((entry as SnapshotRecord).pushBodyCopy),
+                    pushCtaLink: nullableText((entry as SnapshotRecord).pushCtaLink),
                   }))
-                  .filter((entry) => MARKETS.has(entry.market) && entry.bodyCopy)
+                  .filter((entry) => MARKETS.has(entry.market) && (entry.bodyCopy || entry.pushBodyCopy))
                   .map((entry) => ({
                     market: entry.market as Market,
                     title: entry.title,
                     subtitle: entry.subtitle,
                     bodyCopy: entry.bodyCopy,
                     ctaLink: entry.ctaLink,
+                    pushTitle: entry.pushTitle,
+                    pushSubtitle: entry.pushSubtitle,
+                    pushBodyCopy: entry.pushBodyCopy,
+                    pushCtaLink: entry.pushCtaLink,
                   })),
               },
               sendListAttachments: {

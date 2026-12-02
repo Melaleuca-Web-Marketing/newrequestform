@@ -169,6 +169,7 @@ async function buildEmailDocument(workRequestId: number, entityId: number): Prom
           ["Department Billed", item.deptBilled],
           ["Send List", item.sendList],
           ["Send From", item.sendFrom],
+          ["Audience Rule", item.sendBasedOnCustomerPreferences ? "Send based on customer preferences" : ""],
           ["Countries", item.markets.map((market) => marketLabel(market.market)).join(", ")],
           ["Languages", item.cultures.map((culture) => cultureLabel(culture.cultureCode)).join(", ")],
           ["Pre-header", item.preheader],
@@ -210,7 +211,7 @@ async function buildSmsDocument(workRequestId: number, entityId: number): Promis
   if (!item) return null;
 
   return {
-    title: `SMS Notification: ${item.campaignName}`,
+    title: `SMS / Push Campaign: ${item.campaignName}`,
     subtitle: item.title ?? undefined,
     sections: [
       {
@@ -221,10 +222,10 @@ async function buildSmsDocument(workRequestId: number, entityId: number): Promis
         title: "SMS Details",
         rows: [
           ["Campaign Name", item.campaignName],
+          ["Delivery Method", item.deliveryMethod],
           ["Send Date / Time", dateTime(item.sendDate)],
           ["Requestor", item.requestorName],
           ["Send List", item.sendList],
-          ["SMS Needed", item.smsNeeded],
           ["Countries", item.markets.map((market) => marketLabel(market.market)).join(", ")],
           ["Languages", item.cultures.map((culture) => cultureLabel(culture.cultureCode)).join(", ")],
           ["Title", item.title],
@@ -232,13 +233,18 @@ async function buildSmsDocument(workRequestId: number, entityId: number): Promis
           ["Body Copy", item.bodyCopy],
           ["Character Count", `${item.bodyCopy.length}/160`],
           ["CTA / Link / Open Behavior", item.ctaLink],
+          ["Push Title", item.pushTitle],
+          ["Push Subtitle", item.pushSubtitle],
+          ["Push Body Copy", item.pushBodyCopy],
+          ["Push Character Count", item.pushBodyCopy ? `${item.pushBodyCopy.length}/160` : null],
+          ["Push Deep Link / Open Behavior", item.pushCtaLink],
         ],
         tables: [
           ...(item.messageVariants.length
             ? [
                 {
                   title: "Market-Specific Message Content",
-                  columns: ["Market", "Title", "Subtitle", "Body Copy", "Character Count", "CTA / Link / Open Behavior"],
+                  columns: ["Market", "SMS Title", "SMS Subtitle", "SMS Body Copy", "SMS Count", "SMS CTA", "Push Title", "Push Subtitle", "Push Body Copy", "Push Count", "Push Link"],
                   rows: item.messageVariants.map((variant) => [
                     marketLabel(variant.market),
                     variant.title,
@@ -246,6 +252,11 @@ async function buildSmsDocument(workRequestId: number, entityId: number): Promis
                     variant.bodyCopy,
                     `${variant.bodyCopy.length}/160`,
                     variant.ctaLink,
+                    variant.pushTitle,
+                    variant.pushSubtitle,
+                    variant.pushBodyCopy,
+                    variant.pushBodyCopy ? `${variant.pushBodyCopy.length}/160` : "",
+                    variant.pushCtaLink,
                   ]),
                 },
               ]

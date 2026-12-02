@@ -1,11 +1,31 @@
 # New Request Form
 
-Internal tool for Melaleuca Web Marketing to submit and track work requests.
+Internal tool for Melaleuca Web Marketing to capture, validate, and track the
+work requests other teams send us.
+
+The direction of the project is to **accept requests in the formats teams
+already use** (Excel, Word), parse and store the data, flag validation issues
+(SKUs especially), and give the team visibility into work in progress during
+the monthly sprint, so content can be imported into the CMS and Sitecore
+quickly. The original request forms remain available but are no longer the
+primary path.
+
+### Content Admin
+
+`/content-admin` is the team's working dashboard (visible to configured
+request administrators). It tracks each SKU request through CMS build,
+translation, and testing; assigns it to a sprint month (inherited from the
+request, with per-SKU overrides); runs the QA checks in `src/lib/qa`; and holds
+the build sheet and checkoffs used when building in the CMS/Sitecore.
+
+Planned phases (see project notes): import staging layer, EU SKU Excel import,
+Coupons/Incrementals and other request types in the sprint view, sprint board,
+CMS/Sitecore export.
 
 ## Stack
 
 - [Next.js](https://nextjs.org) (App Router)
-- [Prisma 7](https://www.prisma.io) with SQLite (`better-sqlite3` adapter)
+- [Prisma 7](https://www.prisma.io) with SQLite (`better-sqlite3` adapter) in development and PostgreSQL in production
 - [Radix UI](https://www.radix-ui.com) + [Tailwind CSS v4](https://tailwindcss.com)
 - [React Hook Form](https://react-hook-form.com)
 
@@ -110,13 +130,17 @@ MELALEUCA_PDP_PATH="/Product/{sku}?sc_lang=en-US"
 ```
 src/
   app/
-    api/
-      workRequest/         # REST endpoints (GET list, POST create, GET by id)
-    workRequest/
-      new/                 # New request submission form
-      [id]/                # Work request detail page
+    api/                   # REST endpoints (workRequest, openStock, content-admin, qa, ...)
+    content-admin/         # Content Admin dashboard (sprint tracking, validation, build sheet)
+    workRequest/           # Request submission and detail pages
+    workItems/             # Per-type request forms (SKU, coupon, email, SMS, ...)
   components/
+    contentAdmin/          # Content Admin UI
     ui/                    # Shared UI components (DatePicker, Button, etc.)
+  lib/
+    contentAdmin/          # Tracking, sprint resolution, build sheet, SKU precheck
+    openStock/             # SKU Excel/Word import, templates, exports
+    qa/                    # Validation checks and engine
 lib/
   prisma.ts                # Prisma client singleton
 prisma/

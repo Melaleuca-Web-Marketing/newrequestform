@@ -41,7 +41,7 @@ export const WORK_ITEM_REQUEST_TYPES: WorkItemRequestTypeDefinition[] = [
   },
   {
     id: "sms",
-    label: "SMS Notification",
+    label: "SMS / Push Campaign",
     channel: "Communications",
     href: (id) => `/workItems/smsNotification/new?requestId=${id}`,
   },

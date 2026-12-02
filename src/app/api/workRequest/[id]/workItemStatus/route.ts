@@ -13,7 +13,7 @@ const ENTITY_LABELS: Record<string, string> = {
   "coupon-promo-workbook": "Coupon / Promo workbook",
   "upload-promo": "Incremental promo workbook",
   "email-campaign": "Email Request Form",
-  "sms-notification": "SMS Notification",
+  "sms-notification": "SMS / Push Campaign",
   "whatsapp-request": "MX WhatsApp Request Form",
   "general-web-request": "General Web Request",
   "pdp-request": "Detail Page Request",

@@ -220,11 +220,13 @@ export function getSubmissionReadiness(
   }
 
   if (request.smsNotification) {
-    if (!request.smsNotification.campaignName.trim()) errors.push("SMS notification campaign name is required.");
-    if (!request.smsNotification.bodyCopy.trim()) errors.push("SMS notification body copy is required.");
-    if (request.smsNotification.bodyCopy.length > 160) {
-      errors.push("SMS notification body copy must be 160 characters or fewer.");
-    }
+    if (!request.smsNotification.campaignName.trim()) errors.push("SMS / Push Campaign name is required.");
+    const needsSms = request.smsNotification.deliveryMethod !== "PUSH";
+    const needsPush = request.smsNotification.deliveryMethod !== "SMS";
+    if (needsSms && !request.smsNotification.bodyCopy.trim()) errors.push("SMS body copy is required.");
+    if (needsPush && !request.smsNotification.pushBodyCopy?.trim()) errors.push("Push notification body copy is required.");
+    if (needsSms && request.smsNotification.bodyCopy.length > 160) errors.push("SMS body copy must be 160 characters or fewer.");
+    if (needsPush && (request.smsNotification.pushBodyCopy?.length ?? 0) > 160) errors.push("Push notification body copy must be 160 characters or fewer.");
   }
 
   if (request.whatsappRequest) {
@@ -370,6 +372,7 @@ export function buildSubmissionPayload(
               deptBilled: request.emailRequest.deptBilled,
               sendList: request.emailRequest.sendList,
               sendFrom: request.emailRequest.sendFrom,
+              sendBasedOnCustomerPreferences: request.emailRequest.sendBasedOnCustomerPreferences,
               markets: request.emailRequest.markets.map((market) => market.market),
               cultures: request.emailRequest.cultures.map((culture) => culture.cultureCode),
               assets: request.emailRequest.assets.map((asset) => ({
@@ -393,9 +396,10 @@ export function buildSubmissionPayload(
       ? [
           {
             type: "sms-notification" as const,
-            summary: `SMS Notification ${request.smsNotification.campaignName}`,
+            summary: `SMS / Push Campaign ${request.smsNotification.campaignName}`,
             data: {
               campaignName: request.smsNotification.campaignName,
+              deliveryMethod: request.smsNotification.deliveryMethod,
               requestorName: request.smsNotification.requestorName,
               sendDate: request.smsNotification.sendDate?.toISOString() ?? null,
               sendList: request.smsNotification.sendList,
@@ -405,6 +409,10 @@ export function buildSubmissionPayload(
               bodyCopy: request.smsNotification.bodyCopy,
               characterCount: request.smsNotification.bodyCopy.length,
               ctaLink: request.smsNotification.ctaLink,
+              pushTitle: request.smsNotification.pushTitle,
+              pushSubtitle: request.smsNotification.pushSubtitle,
+              pushBodyCopy: request.smsNotification.pushBodyCopy,
+              pushCtaLink: request.smsNotification.pushCtaLink,
               markets: request.smsNotification.markets.map((market) => market.market),
               cultures: request.smsNotification.cultures.map((culture) => culture.cultureCode),
               messageVariants: request.smsNotification.messageVariants.map((variant) => ({
@@ -414,6 +422,10 @@ export function buildSubmissionPayload(
                 bodyCopy: variant.bodyCopy,
                 characterCount: variant.bodyCopy.length,
                 ctaLink: variant.ctaLink,
+                pushTitle: variant.pushTitle,
+                pushSubtitle: variant.pushSubtitle,
+                pushBodyCopy: variant.pushBodyCopy,
+                pushCtaLink: variant.pushCtaLink,
               })),
               sendListAttachments: request.smsNotification.sendListAttachments.map((attachment) => ({
                 id: attachment.id,
@@ -682,7 +694,7 @@ function getSubmissionRequestTypes(request: WorkRequestSubmissionData) {
   if (request.coupons.length > 0 || couponWorkbookUploads.length > 0) types.push("Coupon / Promo");
   if (incrementalPromoUploads.length > 0) types.push("Incremental Promo");
   if (request.emailRequest) types.push("Email");
-  if (request.smsNotification) types.push("SMS Notification");
+  if (request.smsNotification) types.push("SMS / Push Campaign");
   if (request.whatsappRequest) types.push("MX WhatsApp Request Form");
   if (request.generalWebRequests.length > 0) types.push("General Web Request");
   if (request.pdpRequests.length > 0) types.push("Detail Page Request");

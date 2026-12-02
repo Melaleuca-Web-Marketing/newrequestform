@@ -29,6 +29,10 @@ const Body = z.object({
   deptBilled: nullifyEmpty,
   sendList: nullifyEmpty,
   sendFrom: nullifyEmpty,
+  sendBasedOnCustomerPreferences: z.preprocess(
+    (value) => value === true || value === "true",
+    z.boolean()
+  ),
   markets: z
     .array(z.enum(["US", "CA", "MX", "GB", "IE", "NL", "DE", "PL", "LT"]))
     .default([])
@@ -74,6 +78,7 @@ async function parseRequest(req: Request) {
         deptBilled: form.get("deptBilled"),
         sendList: form.get("sendList"),
         sendFrom: form.get("sendFrom"),
+        sendBasedOnCustomerPreferences: form.get("sendBasedOnCustomerPreferences"),
         markets: parseJsonArray(form.get("markets")),
         cultures: parseJsonArray(form.get("cultures")),
         assets: parseJsonArray(form.get("assets")),
@@ -154,6 +159,7 @@ export async function POST(
           deptBilled: d.deptBilled,
           sendList: d.sendList,
           sendFrom: d.sendFrom,
+          sendBasedOnCustomerPreferences: d.sendBasedOnCustomerPreferences,
           markets: { createMany: { data: d.markets.map((m) => ({ market: m })) } },
           cultures: { createMany: { data: d.cultures.map((c) => ({ cultureCode: c })) } },
           assets: {
@@ -271,6 +277,7 @@ export async function PUT(
           deptBilled: d.deptBilled,
           sendList: d.sendList,
           sendFrom: d.sendFrom,
+          sendBasedOnCustomerPreferences: d.sendBasedOnCustomerPreferences,
           markets: {
             deleteMany: {},
             createMany: { data: d.markets.map((market) => ({ market })) },

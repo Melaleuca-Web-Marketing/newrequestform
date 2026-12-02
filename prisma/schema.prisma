@@ -147,6 +147,7 @@ model WorkRequest {
   impact             String?
   currentState       String?
   dueDate            DateTime?
+  sprintMonth        String?
   notes              String?
   adoRequest         String?
   userStory          String?
@@ -443,6 +444,7 @@ model EmailRequest {
   deptBilled          String?
   sendList            String?
   sendFrom            String?
+  sendBasedOnCustomerPreferences Boolean @default(false)
   workRequest         WorkRequest                      @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
   markets             EmailRequestMarket[]
   cultures            EmailRequestCulture[]
@@ -501,6 +503,7 @@ model SmsNotification {
   id                  Int                             @id @default(autoincrement())
   workRequestId       Int                             @unique
   campaignName        String
+  deliveryMethod      String                          @default("SMS")
   sendDate            DateTime?
   requestorName       String?
   sendList            String?
@@ -509,6 +512,10 @@ model SmsNotification {
   subtitle            String?
   bodyCopy            String
   ctaLink             String?
+  pushTitle           String?
+  pushSubtitle        String?
+  pushBodyCopy        String?
+  pushCtaLink         String?
   workRequest         WorkRequest                     @relation(fields: [workRequestId], references: [id], onDelete: Cascade)
   markets             SmsNotificationMarket[]
   cultures            SmsNotificationCulture[]
@@ -546,6 +553,10 @@ model SmsNotificationMessageVariant {
   subtitle          String?
   bodyCopy          String
   ctaLink           String?
+  pushTitle         String?
+  pushSubtitle      String?
+  pushBodyCopy      String?
+  pushCtaLink       String?
   smsNotification   SmsNotification @relation(fields: [smsNotificationId], references: [id], onDelete: Cascade)
 
   @@unique([smsNotificationId, market])
@@ -651,6 +662,10 @@ model OpenStock {
   workRequestItem     WorkRequestItem?          @relation(fields: [workRequestItemId], references: [id])
   workRequestItemId   Int?                      @unique
   deletedAt           DateTime?
+  contentTracking     ContentSkuTracking?
+  // Where this SKU came from: FORM (entered in the app) or an import source such as EXCEL / WORD.
+  sourceType          String                    @default("FORM")
+  sourceFile          String?
   notes               String?
   OpenStockSKUHistory OpenStockHistory[]
   accessories         ProductAccessory[]
@@ -673,6 +688,33 @@ model OpenStock {
   // SKU and status are indexed as they will be the most used fields in searching for a specific SKU request
   @@index([sku])
   @@index([status])
+}
+
+model ContentSkuTracking {
+  id                 Int       @id @default(autoincrement())
+  openStockId        Int       @unique
+  openStock          OpenStock @relation(fields: [openStockId], references: [id], onDelete: Cascade)
+  sprintMonth        String?
+  sprintOverride     Boolean   @default(false)
+  owner              String    @default("")
+  cmsStatus          String    @default("NOT_STARTED")
+  cmsUrl             String    @default("")
+  translationStatus  String    @default("NOT_STARTED")
+  translationUrl     String    @default("")
+  testingStatus      String    @default("NOT_STARTED")
+  testUrl            String    @default("")
+  blocker            String    @default("")
+  notes              String    @default("")
+  precheckJson       String?
+  validationJson     String?
+  validatedSourceAt  DateTime?
+  buildDetailsJson   String    @default("{}")
+  checkoffsJson      String    @default("{}")
+  version            Int       @default(0)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([sprintMonth, owner])
 }
 
 model OpenStockCultureContext {

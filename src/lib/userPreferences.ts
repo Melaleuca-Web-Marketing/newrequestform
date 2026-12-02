@@ -87,7 +87,7 @@ const WORK_ITEM_DEPARTMENT_ACCESS: Record<DepartmentId, WorkItemTypeId[]> = {
   "email-marketing": MARKETING_WORK_ITEMS,
   creative: MARKETING_WORK_ITEMS,
   operations: GENERAL_WORK_ITEMS,
-  sales: ["grow", ...GENERAL_WORK_ITEMS],
+  sales: [...COMMUNICATIONS_WORK_ITEMS, "grow", ...GENERAL_WORK_ITEMS],
   admin: WORK_ITEM_TYPE_IDS.slice(),
 };
 

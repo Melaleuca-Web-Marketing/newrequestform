@@ -4,8 +4,10 @@ import { UserProfileMenu } from "@/components/global/UserProfileMenu";
 import NavLinks from "@/components/global/NavLinks";
 import { FeedbackDialog } from "@/components/global/FeedbackDialog";
 import { NavBreadcrumb } from "@/components/global/NavBreadcrumb";
+import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
 
-export default function NavBar() {
+export default async function NavBar() {
+  const { canViewAllRequests } = await getCurrentRequestAccess();
   return (
     <nav className="border-b bg-card shadow-sm sticky top-0 z-50 w-full px-6 py-3">
       <div className="flex items-center justify-between gap-4">
@@ -25,7 +27,7 @@ export default function NavBar() {
           <NavBreadcrumb />
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <NavLinks />
+          <NavLinks showContentAdmin={canViewAllRequests} />
           <FeedbackDialog />
           <UserProfileMenu />
         </div>

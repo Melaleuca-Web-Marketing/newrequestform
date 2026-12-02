@@ -1,0 +1,77 @@
+import { z } from "zod";
+import type { QaResult } from "@/lib/qa/types";
+import { BUILD_STEPS, BuildDetailsInput, categoryWarning, type BuildDetails, type BuildSource, type Checkoff } from "./buildSheet";
+import { sprintMonthSchema } from "./sprints";
+import { hasSkuConflict, type SkuPrecheck } from "./precheck";
+
+export const CMS_STATES = { NOT_STARTED: "Not started", IN_PROGRESS: "Building", READY: "Built" } as const;
+export const TRANSLATION_STATES = { NOT_STARTED: "Not started", REQUESTED: "Requested", RECEIVED: "Received", NOT_REQUIRED: "Not required" } as const;
+export const TESTING_STATES = { NOT_STARTED: "Not started", IN_PROGRESS: "Testing", PASSED: "Passed", FAILED: "Failed" } as const;
+export const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
+const link = z.string().trim().max(2000).refine((value) => {
+  if (!value) return true;
+  try { return ["http:", "https:"].includes(new URL(value).protocol); } catch { return false; }
+}, "Enter a full http or https link.");
+export const TrackingInput = z.object({
+  version: z.number().int().nonnegative(),
+  sprintMonth: sprintMonthSchema.nullable(),
+  sprintOverride: z.boolean().default(false),
+  owner: z.string().trim().max(150),
+  cmsStatus: z.enum(["NOT_STARTED", "IN_PROGRESS", "READY"]),
+  cmsUrl: link,
+  translationStatus: z.enum(["NOT_STARTED", "REQUESTED", "RECEIVED", "NOT_REQUIRED"]),
+  translationUrl: link,
+  testingStatus: z.enum(["NOT_STARTED", "IN_PROGRESS", "PASSED", "FAILED"]),
+  testUrl: link,
+  blocker: z.string().trim().max(2000),
+  notes: z.string().trim().max(10000),
+  build: BuildDetailsInput.optional(),
+});
+export type TrackingForm = z.infer<typeof TrackingInput>;
+export type ContentSku = {
+  id: number;
+  sku: string;
+  name: string;
+  requestId: number;
+  requestTitle: string;
+  requester: string;
+  submissionStatus: string;
+  receivedAt: string | null;
+  goLiveDate: string | null;
+  sourceUpdatedAt: string;
+  sprintMonth: string | null;
+  requestSprintMonth: string | null;
+  requestSprintOverride: string | null;
+  requestUpdatedAt: string;
+  markets: string[];
+  tracking: TrackingForm;
+  validation: QaResult | null;
+  validationStale: boolean;
+  precheck: SkuPrecheck | null;
+  precheckStale: boolean;
+  contentBundle: string;
+  build: BuildDetails;
+  source: BuildSource;
+  checkoffs: Record<string, Checkoff>;
+};
+export function validationLabel(item: Pick<ContentSku, "validation" | "validationStale">) {
+  if (!item.validation) return "Not checked";
+  if (item.validationStale) return "Recheck needed";
+  if (item.validation.errorCount) return `${item.validation.errorCount} ${item.validation.errorCount === 1 ? "error" : "errors"}`;
+  if (item.validation.warningCount) return `${item.validation.warningCount} ${item.validation.warningCount === 1 ? "warning" : "warnings"}`;
+  return "No content issues";
+}
+export function isBuildComplete(item: ContentSku) {
+  const locales = new Set(item.markets);
+  if (locales.has("enUS")) locales.add("esUS");
+  if (locales.has("enCA")) locales.add("frCA");
+  const required = [...Object.keys(BUILD_STEPS).filter((k) => k !== "liveSku"), ...[...locales].map((l) => `copy.${l}`), ...Object.keys(item.source.savings).map((l) => `savings.${l}`)];
+  const checked = required.every((key) => {
+    const check = item.checkoffs[key];
+    return check && check.sourceUpdatedAt === item.sourceUpdatedAt;
+  });
+  return Boolean(checked && !hasSkuConflict(item) && !item.precheckStale && item.precheck?.status !== "INCOMPLETE" && item.build.issueStatus === "PASSED" && item.build.familyId && item.build.defaultCategory && item.build.categoryList && !categoryWarning(item.build) && !item.tracking.blocker && item.tracking.cmsStatus === "READY" &&
+    ["RECEIVED", "NOT_REQUIRED"].includes(item.tracking.translationStatus) &&
+    item.tracking.testingStatus === "PASSED" && item.validation && !item.validationStale &&
+    item.validation.errorCount === 0 && item.validation.warningCount === 0);
+}

@@ -115,19 +115,26 @@ function renderSmsNotificationHtml(data: Record<string, unknown>) {
   return [
     renderRows([
       ["Campaign Name", data.campaignName],
+      ["Delivery Method", data.deliveryMethod],
       ["Requestor", data.requestorName],
       ["Send Date", dateText(data.sendDate)],
       ["Send List", data.sendList],
-      ["SMS Needed", data.smsNeeded],
       ["Markets", listText(data.markets)],
       ["Cultures", listText(data.cultures)],
       ["Title", data.title],
       ["Subtitle", data.subtitle],
       ["Character Count", data.characterCount],
       ["CTA / Link / Open Behavior", data.ctaLink],
+      ["Push Title", data.pushTitle],
+      ["Push Subtitle", data.pushSubtitle],
+      ["Push Character Count", data.pushBodyCopy ? `${readString(data.pushBodyCopy).length}/160` : null],
+      ["Push Deep Link / Open Behavior", data.pushCtaLink],
     ]),
     data.bodyCopy
       ? `<p><strong>Body Copy:</strong></p><p>${escapeHtml(readString(data.bodyCopy))}</p>`
+      : "",
+    data.pushBodyCopy
+      ? `<p><strong>Push Body Copy:</strong></p><p>${escapeHtml(readString(data.pushBodyCopy))}</p>`
       : "",
     renderSmsMessageVariants(data.messageVariants),
     renderAttachments(data.sendListAttachments),
@@ -152,6 +159,11 @@ function renderSmsMessageVariants(value: unknown) {
           ["Body Copy", record.bodyCopy],
           ["Character Count", readString(record.bodyCopy) ? `${readString(record.bodyCopy).length}/160` : null],
           ["CTA / Link / Open Behavior", record.ctaLink],
+          ["Push Title", record.pushTitle],
+          ["Push Subtitle", record.pushSubtitle],
+          ["Push Body Copy", record.pushBodyCopy],
+          ["Push Character Count", readString(record.pushBodyCopy) ? `${readString(record.pushBodyCopy).length}/160` : null],
+          ["Push Deep Link / Open Behavior", record.pushCtaLink],
         ]),
         "</li>",
       ].join("");
@@ -207,6 +219,7 @@ function renderEmailCampaignHtml(data: Record<string, unknown>) {
       ["Department Billed", data.deptBilled],
       ["Send List", data.sendList],
       ["Send From", data.sendFrom],
+      ["Audience Rule", data.sendBasedOnCustomerPreferences ? "Send based on customer preferences" : null],
       ["Markets", listText(data.markets)],
       ["Cultures", listText(data.cultures)],
       ["Preheader", data.preheader],

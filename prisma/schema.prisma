@@ -874,3 +874,53 @@ enum GrowPage {
   HOME
   UPDATE_CENTER
 }
+
+// Staging layer for requests that arrive in the formats teams already use (Excel, Word).
+// A file is parsed into an ImportRow without touching live tables; rows are reviewed
+// before anything is committed. The same entity filed again in a sprint becomes a new
+// version of the same row set (entityType + entityKey + sprintMonth).
+model ImportBatch {
+  id          Int         @id @default(autoincrement())
+  profile     String
+  label       String      @default("")
+  // Sprint applied to every row in the batch; empty rows fall back to their launch date.
+  sprintMonth String?
+  uploadedBy  String      @default("")
+  createdAt   DateTime    @default(now())
+  rows        ImportRow[]
+}
+
+model ImportRow {
+  id               Int         @id @default(autoincrement())
+  batchId          Int
+  batch            ImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  sourceFile       String
+  sourceFolder     String      @default("")
+  sourceModifiedAt DateTime?
+  fileHash         String
+  // Original upload, relative to the app's uploads/ directory.
+  storagePath      String?
+  entityType       String
+  // Natural key within the entity type, e.g. the SKU number.
+  entityKey        String
+  // "" means unassigned (kept non-null so the unique key below works on every database).
+  sprintMonth      String      @default("")
+  version          Int
+  // STAGED, ACCEPTED, or REJECTED. A row is superseded when a higher version exists.
+  status           String      @default("STAGED")
+  markets          String      @default("")
+  launchDate       String?
+  parsedJson       String
+  issuesJson       String      @default("[]")
+  // What changed against the previous version, e.g. "added market UK", "launchDate".
+  changesJson      String      @default("[]")
+  errorCount       Int         @default(0)
+  warningCount     Int         @default(0)
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@unique([entityType, entityKey, sprintMonth, version])
+  @@index([batchId])
+  @@index([status])
+  @@index([fileHash])
+}

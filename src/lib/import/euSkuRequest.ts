@@ -537,9 +537,38 @@ function comparable(p: EuSkuRequest, shared: Market[]) {
     detailDescription: p.detailDescription.en ?? "",
     recommended: [...p.recommended].sort().join(","),
     stamps: [...p.stamps].sort().join(","),
+    longDescription: p.longDescriptionHtml.en ?? "",
+    // Translations are compared together so a change in any language shows up as one field.
+    translatedCopy: JSON.stringify([p.productName, p.detailDescription, p.longDescriptionHtml, p.unitOfMeasure]),
     // Only markets both requests cover can differ; a UK-only request has no EU savings to compare.
     ...Object.fromEntries(shared.map((m) => [`savings.${m}`, JSON.stringify(p.savingsByMarket[m] ?? null)])),
   };
+}
+
+export interface RequestDiff {
+  addedMarkets: Market[];
+  removedMarkets: Market[];
+  /** Field names whose values differ (savings are only compared for markets both cover). */
+  changed: string[];
+}
+
+/** What differs between two requests for the same SKU. `covered` is true when `a`'s markets are all in `b`. */
+export function diffRequests(a: EuSkuRequest, b: EuSkuRequest): RequestDiff & { covered: boolean } {
+  const shared = a.markets.filter((m) => b.markets.includes(m));
+  const left: Record<string, string> = comparable(a, shared);
+  const right: Record<string, string> = comparable(b, shared);
+  return {
+    addedMarkets: b.markets.filter((m) => !a.markets.includes(m)),
+    removedMarkets: a.markets.filter((m) => !b.markets.includes(m)),
+    changed: Object.keys(left).filter((k) => left[k] !== right[k]),
+    covered: a.markets.every((m) => b.markets.includes(m)),
+  };
+}
+
+/** Human-readable change list for a new version, e.g. ["added market UK", "launchDate"]. */
+export function describeChanges(previous: EuSkuRequest, next: EuSkuRequest): string[] {
+  const d = diffRequests(previous, next);
+  return [...d.addedMarkets.map((m) => `added market ${m}`), ...d.removedMarkets.map((m) => `removed market ${m}`), ...d.changed];
 }
 
 /**
@@ -561,11 +590,7 @@ export function analyzeBatch(items: BatchItem[]): Map<number, ParseIssue[]> {
         const b = items[j].parsed;
         const aMarkets = a.markets.join("+") || "no markets";
         const bMarkets = b.markets.join("+") || "no markets";
-        const covered = a.markets.every((m) => b.markets.includes(m));
-        const shared = a.markets.filter((m) => b.markets.includes(m));
-        const left: Record<string, string> = comparable(a, shared);
-        const right: Record<string, string> = comparable(b, shared);
-        const differs = Object.keys(left).filter((k) => left[k] !== right[k]);
+        const { covered, changed: differs } = diffRequests(a, b);
         add(i, {
           severity: "warning",
           field: "sku",

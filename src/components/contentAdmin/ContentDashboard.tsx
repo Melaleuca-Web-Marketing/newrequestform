@@ -97,11 +97,11 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   return <main className="mx-auto max-w-[1900px] space-y-6 p-4 md:p-8">
     <header className="flex flex-wrap items-start justify-between gap-4">
       <div>
-        <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-primaryCol">Content operations</p>
         <h1 className="text-3xl font-semibold tracking-tight">Content Admin</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Plan the monthly SKU sprint, review incoming content, and track each build through translation and testing.</p>
       </div>
       <div className="flex flex-wrap gap-2">
+        <Button asChild size="sm"><Link href="/content-admin/imports">Import requests</Link></Button>
         <Button asChild variant="outline" size="sm"><Link href="/brand-dictionary">Brand dictionary</Link></Button>
         <Button asChild variant="outline" size="sm"><Link href="/admin/catalog-upload">Catalog tools</Link></Button>
         <Button variant="outline" size="sm" onClick={refresh} disabled={busy !== null || batchRunning}><RefreshCw className={`mr-2 h-4 w-4 ${busy === "refresh" ? "animate-spin" : ""}`} />Refresh</Button>

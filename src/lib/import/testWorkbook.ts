@@ -26,6 +26,7 @@ export function workbook(opts: { sku?: string; extraRow?: boolean; launch?: stri
     ["Item Off-Sale Title", null, "Limited time offer\n\nUK: Sold out\nNL: Uitverkocht"],
     ["Stamps Please select ONE", null, "Black Week"],
     ["Stamps Please select ONE", null, "Bogus"],
+    ["Stamps Please select ONE", null, "Image hero"],
   ];
   rows.forEach((r) => ws.addRow(r));
   const header = ws.getRow(rows.findIndex((r) => r[2] === "GBEN - IE") + 1);

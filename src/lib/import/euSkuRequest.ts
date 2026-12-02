@@ -14,6 +14,11 @@ export const EU_LOCALES: EuLocale[] = ["en", "nlNL", "deDE", "plPL", "ltLT"];
 export const DETAIL_DESCRIPTION_LIMIT = 180;
 export const MIN_RECOMMENDED = 12;
 
+/** Stamps the team uses (the app's stamp list); the workbook's Reference sheet adds more. */
+export const KNOWN_STAMPS = ["New", "Limited Time", "Limited Time Offer", "Savings Pack", "While Supplies Last", "Special Offer", "Black Week", "Limited Shelf Life"];
+/** The stamp rows also hold image/asset update markers, which are not stamps. */
+const ASSET_UPDATE = /^(image hero|more info pdf|label|new updated)$/i;
+
 export type IssueSeverity = "error" | "warning" | "info";
 export interface ParseIssue {
   severity: IssueSeverity;
@@ -90,7 +95,10 @@ export interface EuSkuRequest {
   /** Long description as simple HTML (p / strong / ul / li only). */
   longDescriptionHtml: PerLocale<string>;
   offSale: OffSale | null;
+  /** Stamps to show on the product (e.g. Black Week, New, Limited Shelf Life). */
   stamps: string[];
+  /** Image/asset update markers from the stamp rows (e.g. "Image hero"); these are not stamps. */
+  assetUpdates: string[];
   referenceStamps: string[];
   issues: ParseIssue[];
 }
@@ -415,21 +423,26 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
   if (!offSale) issue("warning", "offSale", "Item Off-Sale Title is missing.");
   else if (!offSale.kind) issue("warning", "offSale", "Off-sale kind (Limited time offer / Permanent item) not found.");
 
-  const stamps = findRows(ws, /^Stamps/i).map((r) => oneLine(cellText(ws.getCell(r, 3)))).filter(Boolean);
+  const stampRowValues = findRows(ws, /^Stamps/i).map((r) => oneLine(cellText(ws.getCell(r, 3)))).filter(Boolean);
   const reference = wb.getWorksheet("Reference");
   const referenceStamps: string[] = [];
+  const referenceAssetUpdates: string[] = [];
   if (reference) {
-    // Column A lists stamps (row 2 is the header). Column B holds image/label stamps among long comments.
+    // Column A lists stamps (row 2 is the header). Column B lists image/asset update markers among long comments.
     reference.eachRow((row, n) => {
       if (n < 3) return;
-      for (const col of [1, 2]) {
-        const t = oneLine(cellText(row.getCell(col)));
-        if (t && t.length <= 30) referenceStamps.push(t);
-      }
+      const stamp = oneLine(cellText(row.getCell(1)));
+      const asset = oneLine(cellText(row.getCell(2)));
+      if (stamp && stamp.length <= 30) referenceStamps.push(stamp);
+      if (asset && asset.length <= 30) referenceAssetUpdates.push(asset);
     });
   }
-  const known = new Set(referenceStamps.map((s) => s.toLowerCase()));
-  for (const s of stamps) if (known.size && !known.has(s.toLowerCase())) issue("warning", "stamps", `Stamp "${s}" is not in the Reference sheet.`);
+  const assetNames = new Set(referenceAssetUpdates.map((s) => s.toLowerCase()));
+  const isAssetUpdate = (value: string) => ASSET_UPDATE.test(value) || assetNames.has(value.toLowerCase());
+  const stamps = stampRowValues.filter((value) => !isAssetUpdate(value));
+  const assetUpdates = stampRowValues.filter(isAssetUpdate);
+  const knownStamps = new Set([...KNOWN_STAMPS, ...referenceStamps].map((s) => s.toLowerCase()));
+  for (const s of stamps) if (!knownStamps.has(s.toLowerCase())) issue("warning", "stamps", `"${s}" is not a recognised stamp.`);
   if (stamps.length > 4) issue("warning", "stamps", "More than four stamps selected.");
 
   const imageNote = valueOf(/^Please use/i);
@@ -493,6 +506,7 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
     longDescriptionHtml: longDescriptionHtmlByLocale,
     offSale,
     stamps,
+    assetUpdates,
     referenceStamps,
     issues,
   };
@@ -537,6 +551,7 @@ function comparable(p: EuSkuRequest, shared: Market[]) {
     detailDescription: p.detailDescription.en ?? "",
     recommended: [...p.recommended].sort().join(","),
     stamps: [...p.stamps].sort().join(","),
+    assetUpdates: [...p.assetUpdates].sort().join(","),
     longDescription: p.longDescriptionHtml.en ?? "",
     // Translations are compared together so a change in any language shows up as one field.
     translatedCopy: JSON.stringify([p.productName, p.detailDescription, p.longDescriptionHtml, p.unitOfMeasure]),

@@ -26,6 +26,23 @@ test("reports problems instead of throwing", () => {
   assert.equal(p.launchDate, "2026-11-23");
 });
 
+test("image hero is an image update marker, not a stamp, and unknown stamps are flagged", () => {
+  const p = parseEuSkuWorkbook(workbook());
+  assert.deepEqual(p.stamps, ["Black Week", "Bogus"]);
+  assert.deepEqual(p.assetUpdates, ["Image hero"]);
+  assert.deepEqual(p.issues.filter((i) => i.field === "stamps").map((i) => i.message), ['"Bogus" is not a recognised stamp.']);
+});
+
+test("the team's main stamps are recognised without a Reference sheet entry", () => {
+  const wb = workbook();
+  const ws = wb.getWorksheet("SKU Request Form")!;
+  for (const stamp of ["New", "Limited Time Offer", "Limited Shelf Life"]) ws.addRow(["Stamps Please select ONE", null, stamp]);
+  wb.removeWorksheet("Reference");
+  const p = parseEuSkuWorkbook(wb);
+  assert.deepEqual(p.stamps, ["Black Week", "Bogus", "New", "Limited Time Offer", "Limited Shelf Life"]);
+  assert.deepEqual(p.issues.filter((i) => /recognised/.test(i.message)).map((i) => i.message), ['"Bogus" is not a recognised stamp.'], "only Bogus is unrecognised");
+});
+
 test("savings keep customer tier and currency", () => {
   assert.deepEqual(parseSavings("Preferred Customer EUR 24.50 PLN 108.75 Direct Customer EUR 46.25"), [
     { tier: "PREFERRED", currency: "EUR", amount: 24.5 },

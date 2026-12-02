@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import prisma from "../../../../../lib/prisma";
 import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
 import { IMPORT_PROFILES } from "@/lib/import/profiles";
-import { StageConflict, UnknownImportProfile, stageImportFiles, type StageFile } from "@/lib/import/stage.server";
+import { StageConflict, UnknownImportProfile, listBatches, stageImportFiles, type StageFile } from "@/lib/import/stage.server";
 import { sprintMonthSchema } from "@/lib/contentAdmin/sprints";
 
 export const runtime = "nodejs";
@@ -13,14 +12,9 @@ const forbidden = () => NextResponse.json({ error: "Content Admin access is requ
 
 export async function GET() {
   if (!(await getCurrentRequestAccess()).canViewAllRequests) return forbidden();
-  const batches = await prisma.importBatch.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 50,
-    include: { _count: { select: { rows: true } } },
-  });
   return NextResponse.json({
     profiles: IMPORT_PROFILES.map(({ id, label, entityType }) => ({ id, label, entityType })),
-    batches: batches.map(({ _count, createdAt, ...batch }) => ({ ...batch, rowCount: _count.rows, createdAt: createdAt.toISOString() })),
+    batches: await listBatches(),
   });
 }
 

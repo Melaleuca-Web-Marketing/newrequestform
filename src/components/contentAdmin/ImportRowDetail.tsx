@@ -1,0 +1,258 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { AlertCircle, AlertTriangle, ChevronLeft, ChevronRight, Info, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { sanitizeRichTextHtml } from "@/lib/richText";
+import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
+import { DETAIL_DESCRIPTION_LIMIT, MARKETS, MARKET_CURRENCY, type EuLocale, type EuSkuRequest, type ParseIssue } from "@/lib/import/euSkuRequest";
+import type { ImportRowSummary } from "@/lib/import/stage.server";
+import StatusDot from "./StatusDot";
+
+type RowDetail = {
+  id: number;
+  status: string;
+  updatedAt: string;
+  parsed: EuSkuRequest;
+  issues: ParseIssue[];
+  changes: string[];
+};
+
+const LANGUAGE: Record<EuLocale, string> = { en: "English", nlNL: "Dutch", deDE: "German", plPL: "Polish", ltLT: "Lithuanian" };
+const MARKET_LABEL = { UK: "UK", EU: "IE · NL · DE · LT", PL: "Poland" } as const;
+
+function Group({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
+  return (
+    <section className="space-y-3 border-b px-5 py-5 last:border-b-0">
+      <div className="flex items-baseline justify-between gap-3"><h3 className="text-sm font-semibold">{title}</h3>{aside}</div>
+      {children}
+    </section>
+  );
+}
+
+function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="grid gap-1 py-2 text-sm sm:grid-cols-[9.5rem_1fr] sm:gap-4">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </div>
+  );
+}
+
+export default function ImportRowDetail({ row, position, onClose, onStep, onAdvance, onStatusChanged }: {
+  row: ImportRowSummary;
+  position: { index: number; total: number } | null;
+  onClose: () => void;
+  onStep: (delta: number) => void;
+  onAdvance: () => void;
+  onStatusChanged: (change: { id: number; status: string; updatedAt: string }) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [detail, setDetail] = useState<RowDetail | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmErrors, setConfirmErrors] = useState(false);
+  const [tab, setTab] = useState<"review" | "content">("review");
+  const [language, setLanguage] = useState<EuLocale>("en");
+
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/content-admin/imports/rows/${row.id}`)
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Unable to load this request.");
+        if (!cancelled) setDetail(data);
+      })
+      .catch((e) => !cancelled && setLoadError(e instanceof Error ? e.message : "Unable to load this request."));
+    return () => { cancelled = true; };
+  }, [row.id]);
+
+  // Left/right arrows move through the list while reviewing.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (busy || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "ArrowRight") onStep(1);
+      if (e.key === "ArrowLeft") onStep(-1);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onStep]);
+
+  async function setStatus(status: "STAGED" | "ACCEPTED" | "REJECTED", acknowledgeErrors = false) {
+    if (!detail) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/content-admin/imports/rows/${row.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, expectedUpdatedAt: detail.updatedAt, acknowledgeErrors }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to save this review.");
+      setDetail({ ...detail, status: data.row.status, updatedAt: data.row.updatedAt });
+      onStatusChanged(data.row);
+      setConfirmErrors(false);
+      toast.success(`${row.entityKey} ${status === "ACCEPTED" ? "accepted" : status === "REJECTED" ? "rejected" : "returned to review"}`);
+      if (status !== "STAGED") onAdvance();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Unable to save this review.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const p = detail?.parsed;
+  const marked = (field: string) => (p?.highlights[field] ? <span className="ml-1 text-amber-500" title="Highlighted in the source workbook" aria-label="highlighted in the source workbook">●</span> : null);
+  const errors = detail?.issues.filter((i) => i.severity === "error") ?? [];
+  const warnings = detail?.issues.filter((i) => i.severity === "warning") ?? [];
+  const soft = detail?.issues.filter((i) => i.severity === "info") ?? [];
+  const status = detail?.status ?? row.status;
+  const changedAfterAccepted = row.current && row.version > 1 && row.previousStatus === "ACCEPTED";
+  const longHtml = p ? sanitizeRichTextHtml(p.longDescriptionHtml[language]) : "";
+  const detailText = p?.detailDescription[language] ?? "";
+  const heading = row.label || `SKU ${row.entityKey}`;
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="import-row-title"
+      onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }}
+      onClick={(e) => { if (e.target === dialog.current && !busy) onClose(); }}
+      className="m-0 ml-auto flex h-dvh max-h-dvh w-[min(720px,100vw)] max-w-none flex-col overflow-hidden rounded-none border-0 border-l bg-background p-0 text-foreground shadow-2xl backdrop:bg-black/40"
+    >
+      <header className="flex items-start gap-3 border-b px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <h2 id="import-row-title" className="truncate text-lg font-semibold">{heading}</h2>
+          <p className="mt-0.5 truncate text-sm text-muted-foreground">
+            SKU {row.entityKey}{row.version > 1 ? ` · Version ${row.version}` : ""} · {row.markets.join(" · ") || "No markets"} · Go live {row.launchDate ?? "not supplied"}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {position && <span className="mr-1 text-xs tabular-nums text-muted-foreground" aria-live="polite">{position.index + 1} of {position.total}</span>}
+          <Button type="button" variant="ghost" size="sm" aria-label="Previous request" title="Previous (left arrow)" disabled={busy || !position || position.index === 0} onClick={() => onStep(-1)}><ChevronLeft className="h-4 w-4" /></Button>
+          <Button type="button" variant="ghost" size="sm" aria-label="Next request" title="Next (right arrow)" disabled={busy || !position || position.index >= position.total - 1} onClick={() => onStep(1)}><ChevronRight className="h-4 w-4" /></Button>
+          <Button type="button" variant="ghost" size="sm" aria-label="Close review" title="Close (Esc)" onClick={onClose} disabled={busy}><X className="h-4 w-4" /></Button>
+        </div>
+      </header>
+
+      <div className="flex min-h-[3.5rem] flex-wrap items-center justify-between gap-3 border-b bg-muted/30 px-5 py-2.5" aria-label="Review actions">
+        <StatusDot status={status} />
+        {!detail ? null : confirmErrors ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm">{errors.length} error{errors.length === 1 ? "" : "s"}. Accept anyway?</span>
+            <Button size="sm" disabled={busy} onClick={() => setStatus("ACCEPTED", true)}>Accept</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmErrors(false)}>Cancel</Button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            {status !== "STAGED" && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setStatus("STAGED")}>Undo</Button>}
+            <Button size="sm" variant="outline" disabled={busy || status === "REJECTED"} onClick={() => setStatus("REJECTED")}>Reject</Button>
+            <Button size="sm" disabled={busy || status === "ACCEPTED" || !row.current} onClick={() => (errors.length ? setConfirmErrors(true) : setStatus("ACCEPTED"))}>Accept</Button>
+          </div>
+        )}
+      </div>
+
+      <div className="flex gap-6 border-b px-5" role="tablist" aria-label="Sections">
+        {([["review", "Review"], ["content", "Content"]] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`-mb-px border-b-2 py-3 text-sm transition-colors ${tab === key ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{label}</button>
+        ))}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {loadError && <p role="alert" className="m-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{loadError}</p>}
+        {!detail && !loadError && <p className="p-5 text-sm text-muted-foreground">Loading…</p>}
+
+        {detail && p && tab === "review" && (
+          <>
+            {(changedAfterAccepted || !row.current) && (
+              <div className="space-y-2 px-5 pt-5">
+                {changedAfterAccepted && (
+                  <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">
+                    Version {row.version - 1} was already accepted. This version changes <strong>{detail.changes.join(", ") || "no tracked fields"}</strong>.
+                  </p>
+                )}
+                {!row.current && <p role="status" className="rounded-lg border bg-muted p-3 text-sm">A newer version exists in this sprint, so this one can only be rejected.</p>}
+              </div>
+            )}
+
+            {detail.issues.length > 0 ? (
+              <Group title="Issues" aside={<span className="text-xs text-muted-foreground">{errors.length} errors · {warnings.length} warnings</span>}>
+                <ul className="space-y-2">
+                  {[...errors.map((i) => ({ i, kind: "error" as const })), ...warnings.map((i) => ({ i, kind: "warning" as const }))].map(({ i, kind }, index) => (
+                    <li key={`${i.field}-${index}`} className="flex items-start gap-3 text-sm">
+                      {kind === "error" ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-label="Error" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-label="Warning" />}
+                      <span>{i.message}<span className="ml-2 text-xs text-muted-foreground">{i.field}</span></span>
+                    </li>
+                  ))}
+                  {!errors.length && !warnings.length && <li className="text-sm text-muted-foreground">No errors or warnings.</li>}
+                </ul>
+                {soft.length > 0 && (
+                  <details className="group text-sm">
+                    <summary className="flex cursor-pointer list-none items-center gap-2 text-muted-foreground hover:text-foreground"><Info className="h-4 w-4" />{soft.length} guideline note{soft.length === 1 ? "" : "s"} (not enforced)</summary>
+                    <ul className="mt-2 space-y-1.5 border-l pl-4 text-muted-foreground">{soft.map((i, index) => <li key={`${i.field}-${index}`}>{i.message}</li>)}</ul>
+                  </details>
+                )}
+              </Group>
+            ) : (
+              <Group title="Issues"><p className="text-sm text-muted-foreground">No issues found.</p></Group>
+            )}
+
+            <Group title="Savings" aside={marked("savings") ? <span className="text-xs text-muted-foreground">Highlighted in source {marked("savings")}</span> : undefined}>
+              <table className="w-full text-sm">
+                <thead className="text-xs text-muted-foreground"><tr><th className="py-1 text-left font-medium">Market</th><th className="py-1 text-right font-medium">Preferred</th><th className="py-1 text-right font-medium">Direct</th></tr></thead>
+                <tbody className="divide-y">{MARKETS.map((m) => {
+                  const s = p.savingsByMarket[m];
+                  return <tr key={m}><td className="py-2">{MARKET_LABEL[m]} <span className="text-xs text-muted-foreground">{MARKET_CURRENCY[m]}</span></td><td className="py-2 text-right tabular-nums">{s?.preferred ?? "—"}</td><td className="py-2 text-right tabular-nums text-muted-foreground">{s?.direct ?? "—"}</td></tr>;
+                })}</tbody>
+              </table>
+            </Group>
+
+            <Group title="Request">
+              <dl className="divide-y">
+                <Row label={<>Sprint</>}>{row.sprintMonth ? formatSprintMonth(row.sprintMonth) : "Unassigned"}{marked("sku")}</Row>
+                <Row label="Launch">{p.launchText || "—"}</Row>
+                <Row label="Image">{p.imageNote || "—"}</Row>
+                <Row label={<>Categories{marked("category")}</>}>{p.categories.length ? p.categories.map((c) => <div key={c.group}><span className="font-medium">{c.group}</span>{c.path.length ? ` › ${c.path.join(" › ")}` : ""}</div>) : p.categoriesRaw || "—"}</Row>
+                <Row label={<>Facets{marked("facets")}</>}>{p.facets.length ? p.facets.map((f) => <div key={f.name}><span className="font-medium">{f.name}</span>: {f.values.join(", ") || "—"}</div>) : "—"}</Row>
+                <Row label={<>Recommended ({p.recommended.length}){marked("recommended")}</>}>{p.recommended.length ? p.recommended.join(", ") : <span className="text-red-700 dark:text-red-300">None supplied</span>}</Row>
+                <Row label={<>Stamps{marked("stamps")}</>}>{p.stamps.join(", ") || "—"}</Row>
+                {p.assetUpdates.length > 0 && <Row label="Image updates">{p.assetUpdates.join(", ")}</Row>}
+                <Row label={<>Off-sale{marked("offSale")}</>}>{p.offSale ? <><span className="font-medium">{p.offSale.kind}</span>{Object.entries(p.offSale.titles).map(([k, v]) => <div key={k} className="text-xs text-muted-foreground">{k}: {v}</div>)}</> : "—"}</Row>
+                {p.comments.length > 0 && <Row label="Comments"><div className="space-y-2 text-xs text-muted-foreground">{p.comments.map((c, i) => <p key={i} className="whitespace-pre-wrap">{c}</p>)}</div></Row>}
+                <Row label="Source"><span className="text-muted-foreground">{row.sourceFolder ? `${row.sourceFolder} / ` : ""}{row.sourceFile}</span></Row>
+              </dl>
+            </Group>
+          </>
+        )}
+
+        {detail && p && tab === "content" && (
+          <div className="space-y-5 p-5">
+            <div className="inline-flex flex-wrap rounded-lg bg-muted p-0.5" role="group" aria-label="Language">
+              {p.locales.map((l) => (
+                <button key={l} type="button" aria-pressed={language === l} onClick={() => setLanguage(l)} className={`h-8 rounded-md px-3 text-sm transition-colors ${language === l ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{LANGUAGE[l]}</button>
+              ))}
+            </div>
+            <dl className="divide-y">
+              <Row label={<>Product name{marked(`productName.${language}`)}</>}>{p.productName[language] || "—"}</Row>
+              {p.miniTitle[language] && <Row label="Mini title">{p.miniTitle[language]}</Row>}
+              {p.optionName[language] && <Row label="Option name">{p.optionName[language]}</Row>}
+              <Row label={<>Size{marked(`unitOfMeasure.${language}`)}</>}>{p.unitOfMeasure[language]?.value} {p.unitOfMeasure[language]?.title}</Row>
+              <Row label={<>Detail description{marked(`detailDescription.${language}`)}</>}>
+                {detailText || "—"}
+                {detailText && <span className={`mt-1 block text-xs ${detailText.length > DETAIL_DESCRIPTION_LIMIT ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}>{detailText.length} characters{detailText.length > DETAIL_DESCRIPTION_LIMIT ? ` · guideline ${DETAIL_DESCRIPTION_LIMIT}` : ""}</span>}
+              </Row>
+            </dl>
+            <div>
+              <h3 className="mb-2 text-sm font-semibold">Long description{marked(`longDescription.${language}`)}</h3>
+              {longHtml
+                ? <div className="space-y-2 rounded-lg border bg-card p-4 text-sm [&_li]:ml-5 [&_li]:list-disc [&_ul]:space-y-1" dangerouslySetInnerHTML={{ __html: longHtml }} />
+                : <p className="text-sm text-red-700 dark:text-red-300">Missing for this language.</p>}
+            </div>
+          </div>
+        )}
+      </div>
+    </dialog>
+  );
+}

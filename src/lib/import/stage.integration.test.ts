@@ -103,6 +103,44 @@ test("staging versions repeat requests per sprint, skips identical re-uploads, a
     assert.equal(await prisma.importRow.count(), before);
 
     await assert.rejects(stageImportFiles([], { ...options, profile: "NOPE" }), UnknownImportProfile);
+
+    // Review: a superseded version cannot be accepted, errors need an explicit acknowledgement, stale edits conflict.
+    const { setRowStatus, acceptCleanRows, RowBlocked, RowConflict } = await import("./review.server");
+    const oldRow = firstBatch![0];
+    await assert.rejects(setRowStatus(oldRow.id, { status: "ACCEPTED", expectedUpdatedAt: oldRow.updatedAt }), RowBlocked);
+    const rejectedOld = await setRowStatus(oldRow.id, { status: "REJECTED", expectedUpdatedAt: oldRow.updatedAt });
+    assert.equal(rejectedOld?.status, "REJECTED", "an older version can still be rejected");
+
+    const currentRow = (await getBatchRows(three.batchId))![0];
+    assert.equal(currentRow.previousStatus, "REJECTED", "the screen can tell what the previous version was");
+    await assert.rejects(setRowStatus(currentRow.id, { status: "ACCEPTED", expectedUpdatedAt: "2020-01-01T00:00:00.000Z" }), RowConflict);
+    if (currentRow.errorCount > 0) {
+      await assert.rejects(setRowStatus(currentRow.id, { status: "ACCEPTED", expectedUpdatedAt: currentRow.updatedAt }), RowBlocked);
+    }
+    const accepted = await setRowStatus(currentRow.id, { status: "ACCEPTED", expectedUpdatedAt: currentRow.updatedAt, acknowledgeErrors: true });
+    assert.equal(accepted?.status, "ACCEPTED");
+    await assert.rejects(setRowStatus(currentRow.id, { status: "REJECTED", expectedUpdatedAt: currentRow.updatedAt }), RowConflict, "the old timestamp is now stale");
+    assert.equal(await setRowStatus(999999, { status: "REJECTED", expectedUpdatedAt: currentRow.updatedAt }), null);
+
+    // Bulk accept takes only current, error-free, still-staged rows.
+    const mixedRows = (await getBatchRows(mixed.batchId))!;
+    const expected = mixedRows.filter((r) => r.status === "STAGED" && r.errorCount === 0 && r.current).length;
+    const bulk = await acceptCleanRows(mixed.batchId);
+    assert.equal(bulk.accepted, expected);
+    assert.equal(bulk.skippedSuperseded, mixedRows.filter((r) => r.status === "STAGED" && r.errorCount === 0 && !r.current).length);
+    const after = (await getBatchRows(mixed.batchId))!;
+    assert.ok(after.filter((r) => !r.current).every((r) => r.status === "STAGED"), "superseded rows are left alone");
+    assert.equal((await acceptCleanRows(mixed.batchId)).accepted, 0, "running it again changes nothing");
+
+    // A new version of an accepted request is never swept up by the bulk action.
+    const revised = await xlsx({ sku: "111", launch: "Launch: November 23, 2026", productName: "Third revision" });
+    const resubmitted = await stageImportFiles([{ fileName: "111_v4.xlsx", folder: "All Markets", data: revised }], options);
+    const v4 = resubmitted.outcomes[0];
+    assert.ok(v4.status === "staged" && v4.version === 3);
+    const v4Row = (await getBatchRows(resubmitted.batchId))![0];
+    assert.equal(v4Row.previousStatus, "ACCEPTED");
+    assert.equal(v4Row.errorCount, 0, "the sample form has no errors, so only the changed-after-accepted rule can exclude it");
+    assert.deepEqual(await acceptCleanRows(resubmitted.batchId), { accepted: 0, skippedSuperseded: 0, skippedChanged: 1 });
   } finally {
     await prisma.$disconnect();
     if (previousUrl === undefined) delete process.env.DATABASE_URL;

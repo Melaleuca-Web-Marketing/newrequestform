@@ -1,0 +1,2 @@
+ALTER TABLE "ImportRow" ADD COLUMN "entityLabel" TEXT NOT NULL DEFAULT '';
+ALTER TABLE "ImportRow" ADD COLUMN "summaryJson" TEXT NOT NULL DEFAULT '{}';

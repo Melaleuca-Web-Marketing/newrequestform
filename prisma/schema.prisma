@@ -903,6 +903,10 @@ model ImportRow {
   entityType       String
   // Natural key within the entity type, e.g. the SKU number.
   entityKey        String
+  // Display name (e.g. the English product name) and a few key facts for list views, so the
+  // review table does not have to load each row's full parsed content.
+  entityLabel      String      @default("")
+  summaryJson      String      @default("{}")
   // "" means unassigned (kept non-null so the unique key below works on every database).
   sprintMonth      String      @default("")
   version          Int

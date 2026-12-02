@@ -13,6 +13,10 @@ export interface ParsedEntity<T = unknown> {
   /** Natural key within the entity type, e.g. the SKU number. */
   entityKey: string;
   markets: string[];
+  /** Display name for lists, e.g. the English product name. */
+  label: string;
+  /** A few key facts for list views (kept small; the full data lives in `data`). */
+  summary: Record<string, string | number | null>;
   /** ISO date; used to derive the sprint when the batch does not set one. */
   launchDate: string | null;
   data: T;
@@ -51,6 +55,13 @@ const euSkuForm: ImportProfile<EuSkuRequest> = {
     return {
       entityKey: parsed.sku,
       markets: parsed.markets,
+      label: parsed.productName.en ?? parsed.title,
+      // Preferred-customer savings per market: what the storefront shows.
+      summary: {
+        savingsUK: parsed.savingsByMarket.UK?.preferred ?? null,
+        savingsEU: parsed.savingsByMarket.EU?.preferred ?? null,
+        savingsPL: parsed.savingsByMarket.PL?.preferred ?? null,
+      },
       launchDate: parsed.launchDate,
       data: parsed,
       issues: [...parsed.issues, ...crossCheck(parsed, fileName, folder)],

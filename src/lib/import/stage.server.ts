@@ -138,6 +138,8 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
             storagePath: storagePaths.get(item.key),
             entityType: profile.entityType,
             entityKey: entity.entityKey,
+            entityLabel: entity.label,
+            summaryJson: JSON.stringify(entity.summary),
             sprintMonth,
             version,
             markets: entity.markets.join(","),
@@ -169,11 +171,18 @@ export interface ImportRowSummary {
   sourceFolder: string;
   entityType: string;
   entityKey: string;
+  /** Display name, e.g. the English product name. */
+  label: string;
+  /** Key facts for list views, e.g. savings per market. */
+  summary: Record<string, string | number | null>;
   sprintMonth: string;
   version: number;
   /** True when no higher version of this entity exists in the sprint. */
   current: boolean;
   status: string;
+  /** Status of the version before this one, so a change to an already-accepted request stands out. */
+  previousStatus: string | null;
+  updatedAt: string;
   markets: string[];
   launchDate: string | null;
   errorCount: number;
@@ -189,8 +198,8 @@ export async function getBatchRows(batchId: number): Promise<ImportRowSummary[] 
   const rows = await prisma.importRow.findMany({
     where: { batchId },
     select: {
-      id: true, batchId: true, sourceFile: true, sourceFolder: true, entityType: true, entityKey: true, sprintMonth: true, version: true,
-      status: true, markets: true, launchDate: true, errorCount: true, warningCount: true, issuesJson: true, changesJson: true, createdAt: true,
+      id: true, batchId: true, sourceFile: true, sourceFolder: true, entityType: true, entityKey: true, entityLabel: true, summaryJson: true, sprintMonth: true, version: true,
+      status: true, markets: true, launchDate: true, errorCount: true, warningCount: true, issuesJson: true, changesJson: true, createdAt: true, updatedAt: true,
     },
     orderBy: [{ entityKey: "asc" }, { version: "asc" }],
   });
@@ -202,12 +211,42 @@ export async function getBatchRows(batchId: number): Promise<ImportRowSummary[] 
     _max: { version: true },
   });
   const latest = new Map(newest.map((n) => [`${n.entityType}|${n.entityKey}|${n.sprintMonth}`, n._max.version]));
-  return rows.map(({ issuesJson, changesJson, createdAt, markets, ...row }) => ({
+  const later = rows.filter((r) => r.version > 1);
+  const earlier = later.length
+    ? await prisma.importRow.findMany({
+        where: { OR: later.map((r) => ({ entityType: r.entityType, entityKey: r.entityKey, sprintMonth: r.sprintMonth, version: r.version - 1 })) },
+        select: { entityType: true, entityKey: true, sprintMonth: true, version: true, status: true },
+      })
+    : [];
+  const previous = new Map(earlier.map((e) => [`${e.entityType}|${e.entityKey}|${e.sprintMonth}|${e.version}`, e.status]));
+  return rows.map(({ issuesJson, changesJson, createdAt, updatedAt, markets, entityLabel, summaryJson, ...row }) => ({
     ...row,
+    label: entityLabel,
+    summary: readJson<Record<string, string | number | null>>(summaryJson, {}),
     markets: markets ? markets.split(",") : [],
     issues: readJson<ParseIssue[]>(issuesJson, []),
     changes: readJson<string[]>(changesJson, []),
     current: latest.get(`${row.entityType}|${row.entityKey}|${row.sprintMonth}`) === row.version,
+    previousStatus: previous.get(`${row.entityType}|${row.entityKey}|${row.sprintMonth}|${row.version - 1}`) ?? null,
     createdAt: createdAt.toISOString(),
+    updatedAt: updatedAt.toISOString(),
   }));
 }
+
+export async function listBatches() {
+  const batches = await prisma.importBatch.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 50,
+    include: { rows: { select: { status: true, errorCount: true } } },
+  });
+  return batches.map(({ rows, createdAt, ...batch }) => ({
+    ...batch,
+    createdAt: createdAt.toISOString(),
+    rowCount: rows.length,
+    staged: rows.filter((r) => r.status === "STAGED").length,
+    accepted: rows.filter((r) => r.status === "ACCEPTED").length,
+    rejected: rows.filter((r) => r.status === "REJECTED").length,
+    withErrors: rows.filter((r) => r.errorCount > 0).length,
+  }));
+}
+export type ImportBatchSummary = Awaited<ReturnType<typeof listBatches>>[number];

@@ -45,11 +45,12 @@ export default function VipSheet({ items, disabled, onEdit, onCheckoff, onSave }
   return <div>
     <div className="border-b px-4 py-3 text-xs text-muted-foreground"><p>VIP specials are hidden SKUs. Work down each row as you add the SKU in the CMS: enter the SKU, paste each name and mini title, set the savings, add the VIP stamp and image, turn the Hidden toggle on, then confirm it is live. Click a step to record your initials.</p></div>
     <div className="max-h-[65vh] overflow-auto" role="region" aria-label="VIP SKU build checklist" tabIndex={0}>
-      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width }}>
+      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width, minWidth: "100%" }}>
         <colgroup>
           <col style={{ width: 110 }} /><col style={{ width: 330 }} /><col style={{ width: 150 }} /><col style={{ width: 220 }} /><col style={{ width: 120 }} />
           {shownLanguages.map((l) => <col key={l} style={{ width: 280 }} />)}{savings.map((s) => <col key={s.culture} style={{ width: 170 }} />)}
           <col style={{ width: 130 }} /><col style={{ width: 220 }} /><col style={{ width: 130 }} /><col style={{ width: 130 }} />
+          <col />
         </colgroup>
         <thead className="sticky top-0 z-30 bg-[#0f9fcb] text-white"><tr>
           <th className={`${th} sticky left-0 z-40 bg-[#0f9fcb]`}>SKU</th>
@@ -58,6 +59,7 @@ export default function VipSheet({ items, disabled, onEdit, onCheckoff, onSave }
           {shownLanguages.map((l) => <th key={l} className={th}>{COPY_LOCALES[l]} name &amp; mini title</th>)}
           {savings.map((s) => <th key={s.culture} className={th}>{s.label}</th>)}
           <th className={th}>Stamp</th><th className={th}>Image</th><th className={th}>{INCREMENTAL_STEPS.hidden}</th><th className={th}>Live</th>
+          <th aria-hidden className="bg-[#0f9fcb]" />
         </tr></thead>
         <tbody>{items.map((item, index) => {
           const progress = stepProgress(item);
@@ -95,6 +97,7 @@ export default function VipSheet({ items, disabled, onEdit, onCheckoff, onSave }
             <td className={`${td} text-left`}><div className="space-y-1"><div className="text-xs">{item.imageNote || "Not supplied"}</div>{step(item, "productImage", "Product image")}</div></td>
             <td className={td}>{step(item, "hidden", INCREMENTAL_STEPS.hidden)}</td>
             <td className={td}>{step(item, "liveSku", "Live")}</td>
+            <td aria-hidden className="border-b border-border" />
           </tr>;
         })}</tbody>
       </table>

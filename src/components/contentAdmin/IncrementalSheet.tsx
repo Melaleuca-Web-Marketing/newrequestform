@@ -39,14 +39,15 @@ export default function IncrementalSheet({ items, disabled, onEdit, onCheckoff, 
   return <div>
     <div className="border-b px-4 py-3 text-xs text-muted-foreground"><p>Work down each row as you add the SKU in the CMS: enter the SKU, paste each title, turn the Hidden toggle on, then confirm it shows in the cart. Click a step to record your initials. Use the copy button beside a title to paste it into the CMS.</p></div>
     <div className="max-h-[65vh] overflow-auto" role="region" aria-label="Incrementals build checklist" tabIndex={0}>
-      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: 110 + 330 + 150 + 220 + 120 + LANGUAGES.length * 260 + 130 + 130 }}>
-        <colgroup><col style={{ width: 110 }} /><col style={{ width: 330 }} /><col style={{ width: 150 }} /><col style={{ width: 220 }} /><col style={{ width: 120 }} />{LANGUAGES.map((l) => <col key={l} style={{ width: 260 }} />)}<col style={{ width: 130 }} /><col style={{ width: 130 }} /></colgroup>
+      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: 110 + 330 + 150 + 220 + 120 + LANGUAGES.length * 260 + 130 + 130, minWidth: "100%" }}>
+        <colgroup><col style={{ width: 110 }} /><col style={{ width: 330 }} /><col style={{ width: 150 }} /><col style={{ width: 220 }} /><col style={{ width: 120 }} />{LANGUAGES.map((l) => <col key={l} style={{ width: 260 }} />)}<col style={{ width: 130 }} /><col style={{ width: 130 }} /><col /></colgroup>
         <thead className="sticky top-0 z-30 bg-[#0f9fcb] text-white"><tr>
           <th className={`${th} sticky left-0 z-40 bg-[#0f9fcb]`}>SKU</th>
           <th className={`${th} sticky left-[110px] z-40 bg-[#0f9fcb] text-left shadow-[3px_0_0_0_#94a3b8]`}>Product Title</th>
           <th className={th}>Request</th><th className={th}>Notes</th><th className={th}>{INCREMENTAL_STEPS.incrementalSku}</th>
           {LANGUAGES.map((l) => <th key={l} className={th}>{COPY_LOCALES[l]} title</th>)}
           <th className={th}>{INCREMENTAL_STEPS.hidden}</th><th className={th}>Live in cart</th>
+          <th aria-hidden className="bg-[#0f9fcb]" />
         </tr></thead>
         <tbody>{items.map((item, index) => {
           const off = item.cancelled;
@@ -71,6 +72,7 @@ export default function IncrementalSheet({ items, disabled, onEdit, onCheckoff, 
             </td>)}
             <td className={td}>{off ? none("Cancelled for this month") : step(item, "hidden", INCREMENTAL_STEPS.hidden)}</td>
             <td className={td}>{off ? none("Cancelled for this month") : step(item, "liveSku", "Live in cart")}</td>
+            <td aria-hidden className="border-b border-border" />
           </tr>;
         })}</tbody>
       </table>

@@ -163,7 +163,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   }
 
   const working = busy !== null || batchRunning;
-  return <main className="mx-auto max-w-[1900px] space-y-4 p-4 md:px-8 md:py-6">
+  return <main className="w-full space-y-4 p-4 md:px-6 md:py-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-semibold tracking-tight">Content Admin</h1>
       <div className="flex flex-wrap gap-2">

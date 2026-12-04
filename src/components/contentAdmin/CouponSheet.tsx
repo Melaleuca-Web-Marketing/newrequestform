@@ -42,11 +42,12 @@ export default function CouponSheet({ items, disabled, onEdit, onCheckoff, onSav
   return <div>
     <div className="border-b px-4 py-3 text-xs text-muted-foreground"><p>Coupons are hidden SKUs. Work down each row as you add the SKU in the CMS: enter the SKU, paste each title, set the Pack Savings, put the coupon code in the Tips &amp; Tricks field, turn the Hidden toggle on, then confirm it is live. Click a step to record your initials.</p></div>
     <div className="max-h-[65vh] overflow-auto" role="region" aria-label="Coupon build checklist" tabIndex={0}>
-      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width }}>
+      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width, minWidth: "100%" }}>
         <colgroup>
           <col style={{ width: 110 }} /><col style={{ width: 330 }} /><col style={{ width: 150 }} /><col style={{ width: 220 }} /><col style={{ width: 120 }} />
           {languages.map((l) => <col key={l} style={{ width: 260 }} />)}{savingsColumns.map((s) => <col key={s.culture} style={{ width: 150 }} />)}
           <col style={{ width: 220 }} /><col style={{ width: 130 }} /><col style={{ width: 130 }} />
+          <col />
         </colgroup>
         <thead className="sticky top-0 z-30 bg-[#0f9fcb] text-white"><tr>
           <th className={`${th} sticky left-0 z-40 bg-[#0f9fcb]`}>SKU</th>
@@ -56,6 +57,7 @@ export default function CouponSheet({ items, disabled, onEdit, onCheckoff, onSav
           {savingsColumns.map((s) => <th key={s.culture} className={th}>{s.label}</th>)}
           <th className={th}>{COUPON_STEPS.couponCode}<span className="block text-xs font-normal opacity-80">CMS: Tips &amp; Tricks</span></th>
           <th className={th}>{INCREMENTAL_STEPS.hidden}</th><th className={th}>Live</th>
+          <th aria-hidden className="bg-[#0f9fcb]" />
         </tr></thead>
         <tbody>{items.map((item, index) => {
           const off = item.cancelled;
@@ -95,6 +97,7 @@ export default function CouponSheet({ items, disabled, onEdit, onCheckoff, onSav
             </div>}</td>
             <td className={td}>{off ? none("Cancelled") : step(item, "hidden", INCREMENTAL_STEPS.hidden)}</td>
             <td className={td}>{off ? none("Cancelled") : step(item, "liveSku", "Live")}</td>
+            <td aria-hidden className="border-b border-border" />
           </tr>;
         })}</tbody>
       </table>

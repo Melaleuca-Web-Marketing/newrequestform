@@ -174,8 +174,8 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
       <span className="ml-auto">Closed sections show how many of their steps are done.</span>
     </div>
     <div className="max-h-[70vh] overflow-auto" role="region" aria-label="SKU build spreadsheet" tabIndex={0}>
-      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: left + widths.reduce((total, w) => total + w, 0) }}>
-        <colgroup><col style={{ width: 110 }} /><col style={{ width: 300 }} />{widths.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
+      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: left + widths.reduce((total, w) => total + w, 0), minWidth: "100%" }}>
+        <colgroup><col style={{ width: 110 }} /><col style={{ width: 300 }} />{widths.map((w, i) => <col key={i} style={{ width: w }} />)}<col /></colgroup>
         <thead className="bg-[#0f9fcb] text-white">
           <tr className="h-11">
             <th rowSpan={2} className={`${th} sticky left-0 top-0 z-40 bg-[#0f9fcb]`}>Open Stock SKU</th>
@@ -183,6 +183,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
             {shown.map((g) => <th key={g.id} colSpan={isOpen(g) ? g.columns.length : 1} rowSpan={isOpen(g) ? 1 : 2} className={`${th} sticky top-0 z-30 bg-[#0f9fcb] text-left`}>
               <button type="button" aria-expanded={isOpen(g)} onClick={() => toggle(g)} className="inline-flex items-center gap-1 font-semibold hover:underline">{isOpen(g) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{g.label}</button>
             </th>)}
+            <th rowSpan={2} aria-hidden className="sticky top-0 z-30 bg-[#0f9fcb]" />
           </tr>
           <tr>{shown.filter(isOpen).flatMap((g) => g.columns.map((c) => <th key={c.id} className={`${th} sticky top-11 z-30 bg-[#0f9fcb]`}>{c.label}</th>))}</tr>
         </thead>
@@ -200,6 +201,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
             {shown.map((g) => isOpen(g)
               ? g.columns.map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)
               : <td key={g.id} className={td}>{g.steps.length ? <Progress done={stepProgress(item, g.steps).done} total={stepProgress(item, g.steps).total} /> : g.summary?.(item) ?? muted("—")}</td>)}
+            <td aria-hidden className="border-b border-border" />
           </tr>;
         })}</tbody>
       </table>

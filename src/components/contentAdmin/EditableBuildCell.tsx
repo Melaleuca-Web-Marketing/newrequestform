@@ -53,6 +53,6 @@ export default function EditableBuildCell({ item, label, fields, children, disab
     </label>)}</fieldset>
     {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
     <div className="flex flex-wrap gap-1"><Button type="submit" size="sm" className="h-7 px-2 text-xs" disabled={disabled || saving}>{saving ? "Saving…" : "Save"}</Button><Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={saving} onClick={() => setDraft(null)}>Cancel</Button></div>
-    <p className="text-[10px] text-muted-foreground">{fields.includes("notes") ? "Ctrl+Enter saves" : "Enter saves"} · Esc cancels</p>
+    <p className="text-xs text-muted-foreground">{fields.includes("notes") ? "Ctrl+Enter saves" : "Enter saves"} · Esc cancels</p>
   </form>;
 }

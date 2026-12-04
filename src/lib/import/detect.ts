@@ -14,10 +14,11 @@ export type { DocxStructure };
  * market, or the language, so the same template is recognised for US, Canada, Mexico or the EU.
  */
 
-export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
+export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "INCREMENTAL_MX_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
 export const FORMAT_LABEL: Record<FormatId, string> = {
   EU_SKU_XLSX: "EU SKU Request Form (Excel)",
   INCREMENTAL_US_CA_XLSX: "US/CA Incrementals programming request (Excel)",
+  INCREMENTAL_MX_XLSX: "MX Incrementals programming request (Excel)",
   SKU_WORD_PARAGRAPHS: "SKU Request Form (Word, paragraph style)",
   SKU_WORD_TABLE: "SKU Request Form (Word table)",
   SKU_JSON: "AI-extracted SKU request (JSON)",
@@ -53,6 +54,8 @@ export interface XlsxStructure {
   labels: string[];
   /** Header-like cells (columns C onwards) on the first sheet's first rows. */
   headerCells: string[];
+  /** Column B text of the first sheet: the language each row is for in the Incrementals workbooks. Optional so older callers still work. */
+  columnB?: string[];
 }
 
 type Signal = { label: string; weight: number; test: () => boolean };
@@ -98,6 +101,18 @@ function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): R
       { label: 'header "Configurable/FSKU(S)"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^configurable\/fsku/i.test(c.trim()))) },
       { label: 'header "Disqualifying SKU(s)"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^disqualifying sku/i.test(c.trim()))) },
       { label: 'column A "SKU:" rows', weight: 1, test: () => has(labels, /sku\s*:\s*$/) },
+      { label: "culture codes (enUS, esUS, enCA, frCA) in column B", weight: 4, test: () => Boolean(xlsx?.columnB?.some((c) => /^(enus|esus|enca|frca)$/i.test(c.trim()))) },
+    ],
+    // The Mexico Incrementals request has the same columns but two rows per SKU: "US English" (the source text) and "MX Spanish".
+    INCREMENTAL_MX_XLSX: [
+      { label: 'header "Product Title"', weight: 2, test: () => Boolean(xlsx?.headerCells.some((c) => /^product title$/i.test(c.trim()))) },
+      { label: 'header "PC Savings"', weight: 2, test: () => Boolean(xlsx?.headerCells.some((c) => /^pc savings$/i.test(c.trim()))) },
+      { label: 'header "Compass Admin Programming"', weight: 2, test: () => Boolean(xlsx?.headerCells.some((c) => /^compass admin programming$/i.test(c.trim()))) },
+      { label: 'header "Configurable/FSKU(S)"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^configurable\/fsku/i.test(c.trim()))) },
+      { label: 'header "Disqualifying SKU(s)"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^disqualifying sku/i.test(c.trim()))) },
+      { label: 'column A "SKU:" rows', weight: 1, test: () => has(labels, /sku\s*:\s*$/) },
+      { label: '"MX Spanish" rows in column B', weight: 4, test: () => Boolean(xlsx?.columnB?.some((c) => /^mx spanish$/i.test(c.trim()))) },
+      { label: "a Mexico sheet name", weight: 1, test: () => Boolean(xlsx?.sheetNames.some((n) => /\bmx\b|mexico/i.test(n))) },
     ],
     // The original US/Canada Word form: labelled paragraphs ("Product Name:", "SKU Number:", ...).
     SKU_WORD_PARAGRAPHS: [
@@ -217,12 +232,14 @@ export async function detectFormat(data: Buffer | ArrayBuffer): Promise<Detectio
     };
     const labels: string[] = [];
     const headerCells: string[] = [];
+    const columnB: string[] = [];
     sheet?.eachRow((row, n) => {
       if (n > 120) return;
       labels.push(text(row.getCell(1)).trim());
+      columnB.push(text(row.getCell(2)).trim());
       if (n <= 40) row.eachCell({ includeEmpty: false }, (cell, col) => { if (col >= 3) headerCells.push(text(cell).trim()); });
     });
-    return detectFromStructure({ xlsx: { sheetNames: workbook.worksheets.map((s) => s.name), labels, headerCells } });
+    return detectFromStructure({ xlsx: { sheetNames: workbook.worksheets.map((s) => s.name), labels, headerCells, columnB } });
   }
   return { container: "unknown", format: "UNKNOWN", confidence: 0, ambiguous: false, evidence: [], markets: [], alternatives: [], reason: "This is a zip archive, not a Word or Excel file." };
 }

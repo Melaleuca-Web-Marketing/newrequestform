@@ -2,30 +2,41 @@ import type { Cell, Row, Workbook, Worksheet } from "exceljs";
 import type { ParseIssue } from "./skuModel";
 
 /**
- * US/Canada Incrementals: the promo SKUs the website offers in the cart before checkout. They are hidden SKUs (the product
- * detail page is switched off), so all that matters to the customer is the product title, which often states the savings.
- * The Incrementals programming request workbook lists each SKU as a block of four rows, one per culture (enUS, esUS, enCA,
- * frCA). A short description in the workbook is never shown, so it is not carried over. A block struck through in the
- * workbook means the incremental was cancelled for the month; it is kept and flagged so the cancellation stays visible.
+ * Incrementals: the promo SKUs the website offers in the cart before checkout. They are hidden SKUs (the product detail page
+ * is switched off), so all that matters to the customer is the product title, which often states the savings. The
+ * programming request workbook lists each SKU as a block of rows, one per language. A short description in the workbook is
+ * never shown, so it is not carried over. A block struck through in the workbook means the incremental was cancelled for the
+ * month; it is kept and flagged so the cancellation stays visible.
+ *
+ * Two layouts share the same columns. US/Canada has four rows per SKU (enUS, esUS, enCA, frCA). Mexico has two: "US English",
+ * which is the source text the Spanish was written from, and "MX Spanish", which is the title customers see. Mexico is its own
+ * entity type because the same SKU number is routinely requested in both files for the same sprint.
  */
 
 export const INCREMENTAL_ENTITY = "INCREMENTAL";
+export const INCREMENTAL_MX_ENTITY = "INCREMENTAL_MX";
+export const INCREMENTAL_ENTITIES = [INCREMENTAL_ENTITY, INCREMENTAL_MX_ENTITY];
+export const isIncrementalEntity = (entityType: string) => INCREMENTAL_ENTITIES.includes(entityType);
 export const INCREMENTAL_FORMAT_ID = "INCREMENTAL_US_CA_XLSX";
-export const INCREMENTAL_CULTURES = ["enUS", "esUS", "enCA", "frCA"] as const;
+export const INCREMENTAL_MX_FORMAT_ID = "INCREMENTAL_MX_XLSX";
+export const INCREMENTAL_CULTURES = ["enUS", "esUS", "enCA", "frCA", "esMX"] as const;
 export type IncrementalCulture = (typeof INCREMENTAL_CULTURES)[number];
-export type IncrementalMarket = "US" | "CA";
+export type IncrementalMarket = "US" | "CA" | "MX";
+export type IncrementalRegion = "NA" | "MX";
 
 export interface IncrementalRequest {
   schemaVersion: 1;
   sku: string;
   markets: IncrementalMarket[];
-  /** The customer-facing title per culture; empty when the workbook has none. */
+  /** The customer-facing title per culture; empty when the workbook has none. Requests saved before Mexico existed have no esMX entry. */
   titles: Record<IncrementalCulture, string>;
+  /** Mexico only: the English source title the Spanish one was written from. Not shown to customers. */
+  sourceTitle?: string;
   /** The programming text the workbook gives for each culture (usually the title again). */
   programming: Record<IncrementalCulture, string>;
-  /** The PC savings column, per market (US from the enUS row, CA from the enCA row). */
+  /** The PC savings column, per market (US from the enUS row, CA from the enCA row, MX from the MX Spanish row). */
   savings: Record<IncrementalMarket, number | null>;
-  /** The savings amount stated in each market's English title, when it states one. */
+  /** The savings amount stated in each market's title, when it states one. */
   titleSavings: Record<IncrementalMarket, number | null>;
   configurable: string;
   bom: string;
@@ -39,17 +50,26 @@ export interface IncrementalRequest {
   hidden: true;
 }
 
-const MARKET_CULTURES: Record<IncrementalMarket, IncrementalCulture[]> = { US: ["enUS", "esUS"], CA: ["enCA", "frCA"] };
-const MARKET_CULTURES_ORDER: IncrementalMarket[] = ["US", "CA"];
+export const MARKET_CULTURES: Record<IncrementalMarket, IncrementalCulture[]> = { US: ["enUS", "esUS"], CA: ["enCA", "frCA"], MX: ["esMX"] };
+const MARKET_ORDER: IncrementalMarket[] = ["US", "CA", "MX"];
 
-/** The cultures an Incremental is offered in: both languages of every market it has rows for. */
+/** The cultures an Incremental is offered in: every language of every market it has rows for. */
 export const offeredCultures = (request: Pick<IncrementalRequest, "markets">): IncrementalCulture[] =>
-  MARKET_CULTURES_ORDER.filter((m) => request.markets.includes(m)).flatMap((m) => MARKET_CULTURES[m]);
+  MARKET_ORDER.filter((m) => request.markets.includes(m)).flatMap((m) => MARKET_CULTURES[m]);
 
-const culture = (value: string): IncrementalCulture | null => {
-  const found = INCREMENTAL_CULTURES.find((c) => c.toLowerCase() === value.trim().toLowerCase());
-  return found ?? null;
-};
+/** A row of a block is a customer-facing culture, or Mexico's English source text. */
+type RowKey = IncrementalCulture | "source";
+
+/** What each layout calls its rows (column B). */
+function rowKey(label: string, region: IncrementalRegion): RowKey | null {
+  const text = label.trim().toLowerCase();
+  if (region === "MX") {
+    if (/^(us english|english|enus)$/.test(text)) return "source";
+    if (/^(mx spanish|spanish|esmx)$/.test(text)) return "esMX";
+    return null;
+  }
+  return (["enUS", "esUS", "enCA", "frCA"] as const).find((c) => c.toLowerCase() === text) ?? null;
+}
 
 function cellText(cell: Cell): string {
   const v = cell.value as unknown;
@@ -81,13 +101,20 @@ function amount(text: string): number | null {
   return Number.isFinite(n) ? round2(n) : null;
 }
 
-/** The savings a title states: "Save $20.00 on ...". A range ("Save $9.50 - $15.00") or a buy-one-get-one has no single amount. */
+/**
+ * The savings a title states: "Save $20.00 on ..." or, in Spanish, "Ahorre $300 ...". Thousands separators are read ("$1,200").
+ * A range ("Save $9.50 - $15.00") or a buy-one-get-one has no single amount.
+ */
 export function titleSavingsAmount(title: string): number | null {
-  const match = title.match(/\bsave\s+\$\s*(\d+(?:\.\d+)?)(?![\d.])(?!\s*(?:-|–|to)\s*\$)/i);
-  return match ? round2(Number(match[1])) : null;
+  const match = title.match(/\b(?:save|ahorre)\s+\$\s*(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![\d.,])(?!\s*(?:-|–|to|a|y)\s*\$)/i);
+  return match ? round2(Number(`${match[1].replace(/,/g, "")}${match[2] ?? ""}`)) : null;
 }
 
-const splitSkus = (text: string) => text.split(/[,;\s]+/).filter((s) => /^[A-Za-z]?\d+$/.test(s));
+/**
+ * SKU numbers out of a cell such as "5546, 6904, 1213" or "4304 x 2" (a quantity after "x" is not a SKU). Words and notes
+ * ("2pk", "Or", "bubble") are skipped.
+ */
+const splitSkus = (text: string) => text.replace(/\s+x\s*\d+\b/gi, "").split(/[,;\s]+/).filter((s) => /^[A-Za-z]?\d+$/.test(s));
 const noneLike = (text: string) => /^(none|no|n\/a|na|-)?$/i.test(text.trim());
 
 /** Header rows repeat before every block ("SKU:" in column A over "Product Title" in column C). */
@@ -97,10 +124,10 @@ export interface ParsedIncrementals {
   requests: { request: IncrementalRequest; issues: ParseIssue[] }[];
 }
 
-export function parseIncrementalWorkbook(workbook: Workbook): ParsedIncrementals {
+export function parseIncrementalWorkbook(workbook: Workbook, region: IncrementalRegion = "NA"): ParsedIncrementals {
   const sheet: Worksheet | undefined = workbook.worksheets[0];
   if (!sheet) throw new Error("This workbook has no sheets.");
-  type Block = { sku: string; rows: { culture: IncrementalCulture; row: Row }[]; struck: boolean };
+  type Block = { sku: string; rows: { key: RowKey; row: Row }[]; struck: boolean };
   const blocks: Block[] = [];
   let current: Block | null = null;
   sheet.eachRow({ includeEmpty: false }, (row) => {
@@ -108,35 +135,46 @@ export function parseIncrementalWorkbook(workbook: Workbook): ParsedIncrementals
       current = null;
       return;
     }
-    const c = culture(cellText(row.getCell(2)));
-    if (!c) return;
+    const key = rowKey(cellText(row.getCell(2)), region);
+    if (!key) return;
     const sku = cellText(row.getCell(1));
-    // A SKU in column A opens a block; the culture rows under it belong to that SKU.
+    // A SKU in column A opens a block; the rows under it belong to that SKU.
     if (sku && !/sku/i.test(sku)) {
       current = { sku, rows: [], struck: false };
       blocks.push(current);
     }
     if (!current) return;
-    current.rows.push({ culture: c, row });
+    current.rows.push({ key, row });
     if ([1, 2, 3].some((col) => isStruck(row.getCell(col)))) current.struck = true;
   });
 
-  const requests = blocks.map((block) => {
-    const byCulture = new Map(block.rows.map((r) => [r.culture, r.row]));
-    const text = (c: IncrementalCulture, col: number) => (byCulture.has(c) ? cellText(byCulture.get(c)!.getCell(col)) : "");
+  // The sheets end with a spare template block whose SKU lookup finds nothing (SKU 0, every cell an error); it is not a request.
+  const requests = blocks.filter((block) => !/^0+(\.0+)?$/.test(block.sku)).map((block) => {
+    const byKey = new Map(block.rows.map((r) => [r.key, r.row]));
+    const text = (k: RowKey, col: number) => (byKey.has(k) ? cellText(byKey.get(k)!.getCell(col)) : "");
+    const order: RowKey[] = region === "MX" ? ["esMX", "source"] : ["enUS", "esUS", "enCA", "frCA"];
+    const first = (col: number) => order.map((k) => text(k, col)).find(Boolean) ?? "";
     const titles = Object.fromEntries(INCREMENTAL_CULTURES.map((c) => [c, text(c, 3)])) as Record<IncrementalCulture, string>;
     const programming = Object.fromEntries(INCREMENTAL_CULTURES.map((c) => [c, text(c, 12)])) as Record<IncrementalCulture, string>;
-    const first = (col: number) => INCREMENTAL_CULTURES.map((c) => text(c, col)).find(Boolean) ?? "";
     const qty = Number(first(8));
+    const markets: IncrementalMarket[] = region === "MX"
+      // Any row at all means the SKU is requested for Mexico; a missing Spanish title is flagged by validation.
+      ? (block.rows.length ? ["MX"] : [])
+      // A market with no rows at all is not offered there (a US-only incremental); a half-filled market is flagged by validation.
+      : MARKET_ORDER.filter((m) => m !== "MX" && MARKET_CULTURES[m].some((c) => byKey.has(c)));
     const request: IncrementalRequest = {
       schemaVersion: 1,
       sku: block.sku.replace(/\.0+$/, ""),
-      // A market with no rows at all is not offered there (a US-only incremental); a half-filled market is flagged by validation.
-      markets: MARKET_CULTURES_ORDER.filter((m) => MARKET_CULTURES[m].some((c) => byCulture.has(c))),
+      markets,
       titles,
+      ...(region === "MX" ? { sourceTitle: text("source", 3) } : {}),
       programming,
-      savings: { US: amount(text("enUS", 5)), CA: amount(text("enCA", 5)) },
-      titleSavings: { US: titleSavingsAmount(titles.enUS), CA: titleSavingsAmount(titles.enCA) },
+      savings: { US: amount(text("enUS", 5)), CA: amount(text("enCA", 5)), MX: region === "MX" ? amount(first(5)) : null },
+      titleSavings: {
+        US: titleSavingsAmount(titles.enUS),
+        CA: titleSavingsAmount(titles.enCA),
+        MX: region === "MX" ? titleSavingsAmount(titles.esMX) ?? titleSavingsAmount(text("source", 3)) : null,
+      },
       configurable: first(6),
       bom: first(7),
       quantity: Number.isFinite(qty) && first(8) !== "" ? qty : null,
@@ -146,13 +184,18 @@ export function parseIncrementalWorkbook(workbook: Workbook): ParsedIncrementals
       cancelled: block.struck,
       hidden: true,
     };
-    return { request, issues: validateIncremental(request, block.rows.map((r) => r.culture)) };
+    return { request, issues: validateIncremental(request, block.rows.flatMap((r) => (r.key === "source" ? [] : [r.key]))) };
   });
-  if (!requests.length) throw new Error("No Incrementals were found. Each SKU should be a block of enUS, esUS, enCA and frCA rows.");
+  if (!requests.length) {
+    throw new Error(region === "MX"
+      ? "No Incrementals were found. Each SKU should be a block with a US English row and an MX Spanish row."
+      : "No Incrementals were found. Each SKU should be a block of enUS, esUS, enCA and frCA rows.");
+  }
   return { requests };
 }
 
 const issue = (severity: ParseIssue["severity"], field: string, message: string): ParseIssue => ({ severity, field, message });
+const MARKET_NAME: Record<IncrementalMarket, string> = { US: "US", CA: "Canadian", MX: "Mexican" };
 
 /** The rules every Incremental is held to. A cancelled one only needs to be identifiable. */
 export function validateIncremental(request: IncrementalRequest, presentCultures: IncrementalCulture[] = [...INCREMENTAL_CULTURES]): ParseIssue[] {
@@ -162,26 +205,32 @@ export function validateIncremental(request: IncrementalRequest, presentCultures
     issues.push(issue("info", "cancelled", "Cancelled for this month: struck through in the request workbook. Nothing to build."));
     return issues;
   }
-  if (request.markets.length === 1) issues.push(issue("info", "markets", `${request.markets[0]} only: the workbook has no ${request.markets[0] === "US" ? "Canadian" : "US"} rows for this SKU.`));
-  if (!request.markets.length) issues.push(issue("error", "markets", "No US or Canadian rows for this SKU."));
+  if (request.markets.length === 1 && request.markets[0] !== "MX") {
+    const missing = request.markets[0] === "US" ? "CA" : "US";
+    issues.push(issue("info", "markets", `${request.markets[0]} only: the workbook has no ${MARKET_NAME[missing]} rows for this SKU.`));
+  }
+  if (!request.markets.length) issues.push(issue("error", "markets", "No rows for this SKU."));
   for (const c of request.markets.flatMap((m) => MARKET_CULTURES[m])) {
-    if (!presentCultures.includes(c)) issues.push(issue("error", `title.${c}`, `No ${c} row for this SKU.`));
-    else if (!request.titles[c]) issues.push(issue("error", `title.${c}`, `No ${c} product title.`));
+    if (!presentCultures.includes(c)) issues.push(issue("error", `title.${c}`, `No ${c === "esMX" ? "MX Spanish" : c} row for this SKU.`));
+    else if (!request.titles[c]) issues.push(issue("error", `title.${c}`, `No ${c === "esMX" ? "MX Spanish" : c} product title.`));
   }
   // The title is what the customer reads: the amount it states should match the savings column for that market.
   for (const market of request.markets) {
-    const stated = request.titleSavings[market];
-    const column = request.savings[market];
+    const stated = request.titleSavings[market] ?? null;
+    const column = request.savings[market] ?? null;
     if (stated !== null && column !== null && Math.abs(stated - column) > 0.01) {
       issues.push(issue("warning", `savings.${market}`, `The ${market} title says $${stated.toFixed(2)} but the PC Savings column says $${column.toFixed(2)}.`));
     }
   }
-  const stateSavings = (c: IncrementalCulture) => /\d/.test(request.titles[c]);
-  if (request.titles.esUS && request.titles.enUS && stateSavings("enUS") !== stateSavings("esUS")) {
+  const stateSavings = (title: string | undefined) => /\d/.test(title ?? "");
+  if (request.titles.esUS && request.titles.enUS && stateSavings(request.titles.enUS) !== stateSavings(request.titles.esUS)) {
     issues.push(issue("warning", "title.esUS", "The English and Spanish titles do not both mention an amount; check the Spanish title matches."));
   }
-  if (request.titles.frCA && request.titles.enCA && stateSavings("enCA") !== stateSavings("frCA")) {
+  if (request.titles.frCA && request.titles.enCA && stateSavings(request.titles.enCA) !== stateSavings(request.titles.frCA)) {
     issues.push(issue("warning", "title.frCA", "The English and French Canadian titles do not both mention an amount; check the French title matches."));
+  }
+  if (request.titles.esMX && request.sourceTitle && stateSavings(request.sourceTitle) !== stateSavings(request.titles.esMX)) {
+    issues.push(issue("warning", "title.esMX", "The English source title and the Spanish title do not both mention an amount; check the Spanish title matches."));
   }
   if (request.titles.enUS && request.titles.enCA === request.titles.enUS && request.titleSavings.US !== null && request.savings.US !== request.savings.CA) {
     issues.push(issue("info", "title.enCA", "The Canadian title is the same as the US title but the savings differ between markets."));
@@ -189,11 +238,13 @@ export function validateIncremental(request: IncrementalRequest, presentCultures
   return issues;
 }
 
+/** What changed between two versions. Requests saved before Mexico existed lack its fields, so a missing value counts as empty. */
 export function describeIncrementalChanges(previous: IncrementalRequest, next: IncrementalRequest): string[] {
   const changes: string[] = [];
   if (previous.cancelled !== next.cancelled) changes.push(next.cancelled ? "cancelled" : "reinstated");
-  for (const c of INCREMENTAL_CULTURES) if (previous.titles[c] !== next.titles[c]) changes.push(`title.${c}`);
-  for (const m of ["US", "CA"] as const) if (previous.savings[m] !== next.savings[m]) changes.push(`savings.${m}`);
+  for (const c of INCREMENTAL_CULTURES) if ((previous.titles[c] ?? "") !== (next.titles[c] ?? "")) changes.push(`title.${c}`);
+  if ((previous.sourceTitle ?? "") !== (next.sourceTitle ?? "")) changes.push("sourceTitle");
+  for (const m of MARKET_ORDER) if ((previous.savings[m] ?? null) !== (next.savings[m] ?? null)) changes.push(`savings.${m}`);
   for (const key of ["configurable", "bom", "quantity"] as const) if (previous[key] !== next[key]) changes.push(key);
   for (const key of ["accessories", "imageSkus", "disqualifyingSkus"] as const) if (previous[key].join(",") !== next[key].join(",")) changes.push(key);
   return changes;

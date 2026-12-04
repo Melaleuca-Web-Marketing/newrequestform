@@ -89,21 +89,35 @@ export function incrementalRequiredSteps(item: Pick<ContentSku, "markets">) {
   return ["incrementalSku", ...item.markets.map((l) => `copy.${l}`), "hidden", "liveSku"];
 }
 
-export function isBuildComplete(item: ContentSku) {
-  if (item.kind === "incremental") {
-    // Incrementals arrive already translated and have no CMS family, categories or testing stages: the checklist is the build.
-    return Boolean(!item.cancelled && !item.tracking.blocker && item.validation && item.validation.errorCount === 0 &&
-      incrementalRequiredSteps(item).every((key) => item.checkoffs[key] && item.checkoffs[key].sourceUpdatedAt === item.sourceUpdatedAt));
-  }
+/** The checklist steps a row has to finish before it counts as built. */
+export function requiredSteps(item: ContentSku): string[] {
+  if (item.kind === "incremental") return incrementalRequiredSteps(item);
   const locales = new Set(item.markets);
   // Form SKUs always get US Spanish and CDN French copy; an imported request lists exactly the languages it has.
   if (item.origin === "form" && locales.has("enUS")) locales.add("esUS");
   if (item.origin === "form" && locales.has("enCA")) locales.add("frCA");
-  const required = [...Object.keys(BUILD_STEPS).filter((k) => k !== "liveSku"), ...[...locales].map((l) => `copy.${l}`), ...Object.keys(item.source.savings).map((l) => `savings.${l}`)];
-  const checked = required.every((key) => {
-    const check = item.checkoffs[key];
-    return check && check.sourceUpdatedAt === item.sourceUpdatedAt;
-  });
+  return [...Object.keys(BUILD_STEPS).filter((k) => k !== "liveSku"), ...[...locales].map((l) => `copy.${l}`), ...Object.keys(item.source.savings).map((l) => `savings.${l}`)];
+}
+
+/** Every step shown on the row's checklist: the required ones, plus the final Live SKU confirmation for a full SKU. */
+export const trackedSteps = (item: ContentSku): string[] => (item.kind === "incremental" ? requiredSteps(item) : [...requiredSteps(item), "liveSku"]);
+
+const isCurrent = (item: ContentSku, key: string) => Boolean(item.checkoffs[key] && item.checkoffs[key].sourceUpdatedAt === item.sourceUpdatedAt);
+
+/** How many of a row's steps are checked off and still current (a step whose source changed counts as not done). Pass `keys` for one group. */
+export function stepProgress(item: ContentSku, keys?: string[]): { done: number; total: number } {
+  const all = trackedSteps(item);
+  const relevant = keys ? all.filter((key) => keys.includes(key)) : all;
+  return { done: relevant.filter((key) => isCurrent(item, key)).length, total: relevant.length };
+}
+
+export function isBuildComplete(item: ContentSku) {
+  if (item.kind === "incremental") {
+    // Incrementals arrive already translated and have no CMS family, categories or testing stages: the checklist is the build.
+    return Boolean(!item.cancelled && !item.tracking.blocker && item.validation && item.validation.errorCount === 0 &&
+      requiredSteps(item).every((key) => isCurrent(item, key)));
+  }
+  const checked = requiredSteps(item).every((key) => isCurrent(item, key));
   return Boolean(checked && !hasSkuConflict(item) && !item.precheckStale && item.precheck?.status !== "INCOMPLETE" && item.build.issueStatus === "PASSED" && item.build.familyId && item.build.defaultCategory && item.build.categoryList && !categoryWarning(item.build) && !item.tracking.blocker && item.tracking.cmsStatus === "READY" &&
     ["RECEIVED", "NOT_REQUIRED"].includes(item.tracking.translationStatus) &&
     item.tracking.testingStatus === "PASSED" && item.validation && !item.validationStale &&

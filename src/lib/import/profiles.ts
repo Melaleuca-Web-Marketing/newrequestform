@@ -6,8 +6,11 @@ import { EU_FORMAT_ID, toSkuRequest } from "./euToSku";
 import {
   INCREMENTAL_ENTITY,
   INCREMENTAL_FORMAT_ID,
+  INCREMENTAL_MX_ENTITY,
+  INCREMENTAL_MX_FORMAT_ID,
   describeIncrementalChanges,
   parseIncrementalWorkbook,
+  type IncrementalRegion,
   type IncrementalRequest,
 } from "./incrementalRequest";
 import { analyzeSkuBatch, describeSkuChanges, provisionalKey, validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
@@ -173,31 +176,38 @@ function analyzeIncrementalBatch(entries: BatchEntry<IncrementalRequest>[]): Map
   return result;
 }
 
-const incrementalsUsCa: ImportProfile<IncrementalRequest> = {
-  id: INCREMENTAL_FORMAT_ID,
-  label: "US/CA Incrementals programming request (Excel)",
-  entityType: INCREMENTAL_ENTITY,
-  format: "INCREMENTAL_US_CA_XLSX",
-  kinds: ["xlsx"],
-  parse(source, { fileName }) {
-    if (source.kind !== "xlsx") throw new Error("The Incrementals programming request is an Excel workbook.");
-    // One entity per SKU, covering all four cultures.
-    return parseIncrementalWorkbook(source.workbook).requests.map(({ request, issues }) => ({
-      entityKey: request.sku,
-      markets: request.markets,
-      label: request.titles.enUS || request.titles.enCA || `SKU ${request.sku}`,
-      summary: { "savings.US": request.savings.US, "savings.CA": request.savings.CA, status: request.cancelled ? "Cancelled" : "Build" },
-      launchDate: monthFromFileName(fileName),
-      data: request,
-      issues,
-    }));
-  },
-  describeChanges: describeIncrementalChanges,
-  analyzeBatch: analyzeIncrementalBatch,
-};
+/** The Incrementals profiles differ only in the layout they read and the entity type they are tracked under. */
+function incrementalProfile(options: { id: string; label: string; entityType: string; format: FormatId; region: IncrementalRegion }): ImportProfile<IncrementalRequest> {
+  return {
+    id: options.id,
+    label: options.label,
+    entityType: options.entityType,
+    format: options.format,
+    kinds: ["xlsx"],
+    parse(source, { fileName }) {
+      if (source.kind !== "xlsx") throw new Error("The Incrementals programming request is an Excel workbook.");
+      // One entity per SKU, covering every language it is offered in.
+      return parseIncrementalWorkbook(source.workbook, options.region).requests.map(({ request, issues }) => ({
+        entityKey: request.sku,
+        markets: request.markets,
+        // The English title is the one the team reads at a glance; for Mexico it is the source text the Spanish title was written from.
+        label: request.sourceTitle || request.titles.enUS || request.titles.enCA || request.titles.esMX || `SKU ${request.sku}`,
+        summary: Object.fromEntries([...request.markets.map((m) => [`savings.${m}`, request.savings[m] ?? null]), ["status", request.cancelled ? "Cancelled" : "Build"]]),
+        launchDate: monthFromFileName(fileName),
+        data: request,
+        issues,
+      }));
+    },
+    describeChanges: describeIncrementalChanges,
+    analyzeBatch: analyzeIncrementalBatch,
+  };
+}
+
+const incrementalsUsCa = incrementalProfile({ id: INCREMENTAL_FORMAT_ID, label: "US/CA Incrementals programming request (Excel)", entityType: INCREMENTAL_ENTITY, format: "INCREMENTAL_US_CA_XLSX", region: "NA" });
+const incrementalsMx = incrementalProfile({ id: INCREMENTAL_MX_FORMAT_ID, label: "MX Incrementals programming request (Excel)", entityType: INCREMENTAL_MX_ENTITY, format: "INCREMENTAL_MX_XLSX", region: "MX" });
 
 // Profiles differ in their data type; callers only see the erased interface.
-export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa] as unknown as ImportProfile[];
+export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa, incrementalsMx] as unknown as ImportProfile[];
 
 export function getImportProfile(id: string): ImportProfile | undefined {
   return IMPORT_PROFILES.find((profile) => profile.id === id);

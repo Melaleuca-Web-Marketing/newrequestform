@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isBuildComplete, TrackingInput, validationLabel, type ContentSku } from "./types";
+import { isBuildComplete, stepProgress, TrackingInput, validationLabel, type ContentSku } from "./types";
 import { BUILD_STEPS, BuildDetailsInput } from "./buildSheet";
 
 function ready(): ContentSku {
@@ -65,4 +65,14 @@ test("tracking input validates calendar months, workflow values, and safe links"
     { translationUrl: "file:///private" }, { testingStatus: "DONE" }, { version: -1 },
   ]) assert.equal(TrackingInput.safeParse({ ...form, ...changes }).success, false);
   assert.equal(TrackingInput.safeParse({ ...form, cmsUrl: "https://cms.example.com/record/123" }).success, true);
+});
+
+test("step progress counts only checkoffs that are still current, overall or for one group of steps", () => {
+  const item = ready();
+  const total = Object.keys(BUILD_STEPS).length + 2;
+  assert.deepEqual(stepProgress(item), { done: total, total });
+  assert.deepEqual(stepProgress(item, ["copy.enUS", "copy.esUS"]), { done: 2, total: 2 });
+  item.checkoffs["copy.enUS"] = { ...item.checkoffs["copy.enUS"], sourceUpdatedAt: "2026-11-01T00:00:00Z" };
+  assert.deepEqual(stepProgress(item, ["copy.enUS", "copy.esUS"]), { done: 1, total: 2 }, "a step whose source changed is not done");
+  assert.deepEqual(stepProgress(item, ["savings.enUS"]), { done: 0, total: 0 }, "steps the row does not have are not counted");
 });

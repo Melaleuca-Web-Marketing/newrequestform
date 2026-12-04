@@ -1,23 +1,41 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import EditableBuildCell, { type CellField } from "./EditableBuildCell";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import { COPY_LOCALES, categoryWarning, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
-import type { ContentSku, TrackingForm } from "@/lib/contentAdmin/types";
+import { stepProgress, TRANSLATION_STATES, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
 import { hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/lib/contentAdmin/precheck";
 import { PrecheckNotes } from "./SkuPrecheckResults";
 
+export type Region = "NA" | "EU" | "MX" | "ALL";
 type Props = {
-  items: ContentSku[]; disabled: boolean; onEdit: (key: string) => void;
+  items: ContentSku[]; disabled: boolean; region: Region; onEdit: (key: string) => void;
   onCheckoff: (item: ContentSku, action: CheckoffAction) => Promise<ContentSku | null>;
   onSave: (item: ContentSku, form: TrackingForm) => Promise<ContentSku | null>;
 };
-const th = "border-r border-cyan-500 px-3 py-4 text-center align-middle font-semibold whitespace-normal";
+const th = "border-r border-cyan-500 px-3 py-2.5 text-center align-middle font-semibold whitespace-normal";
 const td = "border-r border-b border-border px-3 py-3 align-top text-center";
 type Column = { id: string; label: string; width?: number; render: (item: ContentSku) => React.ReactNode };
+/** A run of related columns that can be collapsed to a single progress cell, so the sheet is not 4,800px of everything at once. */
+type Group = { id: string; label: string; columns: Column[]; steps: string[]; summary?: (item: ContentSku) => React.ReactNode; defaultOpen: boolean };
+const COLLAPSED_WIDTH = 130;
+const STORAGE_KEY = "contentAdmin.sheetSections";
+
+// Which sections an author left open is remembered in the browser. It is read as an external store so the first render
+// matches the server's (everything at its default) and the remembered layout applies right after.
+let remembered = "{}";
+const watchers = new Set<() => void>();
+const readSections = () => { try { return localStorage.getItem(STORAGE_KEY) ?? remembered; } catch { return remembered; } };
+const subscribeSections = (notify: () => void) => { watchers.add(notify); window.addEventListener("storage", notify); return () => { watchers.delete(notify); window.removeEventListener("storage", notify); }; };
+function writeSections(next: Record<string, boolean>) {
+  remembered = JSON.stringify(next);
+  try { localStorage.setItem(STORAGE_KEY, remembered); } catch { /* remembered for this visit only */ }
+  watchers.forEach((notify) => notify());
+}
 
 export function Step({ item, step, label, disabled, initials, onCheckoff }: {
   item: ContentSku; step: string; label: string; disabled: boolean; initials: string; onCheckoff: Props["onCheckoff"];
@@ -52,9 +70,20 @@ export function useAuthorInitials() {
   return (parts.length ? parts.map((p) => p[0]).join("") : profile.email.split("@")[0].slice(0, 2)).toUpperCase().slice(0, 16) || "CA";
 }
 
-export default function BuildSheet({ items, disabled, onEdit, onCheckoff, onSave }: Props) {
-  const [region, setRegion] = useState<"NA" | "EU" | "MX" | "ALL">("NA");
+/** "3/6" with a small bar; green once every step is done. */
+export function Progress({ done, total, className = "" }: { done: number; total: number; className?: string }) {
+  if (!total) return <span className="text-muted-foreground">—</span>;
+  const complete = done === total;
+  return <span className={`inline-flex items-center gap-2 text-xs tabular-nums ${complete ? "font-medium text-emerald-700 dark:text-emerald-300" : ""} ${className}`} title={`${done} of ${total} steps checked off`}>
+    <span className="h-1.5 w-12 overflow-hidden rounded-full bg-muted" aria-hidden><span className={`block h-full ${complete ? "bg-emerald-500" : "bg-primaryCol"}`} style={{ width: `${(done / total) * 100}%` }} /></span>{done}/{total}
+  </span>;
+}
+
+export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff, onSave }: Props) {
+  const stored = useSyncExternalStore(subscribeSections, readSections, () => "{}");
+  const open = useMemo<Record<string, boolean>>(() => { try { return JSON.parse(stored); } catch { return {}; } }, [stored]);
   const initials = useAuthorInitials();
+  const mixed = new Set(items.map((i) => i.origin)).size > 1;
   const step = (item: ContentSku, key: string, label: string) => <Step item={item} step={key} label={label} disabled={disabled} initials={initials} onCheckoff={onCheckoff} />;
   const cellFields: Record<string, CellField[]> = {
     "SKU validation issue": ["issueStatus"], "issue type": ["issueTypes"], "ADO user story": ["adoStory"], notes: ["notes"],
@@ -65,47 +94,114 @@ export default function BuildSheet({ items, disabled, onEdit, onCheckoff, onSave
   const editValue = (item: ContentSku, value: React.ReactNode, label: string) => <EditableBuildCell item={item} label={label} fields={cellFields[label]} disabled={disabled} onSave={onSave}>{value}</EditableBuildCell>;
   const copy = (locale: keyof typeof COPY_LOCALES): Column => ({ id: `copy.${locale}`, label: COPY_LOCALES[locale], render: (i) => i.origin === "import" && !i.markets.includes(locale) ? <span className="text-xs text-muted-foreground" title="This request has no copy in this language">—</span> : step(i, `copy.${locale}`, COPY_LOCALES[locale]) });
   const saving = (locales: string[], label: string, currency: string): Column => ({ id: `savings.${locales.join(".")}`, label, width: locales.length > 1 ? 210 : 140, render: (i) => { const shown = i.origin === "import" ? locales.filter((l) => Object.hasOwn(i.source.savings, l)) : locales; if (!shown.length) return <span className="text-xs text-muted-foreground" title="This request has no savings here">—</span>; return <div className="space-y-1">{shown.map((locale) => <div key={locale} className="flex flex-wrap items-center justify-between gap-1"><span className="whitespace-nowrap text-xs tabular-nums">{locales.length > 1 ? `${locale}: ` : ""}{Object.hasOwn(i.source.savings, locale) ? `${currency} ${i.source.savings[locale]}` : "Not supplied"}</span>{step(i, `savings.${locale}`, `${locale} savings`)}</div>)}</div>; } });
-  const columns: Column[] = [
-    { id: "issue", label: "Issue: Y/N", render: (i) => editValue(i, <span className={hasSkuConflict(i) ? "font-semibold text-red-700 dark:text-red-300" : ""}>{skuIssueLabel(i)}</span>, "SKU validation issue") },
-    { id: "issueType", label: "Issue Type", width: 180, render: (i) => editValue(i, <div>{skuIssueTypes(i).join(", ") || (i.build.issueStatus === "PASSED" ? "Test Passed · manual" : "")}<p className="mt-1 text-xs text-muted-foreground">{precheckLabel(i)}</p></div>, "issue type") },
-    { id: "request", label: "Request #", width: 150, render: (i) => <>{editValue(i, i.build.adoStory || i.source.adoStory || "ADO story not supplied", "ADO user story")}{i.origin === "import" ? <Link className="text-[11px] text-primaryCol underline" href={`/content-admin/imports?row=${i.importInfo?.rowId}`}>Imported request v{i.importInfo?.version}</Link> : <Link className="text-[11px] text-primaryCol underline" href={`/workRequest/${i.requestId}`}>App request #{i.requestId}</Link>}</> },
-    { id: "notes", label: "Notes", width: 300, render: (i) => editValue(i, <div>{i.tracking.notes}<PrecheckNotes item={i} /></div>, "notes") },
-  ];
-  if (region === "NA" || region === "ALL") columns.push(copy("enUS"), copy("esUS"), saving(["enUS"], "US Savings", "USD"), copy("enCA"), copy("frCA"), saving(["enCA"], "CDN Savings", "CAD"));
-  if (region === "MX" || region === "ALL") columns.push(copy("esMX"), saving(["esMX"], "MX Savings", "MXN"));
-  if (region === "EU" || region === "ALL") columns.push(copy("enGB"), saving(["enGB"], "UK Savings", "GBP"), copy("enIE"), copy("nlNL"), copy("deDE"), copy("ltLT"), saving(["enIE", "nlNL", "deDE", "ltLT"], "IE / NL / DE / LT Savings", "EUR"), copy("plPL"), saving(["plPL"], "PL Savings", "PLN"));
   const simple = (id: string, label: string, value?: (item: ContentSku) => React.ReactNode, width?: number): Column => ({ id, label, width, render: (i) => <div className="space-y-1">{value && <div className="text-xs">{value(i)}</div>}{step(i, id, label)}</div> });
   const stampLabel = (raw: string) => ({ LIMITED_TIME: "LTO", NEW: "New", BLACK_WEEK: "Black Week", NONE: "None" }[raw] ?? raw.replace(/_/g, " ")) || "No stamp requested";
-  columns.push(
-    simple("stamp", "Stamp", (i) => stampLabel(i.source.stamp)),
-    simple("productImage", "Product Image"), simple("familyImage", "Family Image"),
-    { id: "familyId", label: "Family ID", render: (i) => editValue(i, i.build.familyId, "family ID") },
-    simple("facets", "Facets / Refiners"),
-    simple("configurable", "Configurable", (i) => editValue(i, i.build.configurable === "YES" ? i.build.fskus || "Yes · FSKUs pending" : i.build.configurable === "NO" ? "No" : "Unknown", "configurable options"), 180),
-    simple("defaultCategory", "Default Category", (i) => editValue(i, i.build.defaultCategory, "default category")),
-    simple("categoryList", "Category List", (i) => <>{editValue(i, i.build.categoryList, "category list")}{categoryWarning(i.build) && <span className="text-amber-800 dark:text-amber-300">Default missing</span>}</>, 190),
-    simple("sortOrder", "Sort Order", () => <span className="text-muted-foreground">LTO → New → Standard</span>, 155),
-    simple("longDescription", "Long Description", (i) => {
-      const pdp = i.build.descriptionMode === "PDP" || (i.build.descriptionMode === "REQUEST" && i.source.isPdpRequested);
-      return editValue(i, pdp ? `PDP${i.build.pdpStory || i.source.pdpStory ? ` · ${i.build.pdpStory || i.source.pdpStory}` : " · story pending"}` : "Text / HTML", "long description approach");
-    }, 210),
-    simple("ingredientLabel", "Ingredient Label"),
-    simple("liveSku", "Live SKU", (i) => i.checkoffs.liveSku?.status === "DONE" ? "Yes" : i.checkoffs.liveSku?.status === "NA" ? "N/A" : "Not confirmed"),
-    { id: "translationJob", label: "Translation Request #", width: 230, render: (i) => editValue(i, i.build.translationJob, "translation request") },
-    ...([ ["translationSubmitted", "Translation Submission Date"], ["translationDeadline", "Translation Deadline"], ["translationReceived", "Translation Received"] ] as const).map(([key, label]): Column => ({ id: key, label, width: 160, render: (i) => editValue(i, i.build[key], label) })),
-    { id: "url", label: "URL / Sitecore Path", width: 320, render: (i) => editValue(i, i.build.urlPath, "Sitecore URL path") },
-  );
+  // An imported request has no API precheck or manual issue review yet, so those cells say nothing rather than "Not checked" on every row.
+  const unreviewed = (i: ContentSku) => i.origin === "import" && !i.precheck && i.build.issueStatus === "UNCHECKED";
+  const muted = (text: string) => <span className="text-muted-foreground">{text}</span>;
+
+  const copyColumns: Column[] = [];
+  const copySteps: string[] = [];
+  const add = (columns: Column[], ...keys: string[]) => { copyColumns.push(...columns); copySteps.push(...keys); };
+  if (region === "NA" || region === "ALL") add([copy("enUS"), copy("esUS"), saving(["enUS"], "US Savings", "USD"), copy("enCA"), copy("frCA"), saving(["enCA"], "CDN Savings", "CAD")], "copy.enUS", "copy.esUS", "savings.enUS", "copy.enCA", "copy.frCA", "savings.enCA");
+  if (region === "MX" || region === "ALL") add([copy("esMX"), saving(["esMX"], "MX Savings", "MXN")], "copy.esMX", "savings.esMX");
+  if (region === "EU" || region === "ALL") add([copy("enGB"), saving(["enGB"], "UK Savings", "GBP"), copy("enIE"), copy("nlNL"), copy("deDE"), copy("ltLT"), saving(["enIE", "nlNL", "deDE", "ltLT"], "IE / NL / DE / LT Savings", "EUR"), copy("plPL"), saving(["plPL"], "PL Savings", "PLN")], "copy.enGB", "savings.enGB", "copy.enIE", "copy.nlNL", "copy.deDE", "copy.ltLT", "savings.enIE", "savings.nlNL", "savings.deDE", "savings.ltLT", "copy.plPL", "savings.plPL");
+
+  const groups: Group[] = [
+    {
+      id: "review", label: "Review", defaultOpen: false, steps: [],
+      summary: (i) => hasSkuConflict(i) ? <span className="font-semibold text-red-700 dark:text-red-300">Issue</span> : unreviewed(i) ? muted("—") : <span className="text-xs">{skuIssueLabel(i)}</span>,
+      columns: [
+        { id: "issue", label: "Issue: Y/N", render: (i) => editValue(i, unreviewed(i) ? muted("—") : <span className={hasSkuConflict(i) ? "font-semibold text-red-700 dark:text-red-300" : ""}>{skuIssueLabel(i)}</span>, "SKU validation issue") },
+        { id: "issueType", label: "Issue Type", width: 180, render: (i) => editValue(i, <div>{skuIssueTypes(i).join(", ") || (i.build.issueStatus === "PASSED" ? "Test Passed · manual" : "")}{!unreviewed(i) && <p className="mt-1 text-xs text-muted-foreground">{precheckLabel(i)}</p>}</div>, "issue type") },
+        { id: "request", label: "Request #", width: 150, render: (i) => <>{editValue(i, i.build.adoStory || i.source.adoStory || (i.origin === "import" ? "" : muted("ADO story not supplied")), "ADO user story")}{i.origin === "import" ? <Link className="text-xs text-primaryCol underline" href={`/content-admin/imports?row=${i.importInfo?.rowId}`}>Imported request v{i.importInfo?.version}</Link> : <Link className="text-xs text-primaryCol underline" href={`/workRequest/${i.requestId}`}>App request #{i.requestId}</Link>}</> },
+        { id: "notes", label: "Notes", width: 300, render: (i) => editValue(i, <div>{i.tracking.notes}<PrecheckNotes item={i} /></div>, "notes") },
+      ],
+    },
+    { id: "copy", label: "Copy & savings", defaultOpen: true, steps: copySteps, columns: copyColumns },
+    {
+      id: "setup", label: "Setup", defaultOpen: false, steps: ["stamp", "facets", "configurable", "defaultCategory", "categoryList", "sortOrder"],
+      columns: [
+        simple("stamp", "Stamp", (i) => stampLabel(i.source.stamp)),
+        { id: "familyId", label: "Family ID", render: (i) => editValue(i, i.build.familyId, "family ID") },
+        simple("facets", "Facets / Refiners"),
+        simple("configurable", "Configurable", (i) => editValue(i, i.build.configurable === "YES" ? i.build.fskus || "Yes · FSKUs pending" : i.build.configurable === "NO" ? "No" : "Unknown", "configurable options"), 180),
+        simple("defaultCategory", "Default Category", (i) => editValue(i, i.build.defaultCategory, "default category")),
+        simple("categoryList", "Category List", (i) => <>{editValue(i, i.build.categoryList, "category list")}{categoryWarning(i.build) && <span className="text-amber-800 dark:text-amber-300">Default missing</span>}</>, 190),
+        simple("sortOrder", "Sort Order", () => <span className="text-muted-foreground">LTO → New → Standard</span>, 155),
+      ],
+    },
+    {
+      id: "content", label: "Images & description", defaultOpen: false, steps: ["productImage", "familyImage", "longDescription", "ingredientLabel"],
+      columns: [
+        simple("productImage", "Product Image"), simple("familyImage", "Family Image"),
+        simple("longDescription", "Long Description", (i) => {
+          const pdp = i.build.descriptionMode === "PDP" || (i.build.descriptionMode === "REQUEST" && i.source.isPdpRequested);
+          return editValue(i, pdp ? `PDP${i.build.pdpStory || i.source.pdpStory ? ` · ${i.build.pdpStory || i.source.pdpStory}` : " · story pending"}` : "Text / HTML", "long description approach");
+        }, 210),
+        simple("ingredientLabel", "Ingredient Label"),
+      ],
+    },
+    {
+      id: "translation", label: "Translation", defaultOpen: false, steps: [],
+      summary: (i) => <span className="text-xs">{TRANSLATION_STATES[i.tracking.translationStatus]}</span>,
+      columns: [
+        { id: "translationJob", label: "Translation Request #", width: 230, render: (i) => editValue(i, i.build.translationJob, "translation request") },
+        ...([["translationSubmitted", "Translation Submission Date"], ["translationDeadline", "Translation Deadline"], ["translationReceived", "Translation Received"]] as const).map(([key, label]): Column => ({ id: key, label, width: 160, render: (i) => editValue(i, i.build[key], label) })),
+      ],
+    },
+    {
+      id: "finish", label: "Go live", defaultOpen: false, steps: ["liveSku"],
+      columns: [
+        simple("liveSku", "Live SKU", (i) => i.checkoffs.liveSku?.status === "DONE" ? "Yes" : i.checkoffs.liveSku?.status === "NA" ? "N/A" : "Not confirmed"),
+        { id: "url", label: "URL / Sitecore Path", width: 320, render: (i) => editValue(i, i.build.urlPath, "Sitecore URL path") },
+      ],
+    },
+  ];
+
+  const isOpen = (g: Group) => open[g.id] ?? g.defaultOpen;
+  const setSections = writeSections;
+  const toggle = (g: Group) => setSections({ ...open, [g.id]: !isOpen(g) });
+  const shown = groups.filter((g) => g.columns.length);
+  const widths = shown.flatMap((g) => (isOpen(g) ? g.columns.map((c) => c.width ?? 130) : [COLLAPSED_WIDTH]));
+  const left = 110 + 300;
+
   return <div>
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 text-xs text-muted-foreground"><p>Click a cell to edit, then Save or Cancel. Click Product Name for the full editor. Checkoffs record your initials and time; savings and stamps follow the request.</p><label className="flex items-center gap-2">Language columns<select aria-label="Build sheet language columns" className="rounded border bg-background px-2 py-1 text-foreground" value={region} onChange={(e) => setRegion(e.target.value as typeof region)}><option value="NA">US / Canada</option><option value="EU">Europe</option><option value="MX">Mexico</option><option value="ALL">All languages</option></select></label></div>
-    <div className="max-h-[65vh] overflow-auto" role="region" aria-label="SKU build spreadsheet" tabIndex={0}>
-      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: 440 + columns.reduce((total, c) => total + (c.width ?? 130), 0) }}>
-        <colgroup><col style={{ width: 110 }} /><col style={{ width: 330 }} />{columns.map((c) => <col key={c.id} style={{ width: c.width ?? 130 }} />)}</colgroup>
-        <thead className="sticky top-0 z-30 bg-[#0f9fcb] text-white"><tr><th className={`${th} sticky left-0 z-40 bg-[#0f9fcb]`}>Open Stock SKU</th><th className={`${th} sticky left-[110px] z-40 bg-[#0f9fcb] text-left shadow-[3px_0_0_0_#94a3b8]`}>Product Name</th>{columns.map((c) => <th key={c.id} className={th}>{c.label}</th>)}</tr></thead>
-        <tbody>{items.map((item, index) => <tr key={item.key} className={index % 2 ? "bg-muted/20" : "bg-card"}>
-          <td className={`${td} sticky left-0 z-20 bg-card font-semibold`}><span>{item.sku}</span></td>
-          <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}><button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>{item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}{item.importInfo?.aiExtracted && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">AI</span>}{item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}<p className="mt-2 text-[11px] text-muted-foreground">{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}{item.tracking.sprintOverride ? " (SKU override)" : " (inherited)"}{item.submissionStatus === "DRAFT" ? " · Request draft" : ""}</p></td>
-          {columns.map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)}
-        </tr>)}</tbody>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-2 text-xs text-muted-foreground">
+      <span>Sections</span>
+      <button type="button" className="hover:text-foreground hover:underline" onClick={() => setSections(Object.fromEntries(shown.map((g) => [g.id, true])))}>Expand all</button>
+      <button type="button" className="hover:text-foreground hover:underline" onClick={() => setSections(Object.fromEntries(shown.map((g) => [g.id, false])))}>Collapse all</button>
+      <span className="ml-auto">Closed sections show how many of their steps are done.</span>
+    </div>
+    <div className="max-h-[70vh] overflow-auto" role="region" aria-label="SKU build spreadsheet" tabIndex={0}>
+      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: left + widths.reduce((total, w) => total + w, 0) }}>
+        <colgroup><col style={{ width: 110 }} /><col style={{ width: 300 }} />{widths.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
+        <thead className="bg-[#0f9fcb] text-white">
+          <tr className="h-11">
+            <th rowSpan={2} className={`${th} sticky left-0 top-0 z-40 bg-[#0f9fcb]`}>Open Stock SKU</th>
+            <th rowSpan={2} className={`${th} sticky left-[110px] top-0 z-40 bg-[#0f9fcb] text-left shadow-[3px_0_0_0_#94a3b8]`}>Product Name</th>
+            {shown.map((g) => <th key={g.id} colSpan={isOpen(g) ? g.columns.length : 1} rowSpan={isOpen(g) ? 1 : 2} className={`${th} sticky top-0 z-30 bg-[#0f9fcb] text-left`}>
+              <button type="button" aria-expanded={isOpen(g)} onClick={() => toggle(g)} className="inline-flex items-center gap-1 font-semibold hover:underline">{isOpen(g) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{g.label}</button>
+            </th>)}
+          </tr>
+          <tr>{shown.filter(isOpen).flatMap((g) => g.columns.map((c) => <th key={c.id} className={`${th} sticky top-11 z-30 bg-[#0f9fcb]`}>{c.label}</th>))}</tr>
+        </thead>
+        <tbody>{items.map((item, index) => {
+          const progress = stepProgress(item);
+          return <tr key={item.key} className={index % 2 ? "bg-muted/20" : "bg-card"}>
+            <td className={`${td} sticky left-0 z-20 bg-card font-semibold`}><span>{item.sku}</span></td>
+            <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}>
+              <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
+              {mixed && item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}
+              {item.importInfo?.aiExtracted && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">AI</span>}
+              {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}{item.tracking.sprintOverride ? " (override)" : ""}{item.submissionStatus === "DRAFT" ? " · Draft" : ""}</span><Progress done={progress.done} total={progress.total} /></div>
+            </td>
+            {shown.map((g) => isOpen(g)
+              ? g.columns.map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)
+              : <td key={g.id} className={td}>{g.steps.length ? <Progress done={stepProgress(item, g.steps).done} total={stepProgress(item, g.steps).total} /> : g.summary?.(item) ?? muted("—")}</td>)}
+          </tr>;
+        })}</tbody>
       </table>
     </div>
   </div>;

@@ -4,7 +4,7 @@ import type { QaFinding, QaResult } from "@/lib/qa/types";
 import { richTextToPlainText } from "@/lib/richText";
 import type { ParseIssue, SkuRequest } from "@/lib/import/skuModel";
 import { applyCheckoff, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
-import { INCREMENTAL_ENTITY, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
+import { INCREMENTAL_ENTITIES, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import { incrementalFingerprints, savingsCultures, stepFingerprints } from "./stepFingerprints";
 import type { ContentSku, TrackingForm } from "./types";
 
@@ -14,7 +14,7 @@ import type { ContentSku, TrackingForm } from "./types";
  * request and sprint, so a revised file keeps it. A newer staged version is shown as pending until it is accepted.
  */
 
-export const IMPORT_ENTITIES = ["SKU", INCREMENTAL_ENTITY];
+export const IMPORT_ENTITIES = ["SKU", ...INCREMENTAL_ENTITIES];
 export class ImportTrackingConflict extends Error {}
 
 type Client = Pick<Prisma.TransactionClient, "importTracking">;
@@ -78,7 +78,7 @@ export function serializeImportItem(
   tracking: Tracking,
   pending: { version: number; changes: string[] } | null
 ): ContentSku {
-  const part = row.entityType === INCREMENTAL_ENTITY ? incrementalPart(row) : skuPart(row);
+  const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
   const fingerprints = part.fingerprints;
   // A step is current when the data behind it is unchanged since it was checked, even if the request was revised or
@@ -120,7 +120,8 @@ export function serializeImportItem(
     sku: part.sku,
     name: part.name,
     requestId: 0,
-    requestTitle: row.sourceFile,
+    // Older imports stored the whole path as the file name; the app only ever shows the file's own name.
+    requestTitle: row.sourceFile.split(/[\\/]/).pop() || row.sourceFile,
     requester: row.batch.uploadedBy || "Import",
     submissionStatus: "ACCEPTED",
     receivedAt: row.createdAt.toISOString(),
@@ -176,7 +177,7 @@ function skuPart(row: AcceptedRow): Part {
   };
 }
 
-const CULTURE_LABEL = { enUS: "US English", esUS: "US Spanish", enCA: "Canada English", frCA: "Canada French" } as const;
+const CULTURE_LABEL = { enUS: "US English", esUS: "US Spanish", enCA: "Canada English", frCA: "Canada French", esMX: "MX Spanish" } as const;
 
 function incrementalPart(row: AcceptedRow): Part {
   const request = JSON.parse(row.parsedJson) as IncrementalRequest;
@@ -186,10 +187,11 @@ function incrementalPart(row: AcceptedRow): Part {
     cancelled: request.cancelled,
     aiExtracted: false,
     sku: request.sku,
-    name: request.titles.enUS || request.titles.enCA || `SKU ${request.sku}`,
+    // The English title is the one the team reads at a glance; Mexico's is the source text its Spanish title was written from.
+    name: request.sourceTitle || request.titles.enUS || request.titles.enCA || request.titles.esMX || `SKU ${request.sku}`,
     goLiveDate: row.launchDate,
     markets: cultures,
-    titles: Object.fromEntries(cultures.map((c) => [c, request.titles[c]])),
+    titles: Object.fromEntries(cultures.map((c) => [c, request.titles[c] ?? ""])),
     // Savings are not a field on an Incremental; they are written into the title.
     source: { adoStory: "", adoUrl: "", stamp: "", savings: {}, isPdpRequested: false, pdpStory: "" },
     contentBundle: [
@@ -197,7 +199,8 @@ function incrementalPart(row: AcceptedRow): Part {
       `Request: ${row.sourceFile} (version ${row.version})`,
       "Hidden SKU: turn the CMS Hidden toggle on.",
       "",
-      ...cultures.map((c) => `${CULTURE_LABEL[c]} title: ${request.titles[c]}`),
+      ...cultures.map((c) => `${CULTURE_LABEL[c]} title: ${request.titles[c] ?? ""}`),
+      ...(request.sourceTitle ? ["", `English source title (not shown to customers): ${request.sourceTitle}`] : []),
     ].join("\n"),
     fingerprints: incrementalFingerprints(request),
   };
@@ -274,7 +277,7 @@ export async function saveImportTracking(trackingId: number, version: number, ch
 
 /** The data fingerprint of each step for a stored request, whichever kind it is. */
 const fingerprintsFor = (row: { entityType: string; parsedJson: string }) =>
-  row.entityType === INCREMENTAL_ENTITY ? incrementalFingerprints(JSON.parse(row.parsedJson) as IncrementalRequest) : stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest);
+  isIncrementalEntity(row.entityType) ? incrementalFingerprints(JSON.parse(row.parsedJson) as IncrementalRequest) : stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest);
 
 /** The request changed (re-accepted or replaced) after the person loaded the sheet. */
 export class ImportSourceChanged extends Error {}

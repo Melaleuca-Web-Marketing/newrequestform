@@ -19,3 +19,21 @@ export async function incrementalFile(blocks: Block[]): Promise<Buffer> {
   }
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
+
+export interface MxBlock { sku: string | number; english?: string; spanish?: string; savings?: number; struck?: boolean; image?: string; rows?: number }
+
+/** A synthetic Mexico Incrementals programming request: two rows per SKU, "US English" (the source text) and "MX Spanish". */
+export async function incrementalMxFile(blocks: MxBlock[]): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("Web MX");
+  for (const b of blocks) {
+    ws.addRow(HEADER);
+    const english = b.english ?? `Save $300 on Item ${b.sku}!`;
+    const spanish = b.spanish ?? `Ahorre $300 al comprar ${b.sku}`;
+    [["US English", english], ["MX Spanish", spanish]].slice(0, b.rows ?? 2).forEach(([label, title], i) => {
+      const row = ws.addRow([i === 0 ? b.sku : null, label, title, i === 0 ? "Never shown to customers" : null, b.savings ?? 300, "F100", "1 x F100(1, 2)", 1, i === 0 ? "None" : null, i === 0 ? b.image ?? "63029" : null, null, title, i === 0 ? " 63028, 63027" : null]);
+      if (b.struck) for (const col of [1, 2, 3]) row.getCell(col).font = { strike: true };
+    });
+  }
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}

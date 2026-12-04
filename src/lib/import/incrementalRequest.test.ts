@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { incrementalFile, type Block } from "./testIncrementalWorkbook";
+import { incrementalFile, incrementalMxFile, type Block, type MxBlock } from "./testIncrementalWorkbook";
 import { detectFormat } from "./detect";
 import { parseImportFile } from "./parseFile";
 import { monthFromFileName } from "./profiles";
-import { parseIncrementalWorkbook, titleSavingsAmount, type IncrementalRequest } from "./incrementalRequest";
+import { describeIncrementalChanges, parseIncrementalWorkbook, titleSavingsAmount, type IncrementalRequest } from "./incrementalRequest";
 
 const parse = async (blocks: Block[]) => {
   const wb = new ExcelJS.Workbook();
@@ -22,8 +22,8 @@ test("the workbook is recognised by its structure, not its name", async () => {
 test("each SKU becomes one request covering all four cultures, without the hidden short description", async () => {
   const [one, two] = await parse([{ sku: "100" }, { sku: "200", savings: [5, 6] }]);
   assert.equal(one.request.sku, "100");
-  assert.deepEqual(one.request.titles, { enUS: "Save $20.00 on Item 100!", esUS: "Ahorre $20.00 en 100", enCA: "Save $25.00 on Item 100!", frCA: "Économisez 25,00 $ sur 100" });
-  assert.deepEqual([one.request.savings, one.request.titleSavings], [{ US: 20, CA: 25 }, { US: 20, CA: 25 }]);
+  assert.deepEqual(one.request.titles, { enUS: "Save $20.00 on Item 100!", esUS: "Ahorre $20.00 en 100", enCA: "Save $25.00 on Item 100!", frCA: "Économisez 25,00 $ sur 100", esMX: "" });
+  assert.deepEqual([one.request.savings, one.request.titleSavings], [{ US: 20, CA: 25, MX: null }, { US: 20, CA: 25, MX: null }]);
   assert.deepEqual([one.request.imageSkus, one.request.disqualifyingSkus, one.request.accessories], [["63029"], ["63028", "63027"], []]);
   assert.equal(JSON.stringify(one.request).includes("Never shown"), false);
   assert.deepEqual(one.issues, []);
@@ -75,4 +75,81 @@ test("importing through the profile gives one entity per SKU and flags a SKU lis
   assert.equal(result.entities[1].summary.status, "Cancelled");
   const dup = result.profile.analyzeBatch(result.entities.map((entity) => ({ fileName: "a.xlsx", folder: "", entity: { ...entity, entityKey: "100", data: { ...(entity.data as IncrementalRequest), sku: "100" } } })));
   assert.deepEqual([...dup.keys()], [1]);
+});
+
+// ---- Mexico -------------------------------------------------------------------------------------------------------------
+
+const parseMx = async (blocks: MxBlock[]) => {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load((await incrementalMxFile(blocks)) as unknown as ArrayBuffer);
+  return parseIncrementalWorkbook(wb, "MX").requests;
+};
+
+test("the Mexico and US/Canada workbooks share their columns but are told apart by their rows", async () => {
+  const mx = await detectFormat(await incrementalMxFile([{ sku: "100" }]));
+  assert.equal(mx.format, "INCREMENTAL_MX_XLSX");
+  assert.equal(mx.ambiguous, false);
+  const na = await detectFormat(await incrementalFile([{ sku: "100" }]));
+  assert.equal(na.format, "INCREMENTAL_US_CA_XLSX");
+  assert.equal(na.ambiguous, false);
+});
+
+test("a Mexico SKU is its Spanish title plus the English source text, in pesos", async () => {
+  const [one] = await parseMx([{ sku: 44010, english: "Buy one Renew, get one for $40!", spanish: "Compre una loción Renew y llévese otra por solo $40", savings: 130, image: "6969, 3604" }]);
+  const r = one.request;
+  assert.equal(r.sku, "44010");
+  assert.deepEqual(r.markets, ["MX"]);
+  assert.equal(r.titles.esMX, "Compre una loción Renew y llévese otra por solo $40");
+  assert.equal(r.sourceTitle, "Buy one Renew, get one for $40!");
+  assert.deepEqual([r.savings.MX, r.titleSavings.MX], [130, null], "a buy-one-get-one states no savings, so there is nothing to compare");
+  assert.deepEqual(r.imageSkus, ["6969", "3604"]);
+  assert.equal(JSON.stringify(r).includes("Never shown"), false);
+  assert.deepEqual(one.issues, []);
+});
+
+test("Spanish and English savings titles are both read, and compared with the PC Savings column", async () => {
+  const [ok, bad] = await parseMx([{ sku: "1" }, { sku: "2", savings: 250 }]);
+  assert.equal(ok.request.titleSavings.MX, 300);
+  assert.deepEqual(ok.issues, []);
+  assert.deepEqual(bad.issues.map((i) => [i.severity, i.field]), [["warning", "savings.MX"]]);
+  assert.equal(titleSavingsAmount("Ahorre $1,200 en dos frascos"), 1200, "thousands separators are read");
+  assert.equal(titleSavingsAmount("Ahorre entre $189 y $300 en una crema"), null, "a Spanish range has no single amount");
+  assert.equal(titleSavingsAmount("Save $189 - $300 on a Sei Bella Cream"), null);
+});
+
+test("a Mexico SKU needs its Spanish title; a struck-through one is cancelled", async () => {
+  const [noSpanish, empty, cancelled] = await parseMx([{ sku: "1", rows: 1 }, { sku: "2", spanish: "" }, { sku: "3", struck: true }]);
+  assert.deepEqual(noSpanish.issues.map((i) => [i.severity, i.field]), [["error", "title.esMX"]]);
+  assert.deepEqual(empty.issues.map((i) => [i.severity, i.field]), [["error", "title.esMX"]]);
+  assert.equal(cancelled.request.cancelled, true);
+  assert.deepEqual(cancelled.issues.map((i) => [i.severity, i.field]), [["info", "cancelled"]]);
+});
+
+test("the spare template block at the end of the sheet (SKU 0) is not a request, and a quantity after x is not an image SKU", async () => {
+  const requests = await parseMx([{ sku: "1", image: "2855 x 2" }, { sku: 0 }]);
+  assert.deepEqual(requests.map((r) => r.request.sku), ["1"]);
+  assert.deepEqual(requests[0].request.imageSkus, ["2855"]);
+});
+
+test("Mexico imports as its own entity type so the same SKU in the US/Canada file is a different request", async () => {
+  const mx = await parseImportFile(await incrementalMxFile([{ sku: "100" }]), "MX January 2027 INC Programming Request.xlsx", "");
+  const na = await parseImportFile(await incrementalFile([{ sku: "100" }]), "NA January 2027 INC Programming Request.xlsx", "");
+  assert.ok(mx.ok && na.ok);
+  if (!mx.ok || !na.ok) return;
+  assert.deepEqual([mx.profile.entityType, na.profile.entityType], ["INCREMENTAL_MX", "INCREMENTAL"]);
+  assert.deepEqual([mx.entities[0].entityKey, na.entities[0].entityKey, mx.entities[0].launchDate], ["100", "100", "2027-01-01"]);
+  assert.equal(mx.entities[0].label, "Save $300 on Item 100!", "the English title is the label");
+  assert.deepEqual(mx.entities[0].summary, { "savings.MX": 300, status: "Build" });
+});
+
+test("requests saved before Mexico existed do not look changed when the same US/Canada file is imported again", async () => {
+  const [{ request }] = await parse([{ sku: "100" }]);
+  // What was stored then: no esMX title, no MX savings.
+  const old = JSON.parse(JSON.stringify(request)) as typeof request;
+  delete (old.titles as Partial<typeof old.titles>).esMX;
+  delete (old.programming as Partial<typeof old.programming>).esMX;
+  delete (old.savings as Partial<typeof old.savings>).MX;
+  delete (old.titleSavings as Partial<typeof old.titleSavings>).MX;
+  assert.deepEqual(describeIncrementalChanges(old, request), []);
+  assert.deepEqual(describeIncrementalChanges(request, { ...request, sourceTitle: "x" }), ["sourceTitle"]);
 });

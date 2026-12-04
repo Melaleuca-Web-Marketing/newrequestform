@@ -4,9 +4,9 @@ import Link from "next/link";
 import { Copy } from "lucide-react";
 import { toast } from "sonner";
 import EditableBuildCell from "./EditableBuildCell";
-import { Step, useAuthorInitials } from "./BuildSheet";
+import { Progress, Step, useAuthorInitials } from "./BuildSheet";
 import { COPY_LOCALES, INCREMENTAL_STEPS, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
-import type { ContentSku, TrackingForm } from "@/lib/contentAdmin/types";
+import { stepProgress, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
 
 type Props = {
   items: ContentSku[]; disabled: boolean; onEdit: (key: string) => void;
@@ -15,7 +15,7 @@ type Props = {
 };
 const th = "border-r border-cyan-500 px-3 py-4 text-center align-middle font-semibold whitespace-normal";
 const td = "border-r border-b border-border px-3 py-3 align-top text-center";
-const LANGUAGES = ["enUS", "esUS", "enCA", "frCA"] as const;
+const ALL_LANGUAGES = ["enUS", "esUS", "enCA", "frCA", "esMX"] as const;
 
 async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); toast.success("Title copied."); }
@@ -29,12 +29,18 @@ async function copyText(text: string) {
  */
 export default function IncrementalSheet({ items, disabled, onEdit, onCheckoff, onSave }: Props) {
   const initials = useAuthorInitials();
+  // Only the languages some row in view is offered in get a column, so a Mexico view is not four empty US/Canada columns.
+  const shown = ALL_LANGUAGES.filter((l) => items.some((i) => i.markets.includes(l)));
+  const LANGUAGES = shown.length ? shown : ALL_LANGUAGES.slice(0, 4);
+  const mexico = (i: ContentSku) => i.markets.includes("esMX");
+  // Market badges only help when the view holds both, since the same SKU number can be requested in both.
+  const mixed = items.some(mexico) && items.some((i) => !mexico(i));
   const step = (item: ContentSku, key: string, label: string) => <Step item={item} step={key} label={label} disabled={disabled} initials={initials} onCheckoff={onCheckoff} />;
   const none = (why: string) => <span className="text-xs text-muted-foreground" title={why}>—</span>;
   return <div>
     <div className="border-b px-4 py-3 text-xs text-muted-foreground"><p>Work down each row as you add the SKU in the CMS: enter the SKU, paste each title, turn the Hidden toggle on, then confirm it shows in the cart. Click a step to record your initials. Use the copy button beside a title to paste it into the CMS.</p></div>
     <div className="max-h-[65vh] overflow-auto" role="region" aria-label="Incrementals build checklist" tabIndex={0}>
-      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: 110 + 330 + 150 + 220 + 120 + 4 * 260 + 130 + 130 }}>
+      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: 110 + 330 + 150 + 220 + 120 + LANGUAGES.length * 260 + 130 + 130 }}>
         <colgroup><col style={{ width: 110 }} /><col style={{ width: 330 }} /><col style={{ width: 150 }} /><col style={{ width: 220 }} /><col style={{ width: 120 }} />{LANGUAGES.map((l) => <col key={l} style={{ width: 260 }} />)}<col style={{ width: 130 }} /><col style={{ width: 130 }} /></colgroup>
         <thead className="sticky top-0 z-30 bg-[#0f9fcb] text-white"><tr>
           <th className={`${th} sticky left-0 z-40 bg-[#0f9fcb]`}>SKU</th>
@@ -49,12 +55,13 @@ export default function IncrementalSheet({ items, disabled, onEdit, onCheckoff, 
             <td className={`${td} sticky left-0 z-20 bg-card font-semibold ${off ? "line-through" : ""}`}>{item.sku}</td>
             <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}>
               <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
-              {off && <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200">Cancelled</span>}
-              {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
-              {item.validation && item.validation.warningCount + item.validation.errorCount > 0 && !off && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200" title="See the request for details">{item.validation.errorCount + item.validation.warningCount} to check</span>}
-              <p className="mt-2 text-[11px] text-muted-foreground">{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}</p>
+              {mixed && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">{mexico(item) ? "MX" : "US/CA"}</span>}
+              {off && <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200">Cancelled</span>}
+              {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
+              {item.validation && item.validation.warningCount + item.validation.errorCount > 0 && !off && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200" title="See the request for details">{item.validation.errorCount + item.validation.warningCount} to check</span>}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}</span>{!off && <Progress done={stepProgress(item).done} total={stepProgress(item).total} />}</div>
             </td>
-            <td className={td}><Link className="text-[11px] text-primaryCol underline" href={`/content-admin/imports?row=${item.importInfo?.rowId}`}>Imported request v{item.importInfo?.version}</Link></td>
+            <td className={td}><Link className="text-xs text-primaryCol underline" href={`/content-admin/imports?row=${item.importInfo?.rowId}`}>Imported request v{item.importInfo?.version}</Link></td>
             <td className={`${td} text-left`}>{off ? none("Cancelled") : <EditableBuildCell item={item} label="notes" fields={["notes"]} disabled={disabled} onSave={onSave}>{item.tracking.notes}</EditableBuildCell>}</td>
             <td className={td}>{off ? none("Cancelled for this month") : step(item, "incrementalSku", INCREMENTAL_STEPS.incrementalSku)}</td>
             {LANGUAGES.map((l) => <td key={l} className={`${td} text-left`}>

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { incrementalFile } from "../import/testIncrementalWorkbook";
+import { incrementalFile, incrementalMxFile } from "../import/testIncrementalWorkbook";
 import { CheckoffInput, type CheckoffAction } from "./buildSheet";
 import { incrementalRequiredSteps, isBuildComplete } from "./types";
 
@@ -71,6 +71,30 @@ test("accepted Incrementals become build rows with their own checklist, cancelle
     all = await items();
     assert.equal(all["200"].cancelled, false);
     assert.equal(all["200"].id, cancelled.id, "same tracking row");
+
+    // Mexico: the same SKU number in the same sprint is a separate request with its own checklist, not a new version of the US/Canada one.
+    const mxFile = await incrementalMxFile([{ sku: "100", english: "Buy one Renew, get one for $40!", spanish: "Compre una loción Renew y llévese otra por solo $40", savings: 130 }]);
+    const mxRows = (await getBatchRows((await stageImportFiles([{ fileName: "MX Dec 2026 INC Programming Request.xlsx", data: mxFile }], options)).batchId))!;
+    assert.deepEqual(mxRows.map((r) => [r.entityType, r.version]), [["INCREMENTAL_MX", 1]], "version 1 of its own entity, not version 3 of the US/Canada SKU");
+    await accept(mxRows);
+    const sameSku = (await getImportBuildItems()).filter((i) => i.sku === "100");
+    assert.equal(sameSku.length, 2);
+    let mx = sameSku.find((i) => i.markets.includes("esMX"))!;
+    assert.deepEqual(sameSku.find((i) => !i.markets.includes("esMX"))!.markets, ["enUS", "esUS", "enCA", "frCA"], "the US/Canada row is untouched");
+    assert.deepEqual([mx.kind, mx.markets, mx.name, mx.titles], ["incremental", ["esMX"], "Buy one Renew, get one for $40!", { esMX: "Compre una loción Renew y llévese otra por solo $40" }]);
+    assert.match(mx.contentBundle, /MX Spanish title: Compre una loción/);
+    assert.match(mx.contentBundle, /English source title \(not shown to customers\): Buy one Renew/);
+    assert.deepEqual(incrementalRequiredSteps(mx), ["incrementalSku", "copy.esMX", "hidden", "liveSku"]);
+    for (const key of incrementalRequiredSteps(mx)) {
+      assert.equal(isBuildComplete(mx), false);
+      mx = (await recordImportCheckoff(mx.id, checkoff(mx, key), "tester@example.com"))!;
+    }
+    assert.equal(isBuildComplete(mx), true);
+    // Changing only the English source text is a tracked change but leaves the customer-facing step current.
+    await accept(await getBatchRows((await stageImportFiles([{ fileName: "MX Dec 2026 INC Programming Request.xlsx", data: await incrementalMxFile([{ sku: "100", english: "Buy one Renew lotion, get one for $40!", spanish: "Compre una loción Renew y llévese otra por solo $40", savings: 130 }]) }], options)).batchId).then((r) => r!));
+    mx = (await getImportBuildItems()).find((i) => i.sku === "100" && i.markets.includes("esMX"))!;
+    assert.equal(mx.importInfo?.version, 2);
+    assert.equal(isBuildComplete(mx), true, "the Spanish title the customer sees did not change");
   } finally {
     await prisma.$disconnect();
     if (previousUrl === undefined) delete process.env.DATABASE_URL;

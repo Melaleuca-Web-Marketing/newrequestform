@@ -3,26 +3,28 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowUpRight, CheckCircle2, ClipboardCopy, RefreshCw, Search, X } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, ClipboardCopy, HelpCircle, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import BuildSheet from "./BuildSheet";
+import BuildSheet, { Progress, type Region } from "./BuildSheet";
 import IncrementalSheet from "./IncrementalSheet";
 import SkuPrecheckResults from "./SkuPrecheckResults";
 import { hasSkuConflict, precheckLabel } from "@/lib/contentAdmin/precheck";
 import BuildDetailsFields from "./BuildDetailsFields";
 import RequestSprintControl from "./RequestSprintControl";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
+import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import type { CheckoffAction } from "@/lib/contentAdmin/buildSheet";
 import {
-  CMS_STATES, TRANSLATION_STATES, TESTING_STATES, isBuildComplete, validationLabel,
+  CMS_STATES, TRANSLATION_STATES, TESTING_STATES, isBuildComplete, stepProgress, validationLabel,
   type ContentSku, type TrackingForm,
 } from "@/lib/contentAdmin/types";
 
-const controlClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
+const controlClass = "h-9 rounded-md border border-input bg-background px-3 text-sm";
 const date = (value: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "Not supplied";
-type View = "all" | "validation" | "translation" | "testing" | "blocked" | "todo" | "cancelled";
+type View = "all" | "validation" | "translation" | "testing" | "blocked" | "todo" | "cancelled" | "done";
+type Scope = "all" | "mine" | "unassigned";
 type Kind = ContentSku["kind"];
 
 function Pill({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "neutral" | "green" | "amber" | "red" }) {
@@ -30,11 +32,33 @@ function Pill({ children, tone = "neutral" }: { children: React.ReactNode; tone?
   return <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${colors[tone]}`}>{children}</span>;
 }
 
+/** A small button that opens a panel under it, closed by Escape or by choosing something. */
+function Popover({ label, icon, children }: { label: string; icon?: React.ReactNode; children: (close: () => void) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return <div ref={box} className="relative">
+    <Button type="button" variant="outline" size="sm" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)}>{icon}{label}</Button>
+    {open && <div className="absolute right-0 z-50 mt-1 w-72 rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md">{children(() => setOpen(false))}</div>}
+  </div>;
+}
+
 export default function ContentDashboard({ initialItems }: { initialItems: ContentSku[] }) {
   const [items, setItems] = useState(initialItems);
   const [month, setMonth] = useState("");
   const [search, setSearch] = useState("");
   const [owner, setOwner] = useState("");
+  const [scope, setScope] = useState<Scope>("all");
+  const [market, setMarket] = useState<"all" | "na" | "mx">("all");
+  const [region, setRegion] = useState<Region>("NA");
+  const [sort, setSort] = useState<"golive" | "left">("golive");
   const [drafts, setDrafts] = useState(false);
   const [view, setView] = useState<View>("all");
   // Full SKUs and Incrementals have different checklists, so the sheet shows one kind at a time.
@@ -44,26 +68,51 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   const [busy, setBusy] = useState<string | null>(null);
   const [batchRunning, setBatchRunning] = useState(false);
   const [error, setError] = useState("");
+  const { profile } = useUserProfilePreferences();
+  const meName = profile.name.trim().toLowerCase();
+  const meLocal = profile.email.split("@")[0].toLowerCase();
+  // An author is a free-text name on the SKU ("Jeff"), so "mine" means it matches the person's name or email.
+  const isMine = (author: string) => {
+    const x = author.trim().toLowerCase();
+    return x.length > 1 && (x === meLocal || meName.includes(x) || (meLocal.length > 1 && x.includes(meLocal)));
+  };
   const selectedItem = items.find((i) => i.key === selected);
   const owners = [...new Set(items.map((i) => i.tracking.owner).filter(Boolean))].sort();
   const scoped = items.filter((item) =>
     (drafts || item.submissionStatus !== "DRAFT") &&
     (!month || (month === "unassigned" ? !item.sprintMonth : item.sprintMonth === month)) &&
     (!owner || (owner === "unassigned" ? !item.tracking.owner : item.tracking.owner === owner)) &&
+    (scope === "all" || (scope === "mine" ? isMine(item.tracking.owner) : !item.tracking.owner)) &&
+    // Mexico's Incrementals sit beside US/Canada's; the market filter only applies to them (a Mexico row is the one offered in esMX).
+    (item.kind !== "incremental" || market === "all" || (market === "mx") === item.markets.includes("esMX")) &&
     `${item.sku} ${item.name} ${item.requestTitle} ${item.requestId} ${item.requester}`.toLowerCase().includes(search.toLowerCase()));
   const base = scoped.filter((item) => item.kind === kind);
   const incrementals = kind === "incremental";
+  const isBlocked = (i: ContentSku) => Boolean(hasSkuConflict(i) || i.tracking.blocker || i.tracking.testingStatus === "FAILED");
+  const left = (i: ContentSku) => { const p = stepProgress(i); return p.total - p.done; };
   const filtered = base.filter((item) => {
     if (view === "todo") return !item.cancelled && !isBuildComplete(item);
     if (view === "cancelled") return item.cancelled;
-    if (view === "blocked") return Boolean(hasSkuConflict(item) || item.tracking.blocker || item.tracking.testingStatus === "FAILED");
+    if (view === "done") return isBuildComplete(item);
+    if (view === "blocked") return isBlocked(item);
     if (view === "validation") return !item.validation || item.validationStale || item.validation.errorCount > 0 || item.validation.warningCount > 0 || !item.precheck || item.precheckStale || item.precheck.status !== "PASSED";
     if (view === "translation") return !["RECEIVED", "NOT_REQUIRED"].includes(item.tracking.translationStatus);
     if (view === "testing") return item.tracking.testingStatus !== "PASSED";
     return true;
-  }).sort((a, b) => (a.goLiveDate ?? "9999").localeCompare(b.goLiveDate ?? "9999") || a.sku.localeCompare(b.sku));
+  }).sort((a, b) => (sort === "left" ? left(b) - left(a) : 0) || (a.goLiveDate ?? "9999").localeCompare(b.goLiveDate ?? "9999") || a.sku.localeCompare(b.sku));
   function chooseKind(next: Kind) { setKind(next); setView("all"); }
   const replace = (item: ContentSku) => setItems((previous) => previous.map((i) => i.key === item.key ? item : i));
+  // The headline counts are shortcuts: each one applies the filter that produced it.
+  const chips: { label: string; count: number; active: boolean; apply: () => void }[] = [
+    incrementals
+      ? { label: "to build", count: base.filter((i) => !i.cancelled).length, active: view === "todo", apply: () => setView("todo") }
+      : { label: "in view", count: base.length, active: view === "all" && scope !== "unassigned", apply: () => { setView("all"); if (scope === "unassigned") setScope("all"); } },
+    { label: "need an author", count: base.filter((i) => !i.cancelled && !i.tracking.owner).length, active: scope === "unassigned", apply: () => setScope(scope === "unassigned" ? "all" : "unassigned") },
+    incrementals
+      ? { label: "cancelled", count: base.filter((i) => i.cancelled).length, active: view === "cancelled", apply: () => setView("cancelled") }
+      : { label: "blocked", count: base.filter(isBlocked).length, active: view === "blocked", apply: () => setView("blocked") },
+    { label: "complete", count: base.filter(isBuildComplete).length, active: view === "done", apply: () => setView("done") },
+  ];
 
   async function refresh() {
     setBusy("refresh"); setError("");
@@ -105,76 +154,80 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     } finally { setBatchRunning(false); }
   }
 
-  return <main className="mx-auto max-w-[1900px] space-y-6 p-4 md:p-8">
-    <header className="flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight">Content Admin</h1>
-        <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Plan the monthly SKU sprint, review incoming content, and track each build through translation and testing.</p>
-      </div>
+  const working = busy !== null || batchRunning;
+  return <main className="mx-auto max-w-[1900px] space-y-4 p-4 md:px-8 md:py-6">
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-2xl font-semibold tracking-tight">Content Admin</h1>
       <div className="flex flex-wrap gap-2">
         <Button asChild size="sm"><Link href="/content-admin/imports">Import requests</Link></Button>
         <Button asChild variant="outline" size="sm"><Link href="/brand-dictionary">Brand dictionary</Link></Button>
         <Button asChild variant="outline" size="sm"><Link href="/admin/catalog-upload">Catalog tools</Link></Button>
-        <Button variant="outline" size="sm" onClick={refresh} disabled={busy !== null || batchRunning}><RefreshCw className={`mr-2 h-4 w-4 ${busy === "refresh" ? "animate-spin" : ""}`} />Refresh</Button>
+        <Button variant="outline" size="sm" onClick={refresh} disabled={working}><RefreshCw className={`mr-2 h-4 w-4 ${busy === "refresh" ? "animate-spin" : ""}`} />Refresh</Button>
       </div>
     </header>
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-    <section aria-label="Sprint filters" className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4">
-      <label className="space-y-1 text-xs font-medium">Monthly sprint
-        <select aria-label="Monthly sprint" className={`${controlClass} min-w-40`} value={month} onChange={(e) => setMonth(e.target.value)}>
-          <option value="">All sprints</option><option value="unassigned">Unassigned sprint</option>
-          {[...new Set(items.map((i) => i.sprintMonth).filter((m): m is string => Boolean(m)))].sort().map((m) => <option key={m} value={m}>{formatSprintMonth(m)}</option>)}
-        </select>
-      </label>
-      <label className="space-y-1 text-xs font-medium">Content author
-        <select aria-label="Content author" className={`${controlClass} min-w-40`} value={owner} onChange={(e) => setOwner(e.target.value)}>
-          <option value="">All authors</option><option value="unassigned">Unassigned author</option>
-          {owners.map((o) => <option key={o}>{o}</option>)}
-        </select>
-      </label>
-      <label className="min-w-60 flex-1 space-y-1 text-xs font-medium">Find a SKU or request
-        <div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input aria-label="Find a SKU or request" placeholder="SKU, product, request, or requester" className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
-      </label>
-      <label className="flex h-9 items-center gap-2 text-sm"><input type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} />Include request drafts</label>
+    <section aria-label="Filters" className="flex flex-wrap items-center gap-2">
+      <select aria-label="Monthly sprint" className={`${controlClass} min-w-36`} value={month} onChange={(e) => setMonth(e.target.value)}>
+        <option value="">All sprints</option><option value="unassigned">Unassigned sprint</option>
+        {[...new Set(items.map((i) => i.sprintMonth).filter((m): m is string => Boolean(m)))].sort().map((m) => <option key={m} value={m}>{formatSprintMonth(m)}</option>)}
+      </select>
+      <div className="inline-flex rounded-lg bg-muted p-0.5" role="group" aria-label="Whose work">
+        {([["all", "Everyone"], ["mine", "Mine"], ["unassigned", "Unassigned"]] as const).map(([key, label]) => <button key={key} type="button" aria-pressed={scope === key} onClick={() => setScope(key)} className={`h-8 rounded-md px-3 text-sm transition-colors ${scope === key ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{label}</button>)}
+      </div>
+      <select aria-label="Content author" className={`${controlClass} min-w-36`} value={owner} onChange={(e) => setOwner(e.target.value)}>
+        <option value="">Any author</option><option value="unassigned">Unassigned author</option>
+        {owners.map((o) => <option key={o}>{o}</option>)}
+      </select>
+      {incrementals && items.some((i) => i.kind === "incremental" && i.markets.includes("esMX")) && <select aria-label="Market" className={`${controlClass} min-w-36`} value={market} onChange={(e) => setMarket(e.target.value as typeof market)}>
+        <option value="all">All markets</option><option value="na">US / Canada</option><option value="mx">Mexico</option>
+      </select>}
+      {!incrementals && layout === "sheet" && <select aria-label="Language columns" className={`${controlClass} min-w-36`} value={region} onChange={(e) => setRegion(e.target.value as Region)}>
+        <option value="NA">US / Canada</option><option value="EU">Europe</option><option value="MX">Mexico</option><option value="ALL">All languages</option>
+      </select>}
+      <div className="relative min-w-52 flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input aria-label="Find a SKU or request" placeholder="Find a SKU, product, or request" className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      <label className="flex h-9 items-center gap-2 text-sm text-muted-foreground"><input type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} />Drafts</label>
     </section>
-    <section aria-label="Sprint overview" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {(incrementals ? [
-        ["Incrementals to build", base.filter((i) => !i.cancelled).length, "Matching sprint and author filters, not cancelled"],
-        ["Needs an author", base.filter((i) => !i.cancelled && !i.tracking.owner).length, "Ready for assignment"],
-        ["Cancelled", base.filter((i) => i.cancelled).length, "Removed from this month, kept for visibility"],
-        ["Build complete", base.filter(isBuildComplete).length, "Every step initialled"],
-      ] : [
-        ["SKUs in view", base.length, "Matching sprint and author filters"],
-        ["Needs an author", base.filter((i) => !i.tracking.owner).length, "Ready for assignment"],
-        ["Blocked", base.filter((i) => hasSkuConflict(i) || i.tracking.blocker || i.tracking.testingStatus === "FAILED").length, "SKU conflict, blocker, or failed test"],
-        ["Build complete", base.filter(isBuildComplete).length, "Content checked, translated, built, and tested"],
-      ]).map(([label, count, detail]) => <div key={label} className="rounded-xl border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="my-2 text-3xl font-semibold tabular-nums">{count}</p><p className="text-xs text-muted-foreground">{detail}</p></div>)}
-    </section>
-    <section className="overflow-hidden rounded-xl border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
-        <div><h2 className="font-semibold">{incrementals ? "Incrementals work queue" : "SKU work queue"}</h2><p className="mt-1 text-xs text-muted-foreground">{filtered.length} shown · {incrementals ? "Hidden promo SKUs shown in the cart. They inherit the sprint of the file they came in." : "SKUs inherit the request sprint, which defaults to the month before go-live."}</p></div>
+    <section className="rounded-xl border bg-card">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b p-3">
         <div className="flex gap-1" role="group" aria-label="Kind of SKU">
           {([["sku", "SKUs"], ["incremental", "Incrementals"]] as const).map(([key, label]) => <Button key={key} size="sm" variant={kind === key ? "secondary" : "ghost"} aria-pressed={kind === key} onClick={() => chooseKind(key)}>{label} <span className="ml-1 tabular-nums text-muted-foreground">{scoped.filter((i) => i.kind === key).length}</span></Button>)}
         </div>
-        {!incrementals && <>
-          <Button variant="outline" size="sm" disabled={busy !== null || batchRunning || !filtered.length} onClick={() => validateView()}><CheckCircle2 className="mr-2 h-4 w-4" />{batchRunning ? "Checking SKUs…" : "Validate this view"}</Button>
-          <Button variant="outline" size="sm" disabled={busy !== null || batchRunning || !filtered.length} onClick={() => validateView("precheck")}>{batchRunning ? "Checking SKUs…" : "Precheck SKUs in this view"}</Button>
-          <div className="flex gap-1" aria-label="Dashboard layout"><Button size="sm" variant={layout === "sheet" ? "secondary" : "ghost"} aria-pressed={layout === "sheet"} onClick={() => setLayout("sheet")}>Build sheet</Button><Button size="sm" variant={layout === "summary" ? "secondary" : "ghost"} aria-pressed={layout === "summary"} onClick={() => setLayout("summary")}>Queue summary</Button></div>
-        </>}
-        <div className="flex flex-wrap gap-1" aria-label="Queue view">
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Queue view">
           {(incrementals
             ? ([["all", "All"], ["todo", "To build"], ["blocked", "Blocked"], ["cancelled", "Cancelled"]] as const)
             : ([["all", "All SKUs"], ["validation", "Content review"], ["translation", "Translations"], ["testing", "Testing"], ["blocked", "Blocked"]] as const)
           ).map(([key, label]) => <Button key={key} size="sm" variant={view === key ? "secondary" : "ghost"} aria-pressed={view === key} onClick={() => setView(key)}>{label}</Button>)}
         </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <select aria-label="Sort" className={`${controlClass} h-8 text-xs`} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+            <option value="golive">Sort: go-live date</option><option value="left">Sort: most steps left</option>
+          </select>
+          {!incrementals && <Popover label="Run checks" icon={<CheckCircle2 className="mr-2 h-4 w-4" />}>{(close) => <div className="space-y-1">
+            <p className="px-2 py-1 text-xs text-muted-foreground">Runs on the {filtered.filter((i) => i.origin === "form").length} request-form SKUs shown. Imported requests were checked when they were imported.</p>
+            <Button variant="ghost" size="sm" className="w-full justify-start" disabled={working || !filtered.length} onClick={() => { close(); void validateView(); }}>Validate content</Button>
+            <Button variant="ghost" size="sm" className="w-full justify-start" disabled={working || !filtered.length} onClick={() => { close(); void validateView("precheck"); }}>Precheck SKUs</Button>
+          </div>}</Popover>}
+          {!incrementals && <div className="flex gap-1" role="group" aria-label="Dashboard layout"><Button size="sm" variant={layout === "sheet" ? "secondary" : "ghost"} aria-pressed={layout === "sheet"} onClick={() => setLayout("sheet")}>Sheet</Button><Button size="sm" variant={layout === "summary" ? "secondary" : "ghost"} aria-pressed={layout === "summary"} onClick={() => setLayout("summary")}>List</Button></div>}
+          <Popover label="Help" icon={<HelpCircle className="mr-2 h-4 w-4" />}>{() => <div className="space-y-2 p-1 text-xs text-muted-foreground">
+            <p>Click a step to record your initials and the time. Click a cell to edit it, then save. Click a product name for the full tracker.</p>
+            <p>{incrementals ? "Hidden promo SKUs shown in the cart. They take the sprint of the file they came in." : "SKUs take their request's sprint, which defaults to the month before go-live. Savings and stamps follow the request."}</p>
+            <p>Statuses are recorded by content authors. Nothing is sent to the CMS or the live website, and content checks do not test them.</p>
+          </div>}</Popover>
+        </div>
       </div>
-      {incrementals ? <IncrementalSheet items={filtered} disabled={busy !== null || batchRunning} onEdit={setSelected} onCheckoff={update} onSave={update} /> : layout === "sheet" ? <BuildSheet items={filtered} disabled={busy !== null || batchRunning} onEdit={setSelected} onCheckoff={update} onSave={update} /> : <div className="overflow-x-auto">
+      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2" aria-label="Sprint overview">
+        {chips.map((chip) => <button key={chip.label} type="button" aria-pressed={chip.active} onClick={chip.apply} className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors ${chip.active ? "border-foreground bg-muted" : "hover:bg-muted/60"}`}><span className="font-semibold tabular-nums">{chip.count}</span><span className="text-muted-foreground">{chip.label}</span></button>)}
+        <span className="ml-auto text-xs text-muted-foreground">{filtered.length} shown</span>
+      </div>
+      <div className="overflow-hidden rounded-b-xl">
+      {incrementals ? <IncrementalSheet items={filtered} disabled={working} onEdit={setSelected} onCheckoff={update} onSave={update} /> : layout === "sheet" ? <BuildSheet items={filtered} disabled={working} region={region} onEdit={setSelected} onCheckoff={update} onSave={update} /> : <div className="overflow-x-auto">
         <table className="w-full min-w-[1080px] text-left text-sm">
-          <thead className="bg-muted/40 text-xs text-muted-foreground"><tr>{["SKU / request", "Sprint / author", "Go live", "Content checks", "CMS build", "Translation", "Testing", ""].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
+          <thead className="bg-muted/40 text-xs text-muted-foreground"><tr>{["SKU / request", "Sprint / author", "Go live", "Progress", "Content checks", "CMS build", "Translation", "Testing", ""].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
           <tbody className="divide-y">{filtered.map((item) => <tr key={item.key} className="align-top hover:bg-muted/20">
             <td className="max-w-80 px-4 py-4"><p className="font-semibold">{item.sku} <span className="ml-1 font-normal text-muted-foreground">{item.name}</span></p>{item.origin === "import" ? <Link className="mt-1 inline-block text-xs text-primaryCol hover:underline" href={`/content-admin/imports?row=${item.importInfo?.rowId}`}>Imported · {item.requestTitle}</Link> : <Link className="mt-1 inline-block text-xs text-primaryCol hover:underline" href={`/workRequest/${item.requestId}`}>#{item.requestId} · {item.requestTitle}</Link>}<p className="mt-1 text-xs text-muted-foreground">{item.markets.join(" · ")}{item.submissionStatus === "DRAFT" ? " · Request draft" : ""}</p>{item.tracking.blocker && <p className="mt-2 text-xs text-red-700 dark:text-red-300">Blocked: {item.tracking.blocker}</p>}</td>
-            <td className="whitespace-nowrap px-4 py-4"><p>{item.sprintMonth ?? "Unassigned sprint"}</p><p className="text-[11px] text-muted-foreground">{item.tracking.sprintOverride ? "SKU override" : "Inherited"}</p><p className="mt-1 text-xs text-muted-foreground">{item.tracking.owner || "Unassigned author"}</p></td>
+            <td className="whitespace-nowrap px-4 py-4"><p>{item.sprintMonth ?? "Unassigned sprint"}</p><p className="text-xs text-muted-foreground">{item.tracking.sprintOverride ? "SKU override" : "Inherited"}</p><p className="mt-1 text-xs text-muted-foreground">{item.tracking.owner || "Unassigned author"}</p></td>
             <td className="whitespace-nowrap px-4 py-4 text-xs">{date(item.goLiveDate)}</td>
+            <td className="whitespace-nowrap px-4 py-4"><Progress done={stepProgress(item).done} total={stepProgress(item).total} /></td>
             <td className="px-4 py-4"><p className="mb-2 text-xs">{precheckLabel(item)}</p><Pill tone={item.validationStale ? "amber" : item.validation?.errorCount ? "red" : item.validation?.warningCount ? "amber" : "neutral"}>{validationLabel(item)}</Pill></td>
             <td className="px-4 py-4"><Pill tone={item.tracking.cmsStatus === "READY" ? "green" : "neutral"}>{CMS_STATES[item.tracking.cmsStatus]}</Pill></td>
             <td className="px-4 py-4"><Pill>{TRANSLATION_STATES[item.tracking.translationStatus]}</Pill></td>
@@ -183,9 +236,9 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
           </tr>)}</tbody>
         </table>
       </div>}
-      {!filtered.length && <div className="space-y-2 p-12 text-center"><h3 className="font-medium">{incrementals ? "No Incrementals match this view" : "No SKUs match this view"}</h3><p className="text-sm text-muted-foreground">Adjust the sprint or author filters.{!drafts && " To plan requests before they are received, turn on Include request drafts."}</p></div>}
+      </div>
+      {!filtered.length && <div className="space-y-2 p-12 text-center"><h3 className="font-medium">{incrementals ? "No Incrementals match this view" : "No SKUs match this view"}</h3><p className="text-sm text-muted-foreground">Adjust the sprint, author or view filters.{!drafts && " To plan requests before they are received, turn on Drafts."}</p></div>}
     </section>
-    <p className="text-xs text-muted-foreground">CMS, translation, and testing statuses are recorded by content authors. Direct connections and automatic publishing are not enabled. Content validation does not test the external CMS or live website.</p>
     {selectedItem && <TrackingEditor key={selectedItem.key} item={selectedItem} busy={busy !== null} onClose={() => setSelected(null)} onUpdate={update} onRequestSaved={refresh} />}
   </main>;
 }
@@ -227,9 +280,15 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
     {item.importInfo?.aiExtracted && <p role="status" className="mx-5 mt-5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-100">This request was extracted by an AI assistant. Keep checking it against the original document.</p>}
     <form onSubmit={save} className="space-y-5 p-5">
       <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!form.sprintOverride} onChange={(e) => setForm((previous) => ({ ...previous, sprintOverride: !e.target.checked, sprintMonth: e.target.checked ? null : item.sprintMonth }))} />Use request sprint</label><p className="text-xs text-muted-foreground">{formatSprintMonth(item.requestSprintMonth)} · inherited unless overridden below</p><label className="block space-y-1 text-sm">SKU sprint override<Input type="month" disabled={!form.sprintOverride} value={form.sprintOverride ? form.sprintMonth ?? "" : item.requestSprintMonth ?? ""} onChange={(e) => field("sprintMonth", e.target.value || null)} /></label>{form.sprintOverride && <p className="text-xs text-muted-foreground">This SKU keeps its own assignment. Clear the month to leave only this SKU unassigned.</p>}</div>
         <label className="space-y-1 text-sm">Content author<Input value={form.owner} maxLength={150} placeholder="Assign an author" onChange={(e) => field("owner", e.target.value)} /></label>
         <label className="space-y-1 text-sm">CMS build status<select className={controlClass} value={form.cmsStatus} onChange={(e) => field("cmsStatus", e.target.value as TrackingForm["cmsStatus"])}>{Object.entries(CMS_STATES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <label className="space-y-1 text-sm sm:col-span-2">Blocker<Textarea value={form.blocker} maxLength={2000} placeholder="What needs to be resolved?" onChange={(e) => field("blocker", e.target.value)} /></label>
+        <label className="space-y-1 text-sm sm:col-span-2">Author notes<Textarea value={form.notes} maxLength={10000} placeholder="Build notes, translation details, or testing results" onChange={(e) => field("notes", e.target.value)} /></label>
+      </fieldset>
+      <details className="rounded-lg border p-4">
+        <summary className="cursor-pointer text-sm font-medium">Sprint, links, translation and testing</summary>
+        <fieldset disabled={busy} className="mt-4 grid gap-4 sm:grid-cols-2">
+        <div className="space-y-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!form.sprintOverride} onChange={(e) => setForm((previous) => ({ ...previous, sprintOverride: !e.target.checked, sprintMonth: e.target.checked ? null : item.sprintMonth }))} />Use request sprint</label><p className="text-xs text-muted-foreground">{formatSprintMonth(item.requestSprintMonth)} · inherited unless overridden below</p><label className="block space-y-1 text-sm">SKU sprint override<Input type="month" disabled={!form.sprintOverride} value={form.sprintOverride ? form.sprintMonth ?? "" : item.requestSprintMonth ?? ""} onChange={(e) => field("sprintMonth", e.target.value || null)} /></label>{form.sprintOverride && <p className="text-xs text-muted-foreground">This SKU keeps its own assignment. Clear the month to leave only this SKU unassigned.</p>}</div>
         <label className="space-y-1 text-sm">CMS record link<Input type="url" maxLength={2000} placeholder="https://…" value={form.cmsUrl} onChange={(e) => field("cmsUrl", e.target.value)} /></label>
         {item.kind === "sku" && <>
           <label className="space-y-1 text-sm">Translation status<select className={controlClass} value={form.translationStatus} onChange={(e) => field("translationStatus", e.target.value as TrackingForm["translationStatus"])}>{Object.entries(TRANSLATION_STATES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
@@ -237,10 +296,9 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
           <label className="space-y-1 text-sm">Testing status<select className={controlClass} value={form.testingStatus} onChange={(e) => field("testingStatus", e.target.value as TrackingForm["testingStatus"])}>{Object.entries(TESTING_STATES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <label className="space-y-1 text-sm">Test page or evidence link<Input type="url" maxLength={2000} placeholder="https://…" value={form.testUrl} onChange={(e) => field("testUrl", e.target.value)} /></label>
         </>}
-        <label className="space-y-1 text-sm sm:col-span-2">Blocker<Textarea value={form.blocker} maxLength={2000} placeholder="What needs to be resolved?" onChange={(e) => field("blocker", e.target.value)} /></label>
-        <label className="space-y-1 text-sm sm:col-span-2">Author notes<Textarea value={form.notes} maxLength={10000} placeholder="Build notes, translation details, or testing results" onChange={(e) => field("notes", e.target.value)} /></label>
-      </fieldset>
-      {item.kind === "sku" && <BuildDetailsFields item={item} value={form.build ?? item.build} disabled={busy} onChange={(build) => field("build", build)} />}
+        </fieldset>
+      </details>
+      {item.kind === "sku" && <details className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">Build details: issues, family, categories, translation job</summary><div className="mt-4"><BuildDetailsFields item={item} value={form.build ?? item.build} disabled={busy} onChange={(build) => field("build", build)} /></div></details>}
       <div className="flex flex-wrap items-center justify-between gap-3">{item.origin === "import" ? <Link href={`/content-admin/imports?row=${item.importInfo?.rowId}`} className="text-sm text-primaryCol underline">View the full parsed request</Link> : <Link href={`/workItems/openStock/${item.id}`} className="text-sm text-primaryCol underline">View source SKU request</Link>}<Button disabled={busy || !dirty} type="submit">{busy ? "Working…" : "Save tracking"}</Button></div>
     </form>
     {item.origin === "form" && <section className="space-y-3 border-t p-5" aria-label="SKU API precheck"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">SKU API precheck</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("precheck")} disabled={busy || dirty}>{busy ? "Working…" : "Precheck SKU"}</Button></div><SkuPrecheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}

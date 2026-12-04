@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { sanitizeRichTextHtml } from "@/lib/richText";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
 import { MARKET_INFO, SHORT_DESCRIPTION_GUIDELINE, isProvisionalKey, type ParseIssue, type SkuRequest } from "@/lib/import/skuModel";
-import { INCREMENTAL_ENTITY, type IncrementalCulture, type IncrementalRequest } from "@/lib/import/incrementalRequest";
+import { isIncrementalEntity, type IncrementalCulture, type IncrementalMarket, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import type { ImportRowSummary } from "@/lib/import/stage.server";
 import StatusDot from "./StatusDot";
 
@@ -38,17 +38,19 @@ function Row({ label, children }: { label: React.ReactNode; children: React.Reac
   );
 }
 
-const INCREMENTAL_ROWS: { culture: IncrementalCulture; market: "US" | "CA"; label: string }[] = [
+const INCREMENTAL_ROWS: { culture: IncrementalCulture; market: IncrementalMarket; label: string }[] = [
   { culture: "enUS", market: "US", label: "US English" },
   { culture: "esUS", market: "US", label: "US Spanish" },
   { culture: "enCA", market: "CA", label: "Canada English" },
   { culture: "frCA", market: "CA", label: "Canada French" },
+  { culture: "esMX", market: "MX", label: "MX Spanish" },
 ];
-const dollars = (value: number | null) => (value === null ? "—" : `$${value.toFixed(2)}`);
+const dollars = (value: number | null | undefined) => (value == null ? "—" : `$${value.toFixed(2)}`);
 
 /** What the review shows for a US/CA Incremental: the title customers see in each language, the savings, and the reference fields. */
 function IncrementalBody({ request, row }: { request: IncrementalRequest; row: ImportRowSummary }) {
   const list = (values: string[]) => (values.length ? values.join(", ") : "—");
+  const mexico = request.markets.includes("MX");
   return (
     <>
       {request.cancelled && (
@@ -58,13 +60,15 @@ function IncrementalBody({ request, row }: { request: IncrementalRequest; row: I
       )}
       <Group title="Titles" aside={<span className="text-xs text-muted-foreground">Shown to customers in the cart</span>}>
         <dl className="divide-y">
-          {INCREMENTAL_ROWS.map(({ culture, market, label }) => (
+          {/* A Mexico request lists only its own language; a US/Canada one lists all four and says which market it is not offered in. */}
+          {INCREMENTAL_ROWS.filter(({ market }) => mexico ? market === "MX" : market !== "MX").map(({ culture, market, label }) => (
             <Row key={culture} label={label}>
               {!request.markets.includes(market)
                 ? <span className="text-muted-foreground">Not offered in {MARKET_INFO[market].label}</span>
                 : request.titles[culture] || <span className="text-red-700 dark:text-red-300">Missing</span>}
             </Row>
           ))}
+          {mexico && <Row label="English source"><span className="text-muted-foreground">{request.sourceTitle || "—"}</span><span className="mt-0.5 block text-xs text-muted-foreground">Not shown to customers; the text the Spanish title was written from.</span></Row>}
         </dl>
       </Group>
       <Group title="Savings" aside={<span className="text-xs text-muted-foreground">Incrementals have no savings field; the amount is in the title</span>}>
@@ -168,7 +172,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
     }
   }
 
-  const isIncremental = row.entityType === INCREMENTAL_ENTITY;
+  const isIncremental = isIncrementalEntity(row.entityType);
   const incremental = detail && isIncremental ? (detail.parsed as IncrementalRequest) : null;
   const p = detail && !isIncremental ? (detail.parsed as SkuRequest) : undefined;
   const marked = (field: string) => (p?.highlights[field] ? <span className="ml-1 text-amber-500" title="Highlighted in the source workbook" aria-label="highlighted in the source workbook">●</span> : null);

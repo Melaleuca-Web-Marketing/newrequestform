@@ -155,3 +155,83 @@ export async function paragraphFormDocx(o: ParagraphFormOptions = {}): Promise<B
   zip.file("word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.map(paragraph).join("")}</w:body></w:document>`);
   return zip.generateAsync({ type: "nodebuffer" });
 }
+
+// ---- Europe "Programming Request - Product Promotion" form --------------------------------------------------------------
+
+export interface EuBlock { title?: string; price?: number | string; savings?: number | string; unit?: string; savingsLabel?: string; mobile?: string }
+type EuKey = "uk" | "ie" | "nl" | "de" | "lt" | "pl";
+export interface EuProduct extends Partial<Record<EuKey, EuBlock>> {
+  sku?: string | number;
+  group?: string;
+  /** Leave out these language blocks. */
+  omit?: EuKey[];
+  image?: string;
+  points?: number;
+  /** Strike the UK product name through, as a withdrawn product would be. */
+  struck?: boolean;
+  /** Leave the Hidden SKU row out. */
+  noSku?: boolean;
+}
+export interface EuDocOptions {
+  name?: string;
+  start?: string;
+  end?: string;
+  specialRequests?: string[];
+  products?: EuProduct[];
+}
+
+const euCell = (text: string, strike = false) => `<w:tc><w:p><w:r>${strike ? "<w:rPr><w:strike/></w:rPr>" : ""}${runText(text)}</w:r></w:p></w:tc>`;
+const euRow = (label: string, value = "", strike = false) => `<w:tr>${euCell(label)}${euCell(value, strike)}</w:tr>`;
+
+/**
+ * A synthetic EU promotion request: promotion details, then per product a table with UK, IE, NL, AT/DE and LT blocks and a
+ * separate Poland table. By default every block is internally consistent (savings are 25% of the regular price, and each title
+ * states its savings in the market's currency), so a test breaks exactly one thing.
+ */
+export async function euIncrementalDocx(o: EuDocOptions = {}): Promise<Buffer> {
+  const details = [
+    "Programming Request - Product Promotion", `Promotion Name: ${o.name ?? "EU December 2026"}`, "Contact Person: Test Person",
+    `Start Date: ${o.start ?? "December 1, 2026"} at 12:01 AM`, `End Date: ${o.end ?? "December 31, 2026"} at 11:59 PM`,
+    "Promotion Details:", "Location of Promotion: Web Checkout", "Customer Type: Preferred customers.", "Promotion Type: Extravaganza/BOGO",
+    "All SKUs are to be hidden on the web.", "Special Requests:", ...(o.specialRequests ?? []),
+  ].map(paragraph).join("");
+
+  const tables = (o.products ?? [{}]).map((p, i) => {
+    const sku = p.sku ?? 1000 + i;
+    const name = `Item ${sku}`;
+    const omit = p.omit ?? [];
+    const block = (key: EuKey, heading: string, d: { title: string; price: number; savings: number; unit: string }, uk = false) => {
+      const b = p[key] ?? {};
+      const title = b.title ?? d.title;
+      return [
+        euRow("Product SKU Information:", heading),
+        euRow("Unit of Measure", b.unit ?? d.unit),
+        euRow(uk ? "Product Name:" : "Product Name/Mobile Description:", title, uk && p.struck),
+        ...(uk ? [euRow("Description (Short)", `Short copy for ${name}`), euRow("Mobile Description", b.mobile ?? title)] : []),
+        euRow("PC Price:", String(b.price ?? d.price)),
+        euRow(b.savingsLabel ?? "PC Savings:", `${b.savings ?? d.savings} (25%)`),
+      ];
+    };
+    const blocks: [EuKey, string, { title: string; price: number; savings: number; unit: string }][] = [
+      ["uk", "UK English", { title: `Buy 1 ${name} and save £4.00!`, price: 12, savings: 4, unit: "2 products" }],
+      ["ie", "IE English", { title: `Buy 1 ${name} and save €5.00!`, price: 15, savings: 5, unit: "2 products" }],
+      ["nl", "NL Dutch", { title: `Koop 1 ${name} en bespaar € 5,00!`, price: 15, savings: 5, unit: "2 producten" }],
+      ["de", "AT/DE German", { title: `Kaufen Sie 1 ${name} und sparen Sie 5,00 €!`, price: 15, savings: 5, unit: "2 Produkte" }],
+      ["lt", "LT Liithuanian", { title: `Pirkite 1 ${name} ir sutaupykite 5,00 €!`, price: 15, savings: 5, unit: "2 produktai" }],
+    ];
+    const rows = [`<w:tr>${euCell(p.group ?? `Supplements EXTRAVAGANZA Catch All: ${name}`)}</w:tr>`];
+    for (const [key, heading, d] of blocks) {
+      if (omit.includes(key as EuKey)) continue;
+      rows.push(euRow(""), ...block(key, heading, d, key === "uk"));
+      if (key === "uk") {
+        rows.push(euRow("Points:", String(p.points ?? 5)), ...(p.noSku ? [] : [euRow("Hidden SKU:", String(sku))]), euRow("Configurable SKU", "NO"), euRow("Customer Spec.", "NO"), euRow("Image:", p.image ?? "2 x 1235"));
+      }
+    }
+    const pl = omit.includes("pl") ? "" : `<w:tbl>${block("pl", "PL Polish", { title: `Kup 1 ${name} i zaoszczędź 20,00 zł!`, price: 60, savings: 20, unit: "2 produkty" }).join("")}</w:tbl>`;
+    return `<w:tbl>${rows.join("")}</w:tbl>${pl}`;
+  });
+
+  const zip = new JSZip();
+  zip.file("word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${details}${tables.join("")}</w:body></w:document>`);
+  return zip.generateAsync({ type: "nodebuffer" });
+}

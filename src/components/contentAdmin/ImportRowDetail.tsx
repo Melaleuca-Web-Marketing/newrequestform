@@ -44,24 +44,43 @@ const INCREMENTAL_ROWS: { culture: IncrementalCulture; market: IncrementalMarket
   { culture: "enCA", market: "CA", label: "Canada English" },
   { culture: "frCA", market: "CA", label: "Canada French" },
   { culture: "esMX", market: "MX", label: "MX Spanish" },
+  { culture: "enGB", market: "UK", label: "UK English" },
+  { culture: "enIE", market: "EU", label: "IE English" },
+  { culture: "nlNL", market: "EU", label: "NL Dutch" },
+  { culture: "deDE", market: "EU", label: "AT/DE German" },
+  { culture: "ltLT", market: "EU", label: "LT Lithuanian" },
+  { culture: "plPL", market: "PL", label: "PL Polish" },
 ];
-const dollars = (value: number | null | undefined) => (value == null ? "—" : `$${value.toFixed(2)}`);
+/** The markets each region's request can be offered in; a request lists only its own region's languages. */
+const REGION_MARKETS: Record<"na" | "mx" | "eu", IncrementalMarket[]> = { na: ["US", "CA"], mx: ["MX"], eu: ["UK", "EU", "PL"] };
+const CURRENCY_SYMBOL: Partial<Record<IncrementalMarket, string>> = { UK: "£", EU: "€" };
+const money = (value: number | null | undefined, market: IncrementalMarket) =>
+  value == null ? "—" : market === "PL" ? `${value.toFixed(2)} zł` : `${CURRENCY_SYMBOL[market] ?? "$"}${value.toFixed(2)}`;
 
-/** What the review shows for a US/CA Incremental: the title customers see in each language, the savings, and the reference fields. */
+/** What the review shows for an Incremental: the title customers see in each language, the savings, and the reference fields. */
 function IncrementalBody({ request, row }: { request: IncrementalRequest; row: ImportRowSummary }) {
   const list = (values: string[]) => (values.length ? values.join(", ") : "—");
   const mexico = request.markets.includes("MX");
+  const europe = request.markets.some((m) => m === "UK" || m === "EU" || m === "PL");
+  const region = mexico ? "mx" : europe ? "eu" : "na";
+  const promotion = request.promotion;
   return (
     <>
       {request.cancelled && (
         <p role="status" className="mx-5 mt-5 rounded-lg border border-slate-300 bg-slate-100 p-3 text-sm dark:border-slate-700 dark:bg-slate-900">
-          <strong>Cancelled for this month.</strong> This incremental was struck through in the request workbook, so there is nothing to build. It is kept here so the cancellation stays visible.
+          <strong>Cancelled.</strong> This incremental was struck through in the request, so there is nothing to build. It is kept here so the cancellation stays visible.
         </p>
+      )}
+      {promotion && promotion.specialRequests.length > 0 && (
+        <div role="note" className="mx-5 mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          <p className="font-medium">Special requests on the form</p>
+          {promotion.specialRequests.map((line, i) => <p key={i}>{line}</p>)}
+        </div>
       )}
       <Group title="Titles" aside={<span className="text-xs text-muted-foreground">Shown to customers in the cart</span>}>
         <dl className="divide-y">
-          {/* A Mexico request lists only its own language; a US/Canada one lists all four and says which market it is not offered in. */}
-          {INCREMENTAL_ROWS.filter(({ market }) => mexico ? market === "MX" : market !== "MX").map(({ culture, market, label }) => (
+          {/* Each region lists its own languages; a market the request is not offered in is said so, not left blank. */}
+          {INCREMENTAL_ROWS.filter(({ market }) => REGION_MARKETS[region].includes(market)).map(({ culture, market, label }) => (
             <Row key={culture} label={label}>
               {!request.markets.includes(market)
                 ? <span className="text-muted-foreground">Not offered in {MARKET_INFO[market].label}</span>
@@ -73,27 +92,42 @@ function IncrementalBody({ request, row }: { request: IncrementalRequest; row: I
       </Group>
       <Group title="Savings" aside={<span className="text-xs text-muted-foreground">Incrementals have no savings field; the amount is in the title</span>}>
         <table className="w-full text-sm">
-          <thead className="text-xs text-muted-foreground"><tr><th className="py-1 text-left font-medium">Market</th><th className="py-1 text-right font-medium">PC savings column</th><th className="py-1 text-right font-medium">Stated in title</th></tr></thead>
+          <thead className="text-xs text-muted-foreground"><tr><th className="py-1 text-left font-medium">Market</th>{request.prices && <th className="py-1 text-right font-medium">PC price</th>}<th className="py-1 text-right font-medium">PC savings column</th><th className="py-1 text-right font-medium">Stated in title</th></tr></thead>
           <tbody className="divide-y">
             {request.markets.map((m) => (
               <tr key={m}>
                 <td className="py-2">{MARKET_INFO[m].label} <span className="text-xs text-muted-foreground">{MARKET_INFO[m].currency}</span></td>
-                <td className="py-2 text-right tabular-nums">{dollars(request.savings[m])}</td>
-                <td className="py-2 text-right tabular-nums">{dollars(request.titleSavings[m])}</td>
+                {request.prices && <td className="py-2 text-right tabular-nums">{money(request.prices[m], m)}</td>}
+                <td className="py-2 text-right tabular-nums">{money(request.savings[m], m)}</td>
+                <td className="py-2 text-right tabular-nums">{money(request.titleSavings[m], m)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </Group>
+      {promotion && (
+        <Group title="Promotion">
+          <dl className="divide-y">
+            <Row label="Name">{promotion.name || "—"}</Row>
+            <Row label="Runs">{promotion.startDate ?? "—"} to {promotion.endDate ?? "—"}</Row>
+            <Row label="Type">{promotion.type || "—"}</Row>
+            <Row label="Where">{promotion.location || "—"}{promotion.customerType ? ` · ${promotion.customerType}` : ""}</Row>
+            <Row label="Contact">{promotion.contact || "—"}</Row>
+            {request.productGroup && <Row label="Product group">{request.productGroup}</Row>}
+            {request.points != null && <Row label="Points">{request.points}</Row>}
+          </dl>
+        </Group>
+      )}
       <Group title="Details">
         <dl className="divide-y">
           <Row label="Sprint">{row.sprintMonth ? formatSprintMonth(row.sprintMonth) : "Unassigned"}</Row>
           <Row label="Product detail page">Hidden (the CMS Hidden toggle is on)</Row>
           <Row label="Configurable / F-SKU">{request.configurable || "—"}</Row>
-          <Row label="BOM">{request.bom || "—"}{request.quantity !== null && <span className="ml-2 text-xs text-muted-foreground">quantity {request.quantity}</span>}</Row>
-          <Row label="Accessories">{list(request.accessories)}</Row>
+          {!europe && <Row label="BOM">{request.bom || "—"}{request.quantity !== null && <span className="ml-2 text-xs text-muted-foreground">quantity {request.quantity}</span>}</Row>}
+          {europe && request.quantity !== null && <Row label="Quantity">{request.quantity}</Row>}
+          {!europe && <Row label="Accessories">{list(request.accessories)}</Row>}
           <Row label="Image SKUs">{list(request.imageSkus)}</Row>
-          <Row label="Disqualifying SKUs">{list(request.disqualifyingSkus)}</Row>
+          {!europe && <Row label="Disqualifying SKUs">{list(request.disqualifyingSkus)}</Row>}
           <Row label="Source"><span className="text-muted-foreground">{row.sourceFolder ? `${row.sourceFolder} / ` : ""}{row.sourceFile}</span></Row>
         </dl>
       </Group>

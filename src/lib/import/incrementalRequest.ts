@@ -15,29 +15,54 @@ import type { ParseIssue } from "./skuModel";
 
 export const INCREMENTAL_ENTITY = "INCREMENTAL";
 export const INCREMENTAL_MX_ENTITY = "INCREMENTAL_MX";
-export const INCREMENTAL_ENTITIES = [INCREMENTAL_ENTITY, INCREMENTAL_MX_ENTITY];
+export const INCREMENTAL_EU_ENTITY = "INCREMENTAL_EU";
+export const INCREMENTAL_ENTITIES = [INCREMENTAL_ENTITY, INCREMENTAL_MX_ENTITY, INCREMENTAL_EU_ENTITY];
 export const isIncrementalEntity = (entityType: string) => INCREMENTAL_ENTITIES.includes(entityType);
 export const INCREMENTAL_FORMAT_ID = "INCREMENTAL_US_CA_XLSX";
 export const INCREMENTAL_MX_FORMAT_ID = "INCREMENTAL_MX_XLSX";
-export const INCREMENTAL_CULTURES = ["enUS", "esUS", "enCA", "frCA", "esMX"] as const;
+export const INCREMENTAL_EU_FORMAT_ID = "INCREMENTAL_EU_DOCX";
+/** The cultures the US/Canada and Mexico workbooks fill in. */
+const NA_MX_CULTURES = ["enUS", "esUS", "enCA", "frCA", "esMX"] as const;
+export const INCREMENTAL_CULTURES = [...NA_MX_CULTURES, "enGB", "enIE", "nlNL", "deDE", "ltLT", "plPL"] as const;
 export type IncrementalCulture = (typeof INCREMENTAL_CULTURES)[number];
-export type IncrementalMarket = "US" | "CA" | "MX";
+export type IncrementalMarket = "US" | "CA" | "MX" | "UK" | "EU" | "PL";
 export type IncrementalRegion = "NA" | "MX";
+
+/** What the Europe promotion form says about the promotion as a whole; every product on the form shares it. */
+export interface IncrementalPromotion {
+  name: string;
+  startDate: string | null;
+  endDate: string | null;
+  type: string;
+  location: string;
+  customerType: string;
+  contact: string;
+  /** The free text under "Special Requests", e.g. "use the mini title rather than the product title". */
+  specialRequests: string[];
+}
 
 export interface IncrementalRequest {
   schemaVersion: 1;
   sku: string;
   markets: IncrementalMarket[];
   /** The customer-facing title per culture; empty when the workbook has none. Requests saved before Mexico existed have no esMX entry. */
-  titles: Record<IncrementalCulture, string>;
+  titles: Partial<Record<IncrementalCulture, string>>;
   /** Mexico only: the English source title the Spanish one was written from. Not shown to customers. */
   sourceTitle?: string;
   /** The programming text the workbook gives for each culture (usually the title again). */
-  programming: Record<IncrementalCulture, string>;
+  programming: Partial<Record<IncrementalCulture, string>>;
   /** The PC savings column, per market (US from the enUS row, CA from the enCA row, MX from the MX Spanish row). */
-  savings: Record<IncrementalMarket, number | null>;
+  savings: Partial<Record<IncrementalMarket, number | null>>;
   /** The savings amount stated in each market's title, when it states one. */
-  titleSavings: Record<IncrementalMarket, number | null>;
+  titleSavings: Partial<Record<IncrementalMarket, number | null>>;
+  /** Europe only: the promotion this request belongs to, the member price per market, and the points the promotion earns. */
+  promotion?: IncrementalPromotion;
+  /** Europe only: the product's heading on the form, e.g. "EcoSense BOGO Catch All: MelaMagic". */
+  productGroup?: string;
+  prices?: Partial<Record<IncrementalMarket, number | null>>;
+  points?: number | null;
+  /** Europe only: the unit of measure each language block gives ("2 products", "2 producten"). */
+  units?: Partial<Record<IncrementalCulture, string>>;
   configurable: string;
   bom: string;
   quantity: number | null;
@@ -50,8 +75,11 @@ export interface IncrementalRequest {
   hidden: true;
 }
 
-export const MARKET_CULTURES: Record<IncrementalMarket, IncrementalCulture[]> = { US: ["enUS", "esUS"], CA: ["enCA", "frCA"], MX: ["esMX"] };
-const MARKET_ORDER: IncrementalMarket[] = ["US", "CA", "MX"];
+export const MARKET_CULTURES: Record<IncrementalMarket, IncrementalCulture[]> = {
+  US: ["enUS", "esUS"], CA: ["enCA", "frCA"], MX: ["esMX"], UK: ["enGB"], EU: ["enIE", "nlNL", "deDE", "ltLT"], PL: ["plPL"],
+};
+export const INCREMENTAL_MARKET_ORDER: IncrementalMarket[] = ["US", "CA", "MX", "UK", "EU", "PL"];
+const MARKET_ORDER = INCREMENTAL_MARKET_ORDER;
 
 /** The cultures an Incremental is offered in: every language of every market it has rows for. */
 export const offeredCultures = (request: Pick<IncrementalRequest, "markets">): IncrementalCulture[] =>
@@ -154,8 +182,8 @@ export function parseIncrementalWorkbook(workbook: Workbook, region: Incremental
     const text = (k: RowKey, col: number) => (byKey.has(k) ? cellText(byKey.get(k)!.getCell(col)) : "");
     const order: RowKey[] = region === "MX" ? ["esMX", "source"] : ["enUS", "esUS", "enCA", "frCA"];
     const first = (col: number) => order.map((k) => text(k, col)).find(Boolean) ?? "";
-    const titles = Object.fromEntries(INCREMENTAL_CULTURES.map((c) => [c, text(c, 3)])) as Record<IncrementalCulture, string>;
-    const programming = Object.fromEntries(INCREMENTAL_CULTURES.map((c) => [c, text(c, 12)])) as Record<IncrementalCulture, string>;
+    const titles = Object.fromEntries(NA_MX_CULTURES.map((c) => [c, text(c, 3)])) as Record<IncrementalCulture, string>;
+    const programming = Object.fromEntries(NA_MX_CULTURES.map((c) => [c, text(c, 12)])) as Record<IncrementalCulture, string>;
     const qty = Number(first(8));
     const markets: IncrementalMarket[] = region === "MX"
       // Any row at all means the SKU is requested for Mexico; a missing Spanish title is flagged by validation.
@@ -195,7 +223,7 @@ export function parseIncrementalWorkbook(workbook: Workbook, region: Incremental
 }
 
 const issue = (severity: ParseIssue["severity"], field: string, message: string): ParseIssue => ({ severity, field, message });
-const MARKET_NAME: Record<IncrementalMarket, string> = { US: "US", CA: "Canadian", MX: "Mexican" };
+const MARKET_NAME: Record<IncrementalMarket, string> = { US: "US", CA: "Canadian", MX: "Mexican", UK: "UK", EU: "EU", PL: "Polish" };
 
 /** The rules every Incremental is held to. A cancelled one only needs to be identifiable. */
 export function validateIncremental(request: IncrementalRequest, presentCultures: IncrementalCulture[] = [...INCREMENTAL_CULTURES]): ParseIssue[] {
@@ -245,6 +273,10 @@ export function describeIncrementalChanges(previous: IncrementalRequest, next: I
   for (const c of INCREMENTAL_CULTURES) if ((previous.titles[c] ?? "") !== (next.titles[c] ?? "")) changes.push(`title.${c}`);
   if ((previous.sourceTitle ?? "") !== (next.sourceTitle ?? "")) changes.push("sourceTitle");
   for (const m of MARKET_ORDER) if ((previous.savings[m] ?? null) !== (next.savings[m] ?? null)) changes.push(`savings.${m}`);
+  for (const m of MARKET_ORDER) if ((previous.prices?.[m] ?? null) !== (next.prices?.[m] ?? null)) changes.push(`price.${m}`);
+  if ((previous.points ?? null) !== (next.points ?? null)) changes.push("points");
+  if ((previous.promotion?.startDate ?? null) !== (next.promotion?.startDate ?? null) || (previous.promotion?.endDate ?? null) !== (next.promotion?.endDate ?? null)) changes.push("promotion.dates");
+  if ((previous.promotion?.specialRequests ?? []).join("\n") !== (next.promotion?.specialRequests ?? []).join("\n")) changes.push("promotion.specialRequests");
   for (const key of ["configurable", "bom", "quantity"] as const) if (previous[key] !== next[key]) changes.push(key);
   for (const key of ["accessories", "imageSkus", "disqualifyingSkus"] as const) if (previous[key].join(",") !== next[key].join(",")) changes.push(key);
   return changes;

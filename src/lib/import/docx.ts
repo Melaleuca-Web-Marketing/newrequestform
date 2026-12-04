@@ -17,7 +17,7 @@ export const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(
 
 const RUN = /<w:r(?:\s[^>]*)?>([\s\S]*?)<\/w:r>/g;
 const TEXT_PIECE = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:(br|cr|tab)\b[^>]*\/>/g;
-const on = (run: string, tag: "b" | "i") => new RegExp(`<w:${tag}(?:\\s[^>]*)?\\s*/>`).test(run) && !new RegExp(`<w:${tag}\\b[^>]*w:val="(?:0|false|off)"`).test(run);
+const on = (run: string, tag: "b" | "i" | "strike") => new RegExp(`<w:${tag}(?:\\s[^>]*)?\\s*/>`).test(run) && !new RegExp(`<w:${tag}\\b[^>]*w:val="(?:0|false|off)"`).test(run);
 
 /** Plain text of a piece of Word XML, with line breaks and tabs kept. */
 export function xmlText(xml: string): string {
@@ -30,6 +30,8 @@ export interface DocxRun {
   text: string;
   bold: boolean;
   italic: boolean;
+  /** Struck through: in a request, the item was withdrawn. */
+  strike?: boolean;
 }
 
 /** Inline HTML for runs: bold as <strong>, italic as <em>, line breaks as <br>; trailing line breaks are dropped. */
@@ -77,7 +79,7 @@ export function paragraphsOf(xml: string): DocxParagraph[] {
       const value = xmlText(run);
       if (!value) continue;
       text += value;
-      runs.push({ text: value, bold: on(run, "b"), italic: on(run, "i") });
+      runs.push({ text: value, bold: on(run, "b"), italic: on(run, "i"), ...(on(run, "strike") ? { strike: true } : {}) });
     }
     return {
       text: text.replace(/ /g, " "),

@@ -177,7 +177,7 @@ function skuPart(row: AcceptedRow): Part {
   };
 }
 
-const CULTURE_LABEL = { enUS: "US English", esUS: "US Spanish", enCA: "Canada English", frCA: "Canada French", esMX: "MX Spanish" } as const;
+const CULTURE_LABEL = { enUS: "US English", esUS: "US Spanish", enCA: "Canada English", frCA: "Canada French", esMX: "MX Spanish", enGB: "UK English", enIE: "IE English", nlNL: "NL Dutch", deDE: "AT/DE German", ltLT: "LT Lithuanian", plPL: "PL Polish" } as const;
 
 function incrementalPart(row: AcceptedRow): Part {
   const request = JSON.parse(row.parsedJson) as IncrementalRequest;
@@ -188,7 +188,7 @@ function incrementalPart(row: AcceptedRow): Part {
     aiExtracted: false,
     sku: request.sku,
     // The English title is the one the team reads at a glance; Mexico's is the source text its Spanish title was written from.
-    name: request.sourceTitle || request.titles.enUS || request.titles.enCA || request.titles.esMX || `SKU ${request.sku}`,
+    name: request.sourceTitle || request.titles.enUS || request.titles.enCA || request.titles.enGB || request.titles.esMX || `SKU ${request.sku}`,
     goLiveDate: row.launchDate,
     markets: cultures,
     titles: Object.fromEntries(cultures.map((c) => [c, request.titles[c] ?? ""])),
@@ -201,6 +201,13 @@ function incrementalPart(row: AcceptedRow): Part {
       "",
       ...cultures.map((c) => `${CULTURE_LABEL[c]} title: ${request.titles[c] ?? ""}`),
       ...(request.sourceTitle ? ["", `English source title (not shown to customers): ${request.sourceTitle}`] : []),
+      // Europe: the promotion the product belongs to, and what the form asks for beyond the titles.
+      ...(request.promotion ? [
+        "",
+        `Promotion: ${request.promotion.name}${request.promotion.startDate ? ` (${request.promotion.startDate} to ${request.promotion.endDate ?? "open"})` : ""}`,
+        ...(request.points != null ? [`Points: ${request.points}`] : []),
+        ...(request.promotion.specialRequests.length ? ["Special requests:", ...request.promotion.specialRequests.map((r) => `  ${r}`)] : []),
+      ] : []),
     ].join("\n"),
     fingerprints: incrementalFingerprints(request),
   };

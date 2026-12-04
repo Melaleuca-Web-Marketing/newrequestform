@@ -14,11 +14,12 @@ export type { DocxStructure };
  * market, or the language, so the same template is recognised for US, Canada, Mexico or the EU.
  */
 
-export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "INCREMENTAL_MX_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
+export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "INCREMENTAL_MX_XLSX" | "INCREMENTAL_EU_DOCX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
 export const FORMAT_LABEL: Record<FormatId, string> = {
   EU_SKU_XLSX: "EU SKU Request Form (Excel)",
   INCREMENTAL_US_CA_XLSX: "US/CA Incrementals programming request (Excel)",
   INCREMENTAL_MX_XLSX: "MX Incrementals programming request (Excel)",
+  INCREMENTAL_EU_DOCX: "EU Incrementals promotion request (Word)",
   SKU_WORD_PARAGRAPHS: "SKU Request Form (Word, paragraph style)",
   SKU_WORD_TABLE: "SKU Request Form (Word table)",
   SKU_JSON: "AI-extracted SKU request (JSON)",
@@ -113,6 +114,17 @@ function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): R
       { label: 'column A "SKU:" rows', weight: 1, test: () => has(labels, /sku\s*:\s*$/) },
       { label: '"MX Spanish" rows in column B', weight: 4, test: () => Boolean(xlsx?.columnB?.some((c) => /^mx spanish$/i.test(c.trim()))) },
       { label: "a Mexico sheet name", weight: 1, test: () => Boolean(xlsx?.sheetNames.some((n) => /\bmx\b|mexico/i.test(n))) },
+    ],
+    // The Europe "Programming Request - Product Promotion" form: promotion details in paragraphs, then one table per product
+    // with a "Product SKU Information" block per language and the SKU in a "Hidden SKU" row.
+    INCREMENTAL_EU_DOCX: [
+      { label: 'heading "Programming Request - Product Promotion"', weight: 3, test: () => paragraphs.some((p) => /^programming request\b.*product promotion/i.test(p)) },
+      { label: 'label "Promotion Name:"', weight: 1, test: () => startsWithAny(paragraphs, /^promotion name\s*:/i) },
+      { label: 'label "Promotion Type:"', weight: 1, test: () => startsWithAny(paragraphs, /^promotion type\s*:/i) },
+      { label: 'label "Location of Promotion:"', weight: 1, test: () => startsWithAny(paragraphs, /^location of promotion\s*:/i) },
+      { label: 'table row "Hidden SKU"', weight: 3, test: () => Boolean(docx?.tables.some((t) => t.some((r) => /^hidden sku/i.test(r[0] ?? "")))) },
+      { label: 'table rows "Product SKU Information"', weight: 2, test: () => Boolean(docx?.tables.some((t) => t.some((r) => /^product sku information/i.test(r[0] ?? "")))) },
+      { label: 'table row "PC Savings"', weight: 1, test: () => Boolean(docx?.tables.some((t) => t.some((r) => /^pc savings/i.test(r[0] ?? "")))) },
     ],
     // The original US/Canada Word form: labelled paragraphs ("Product Name:", "SKU Number:", ...).
     SKU_WORD_PARAGRAPHS: [

@@ -6,6 +6,8 @@ import { EU_FORMAT_ID, toSkuRequest } from "./euToSku";
 import {
   INCREMENTAL_ENTITY,
   INCREMENTAL_FORMAT_ID,
+  INCREMENTAL_EU_ENTITY,
+  INCREMENTAL_EU_FORMAT_ID,
   INCREMENTAL_MX_ENTITY,
   INCREMENTAL_MX_FORMAT_ID,
   describeIncrementalChanges,
@@ -13,6 +15,7 @@ import {
   type IncrementalRegion,
   type IncrementalRequest,
 } from "./incrementalRequest";
+import { parseEuIncrementalDocument } from "./euIncrementalRequest";
 import { analyzeSkuBatch, describeSkuChanges, provisionalKey, validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
 import { WORD_PARAGRAPHS_FORMAT_ID, parseWordParagraphRequests } from "./wordParagraphRequest";
 import { WORD_TABLE_FORMAT_ID, parseWordTableRequest } from "./wordTableRequest";
@@ -206,8 +209,48 @@ function incrementalProfile(options: { id: string; label: string; entityType: st
 const incrementalsUsCa = incrementalProfile({ id: INCREMENTAL_FORMAT_ID, label: "US/CA Incrementals programming request (Excel)", entityType: INCREMENTAL_ENTITY, format: "INCREMENTAL_US_CA_XLSX", region: "NA" });
 const incrementalsMx = incrementalProfile({ id: INCREMENTAL_MX_FORMAT_ID, label: "MX Incrementals programming request (Excel)", entityType: INCREMENTAL_MX_ENTITY, format: "INCREMENTAL_MX_XLSX", region: "MX" });
 
+/** The EU form lists several products, so one product's title being copied onto another is worth catching as well as a repeated SKU. */
+function analyzeEuIncrementalBatch(entries: BatchEntry<IncrementalRequest>[]): Map<number, ParseIssue[]> {
+  const result = analyzeIncrementalBatch(entries);
+  const seen = new Map<string, number>();
+  entries.forEach((entry, index) => {
+    const title = (entry.entity.data.titles.enGB ?? "").trim().toLowerCase();
+    if (!title) return;
+    const first = seen.get(title);
+    if (first === undefined) seen.set(title, index);
+    else if (entries[first].entity.data.sku !== entry.entity.data.sku) {
+      result.set(index, [...(result.get(index) ?? []), { severity: "warning", field: "title.enGB", message: `The UK title is the same as SKU ${entries[first].entity.data.sku}'s. It may have been copied and not updated.` }]);
+    }
+  });
+  return result;
+}
+
+const incrementalsEu: ImportProfile<IncrementalRequest> = {
+  id: INCREMENTAL_EU_FORMAT_ID,
+  label: "EU Incrementals promotion request (Word)",
+  entityType: INCREMENTAL_EU_ENTITY,
+  format: "INCREMENTAL_EU_DOCX",
+  kinds: ["docx"],
+  parse(source) {
+    if (source.kind !== "docx") throw new Error("The EU promotion request is a Word document.");
+    // One entity per product on the form. The promotion's start date is the go-live date, which sets the sprint.
+    const { promotion, requests } = parseEuIncrementalDocument(source.documentXml);
+    return requests.map(({ request, issues }) => ({
+      entityKey: request.sku || `NEW-${request.productGroup ?? "product"}`,
+      markets: request.markets,
+      label: request.titles.enGB || request.productGroup || `SKU ${request.sku}`,
+      summary: Object.fromEntries([...request.markets.map((m) => [`savings.${m}`, request.savings[m] ?? null]), ["status", request.cancelled ? "Cancelled" : "Build"]]),
+      launchDate: promotion.startDate,
+      data: request,
+      issues,
+    }));
+  },
+  describeChanges: describeIncrementalChanges,
+  analyzeBatch: analyzeEuIncrementalBatch,
+};
+
 // Profiles differ in their data type; callers only see the erased interface.
-export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa, incrementalsMx] as unknown as ImportProfile[];
+export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa, incrementalsMx, incrementalsEu] as unknown as ImportProfile[];
 
 export function getImportProfile(id: string): ImportProfile | undefined {
   return IMPORT_PROFILES.find((profile) => profile.id === id);

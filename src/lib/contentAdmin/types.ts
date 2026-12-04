@@ -123,3 +123,12 @@ export function isBuildComplete(item: ContentSku) {
     item.tracking.testingStatus === "PASSED" && item.validation && !item.validationStale &&
     item.validation.errorCount === 0 && (item.origin === "import" || item.validation.warningCount === 0));
 }
+
+export type IncrementalRegion = "na" | "mx" | "eu";
+export const INCREMENTAL_REGION_LABEL: Record<IncrementalRegion, string> = { na: "US/CA", mx: "MX", eu: "EU" };
+
+/** Which region's Incremental a row is, from the languages it is offered in (a row's `markets` are its cultures). */
+export function incrementalRegion(item: Pick<ContentSku, "markets">): IncrementalRegion {
+  if (item.markets.includes("esMX")) return "mx";
+  return item.markets.some((c) => ["enGB", "enIE", "nlNL", "deDE", "ltLT", "plPL"].includes(c)) ? "eu" : "na";
+}

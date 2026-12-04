@@ -17,7 +17,8 @@ import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import type { CheckoffAction } from "@/lib/contentAdmin/buildSheet";
 import {
-  CMS_STATES, TRANSLATION_STATES, TESTING_STATES, isBuildComplete, stepProgress, validationLabel,
+  CMS_STATES, TRANSLATION_STATES, TESTING_STATES, incrementalRegion, isBuildComplete, stepProgress, validationLabel,
+  type IncrementalRegion,
   type ContentSku, type TrackingForm,
 } from "@/lib/contentAdmin/types";
 
@@ -56,7 +57,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   const [search, setSearch] = useState("");
   const [owner, setOwner] = useState("");
   const [scope, setScope] = useState<Scope>("all");
-  const [market, setMarket] = useState<"all" | "na" | "mx">("all");
+  const [market, setMarket] = useState<"all" | IncrementalRegion>("all");
   const [region, setRegion] = useState<Region>("NA");
   const [sort, setSort] = useState<"golive" | "left">("golive");
   const [drafts, setDrafts] = useState(false);
@@ -83,8 +84,8 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     (!month || (month === "unassigned" ? !item.sprintMonth : item.sprintMonth === month)) &&
     (!owner || (owner === "unassigned" ? !item.tracking.owner : item.tracking.owner === owner)) &&
     (scope === "all" || (scope === "mine" ? isMine(item.tracking.owner) : !item.tracking.owner)) &&
-    // Mexico's Incrementals sit beside US/Canada's; the market filter only applies to them (a Mexico row is the one offered in esMX).
-    (item.kind !== "incremental" || market === "all" || (market === "mx") === item.markets.includes("esMX")) &&
+    // US/Canada, Mexico and Europe Incrementals sit side by side in a sprint; the market filter only applies to them.
+    (item.kind !== "incremental" || market === "all" || incrementalRegion(item) === market) &&
     `${item.sku} ${item.name} ${item.requestTitle} ${item.requestId} ${item.requester}`.toLowerCase().includes(search.toLowerCase()));
   const base = scoped.filter((item) => item.kind === kind);
   const incrementals = kind === "incremental";
@@ -178,8 +179,8 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
         <option value="">Any author</option><option value="unassigned">Unassigned author</option>
         {owners.map((o) => <option key={o}>{o}</option>)}
       </select>
-      {incrementals && items.some((i) => i.kind === "incremental" && i.markets.includes("esMX")) && <select aria-label="Market" className={`${controlClass} min-w-36`} value={market} onChange={(e) => setMarket(e.target.value as typeof market)}>
-        <option value="all">All markets</option><option value="na">US / Canada</option><option value="mx">Mexico</option>
+      {incrementals && new Set(items.filter((i) => i.kind === "incremental").map(incrementalRegion)).size > 1 && <select aria-label="Market" className={`${controlClass} min-w-36`} value={market} onChange={(e) => setMarket(e.target.value as typeof market)}>
+        <option value="all">All markets</option><option value="na">US / Canada</option><option value="mx">Mexico</option><option value="eu">Europe</option>
       </select>}
       {!incrementals && layout === "sheet" && <select aria-label="Language columns" className={`${controlClass} min-w-36`} value={region} onChange={(e) => setRegion(e.target.value as Region)}>
         <option value="NA">US / Canada</option><option value="EU">Europe</option><option value="MX">Mexico</option><option value="ALL">All languages</option>

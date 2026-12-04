@@ -39,6 +39,8 @@ export type ImportInfo = {
   /** A newer version of this request is staged but not yet accepted; the build row still reflects the accepted one. */
   pendingVersion: number | null;
   pendingChanges: string[];
+  /** Where the original file lives outside the app (SharePoint, OneDrive, a shared folder), if someone attached a link. */
+  originalUrl: string;
 };
 export type ContentSku = {
   /** Unique within its origin: an OpenStock id for form SKUs, an ImportTracking id for imports. */

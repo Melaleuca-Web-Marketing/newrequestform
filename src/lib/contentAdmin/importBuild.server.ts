@@ -6,6 +6,7 @@ import type { ParseIssue, SkuRequest } from "@/lib/import/skuModel";
 import { applyCheckoff, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
 import { COUPON_ENTITY, INCREMENTAL_ENTITIES, isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import { EU_VIP_ENTITY, isVipEntity } from "@/lib/import/euVipRequest";
+import { originalLinks } from "@/lib/import/original.server";
 import { COUPON_SAVINGS_CULTURE, VIP_SAVINGS_CULTURE, couponFingerprints, incrementalFingerprints, savingsCultures, stepFingerprints, vipFingerprints } from "./stepFingerprints";
 import type { ContentSku, TrackingForm } from "./types";
 
@@ -77,7 +78,8 @@ function validationFrom(row: AcceptedRow): QaResult {
 export function serializeImportItem(
   row: AcceptedRow,
   tracking: Tracking,
-  pending: { version: number; changes: string[] } | null
+  pending: { version: number; changes: string[] } | null,
+  originalUrl = ""
 ): ContentSku {
   const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : isCouponEntity(row.entityType) ? couponPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
@@ -120,6 +122,7 @@ export function serializeImportItem(
       aiExtracted: part.aiExtracted,
       pendingVersion: pending?.version ?? null,
       pendingChanges: pending?.changes ?? [],
+      originalUrl,
     },
     sku: part.sku,
     name: part.name,
@@ -336,9 +339,10 @@ export async function getImportBuildItems(): Promise<ContentSku[]> {
   // Requests accepted before tracking existed get a tracking row now.
   for (const r of rows) await ensureImportTracking(r.entityType, r.entityKey, r.sprintMonth);
   const trackings = new Map((await prisma.importTracking.findMany({ where })).map((t) => [keyOf(t), t]));
+  const links = await originalLinks(rows.map((r) => r.fileHash));
   return rows.flatMap((row) => {
     const tracking = trackings.get(keyOf(row));
-    return tracking ? [serializeImportItem(row, tracking, pending.get(keyOf(row)) ?? null)] : [];
+    return tracking ? [serializeImportItem(row, tracking, pending.get(keyOf(row)) ?? null, links.get(row.fileHash) ?? "")] : [];
   });
 }
 
@@ -363,7 +367,7 @@ export async function getImportBuildItem(trackingId: number): Promise<ContentSku
   } catch {
     changes = [];
   }
-  return serializeImportItem(row, tracking, newer ? { version: newer.version, changes } : null);
+  return serializeImportItem(row, tracking, newer ? { version: newer.version, changes } : null, (await originalLinks([row.fileHash])).get(row.fileHash) ?? "");
 }
 
 export type ImportTrackingChanges = Partial<Omit<TrackingForm, "version" | "build" | "sprintMonth" | "sprintOverride">> & { buildDetailsJson?: string; checkoffsJson?: string };

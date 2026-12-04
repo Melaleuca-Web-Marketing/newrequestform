@@ -38,6 +38,9 @@ export interface StageResult {
 export class UnknownImportProfile extends Error {}
 export class StageConflict extends Error {}
 
+/** Where uploaded request files are kept: IMPORT_UPLOADS_DIR when set (so it can be a shared or backed-up drive), otherwise uploads/imports. */
+export const importUploadsRoot = () => (process.env.IMPORT_UPLOADS_DIR ? path.resolve(process.env.IMPORT_UPLOADS_DIR) : path.join(process.cwd(), "uploads", "imports"));
+
 export const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
 const safeName = (name: string) => path.basename(name).replace(/[^\w.\- ]+/g, "_").replace(/\s+/g, "_").slice(0, 120) || "upload.xlsx";
@@ -76,7 +79,7 @@ export function commonSprint(launchDates: (string | null)[]): string {
 export async function stageImportFiles(files: StageFile[], options: StageOptions): Promise<StageResult> {
   if (options.profile !== AUTO_PROFILE && !getImportProfile(options.profile)) throw new UnknownImportProfile(`Unknown import profile "${options.profile}".`);
   const batchSprint = options.sprintMonth ? sprintMonthSchema.parse(options.sprintMonth) : null;
-  const root = options.uploadsDir ?? path.join(process.cwd(), "uploads", "imports");
+  const root = options.uploadsDir ?? importUploadsRoot();
 
   // A file can hold several requests (a form listing several SKUs), so each file maps to a list of outcomes.
   const outcomes = new Map<string, StageOutcome[]>();

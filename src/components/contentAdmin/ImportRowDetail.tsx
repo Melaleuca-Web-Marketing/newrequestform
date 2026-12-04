@@ -11,8 +11,12 @@ import { isVipEntity } from "@/lib/import/skuModel";
 import { isCouponEntity, isIncrementalEntity, type IncrementalCulture, type IncrementalMarket, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import type { ImportRowSummary } from "@/lib/import/stage.server";
 import StatusDot from "./StatusDot";
+import OriginalActions from "./OriginalActions";
 
 type RowDetail = {
+  /** Whether the app kept a copy of the file, and where it is linked from outside the app. */
+  hasOriginal: boolean;
+  originalUrl: string;
   id: number;
   status: string;
   updatedAt: string;
@@ -59,7 +63,7 @@ const money = (value: number | null | undefined, market: IncrementalMarket) =>
   value == null ? "—" : market === "PL" ? `${value.toFixed(2)} zł` : `${CURRENCY_SYMBOL[market] ?? "$"}${value.toFixed(2)}`;
 
 /** What the review shows for an Incremental: the title customers see in each language, the savings, and the reference fields. */
-function IncrementalBody({ request, row }: { request: IncrementalRequest; row: ImportRowSummary }) {
+function IncrementalBody({ request, row, sourceRow }: { request: IncrementalRequest; row: ImportRowSummary; sourceRow: React.ReactNode }) {
   const list = (values: string[]) => (values.length ? values.join(", ") : "—");
   const mexico = request.markets.includes("MX");
   const europe = request.markets.some((m) => m === "UK" || m === "EU" || m === "PL");
@@ -140,7 +144,7 @@ function IncrementalBody({ request, row }: { request: IncrementalRequest; row: I
           {!europe && <Row label="Accessories">{list(request.accessories)}</Row>}
           <Row label="Image SKUs">{list(request.imageSkus)}</Row>
           {!europe && <Row label="Disqualifying SKUs">{list(request.disqualifyingSkus)}</Row>}
-          <Row label="Source"><span className="text-muted-foreground">{row.sourceFolder ? `${row.sourceFolder} / ` : ""}{row.sourceFile}</span></Row>
+          {sourceRow}
         </dl>
       </Group>
     </>
@@ -222,6 +226,16 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   const isIncremental = isIncrementalEntity(row.entityType) || isCouponEntity(row.entityType);
   // A VIP special is a hidden SKU: it has no short or long description, so the Content tab does not show them.
   const isVip = isVipEntity(row.entityType);
+  const sourceRow = (
+    <Row label="Source">
+      <span className="text-muted-foreground">{row.sourceFolder ? `${row.sourceFolder} / ` : ""}{row.sourceFile}</span>
+      {detail && (
+        <div className="mt-2">
+          <OriginalActions rowId={row.id} sourceFile={row.sourceFile} hasOriginal={detail.hasOriginal} url={detail.originalUrl} onLinkChanged={(originalUrl) => setDetail((d) => (d ? { ...d, originalUrl } : d))} />
+        </div>
+      )}
+    </Row>
+  );
   const incremental = detail && isIncremental ? (detail.parsed as IncrementalRequest) : null;
   const p = detail && !isIncremental ? (detail.parsed as SkuRequest) : undefined;
   const marked = (field: string) => (p?.highlights[field] ? <span className="ml-1 text-amber-500" title="Highlighted in the source workbook" aria-label="highlighted in the source workbook">●</span> : null);
@@ -333,7 +347,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
               <Group title="Issues"><p className="text-sm text-muted-foreground">No issues found.</p></Group>
             )}
 
-            {incremental && <IncrementalBody request={incremental} row={row} />}
+            {incremental && <IncrementalBody request={incremental} row={row} sourceRow={sourceRow} />}
             {p && <>
             <Group title="Savings" aside={marked("savings") ? <span className="text-xs text-muted-foreground">Highlighted in source {marked("savings")}</span> : undefined}>
               {p.savings.length ? (
@@ -369,7 +383,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
                 {p.assetUpdates.length > 0 && <Row label="Image updates">{p.assetUpdates.join(", ")}</Row>}
                 <Row label={<>Off-sale{marked("offSale")}</>}>{p.offSale ? <><span className="font-medium">{p.offSale.kind}</span>{Object.entries(p.offSale.messages).map(([k, v]) => <div key={k} className="text-xs text-muted-foreground">{k}: {v}</div>)}</> : "—"}</Row>
                 {p.comments.length > 0 && <Row label="Comments"><div className="space-y-2 text-xs text-muted-foreground">{p.comments.map((c, i) => <p key={i} className="whitespace-pre-wrap">{c}</p>)}</div></Row>}
-                <Row label="Source"><span className="text-muted-foreground">{row.sourceFolder ? `${row.sourceFolder} / ` : ""}{row.sourceFile}</span></Row>
+                {sourceRow}
               </dl>
             </Group>
             </>}

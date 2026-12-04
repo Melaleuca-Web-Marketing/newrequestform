@@ -7,6 +7,7 @@ import { ArrowUpRight, CheckCircle2, ClipboardCopy, HelpCircle, RefreshCw, Searc
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import OriginalActions from "./OriginalActions";
 import BuildSheet, { Progress, type Region } from "./BuildSheet";
 import IncrementalSheet from "./IncrementalSheet";
 import VipSheet from "./VipSheet";
@@ -308,7 +309,7 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
         </fieldset>
       </details>
       {item.kind === "sku" && <details className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">Build details: issues, family, categories, translation job</summary><div className="mt-4"><BuildDetailsFields item={item} value={form.build ?? item.build} disabled={busy} onChange={(build) => field("build", build)} /></div></details>}
-      <div className="flex flex-wrap items-center justify-between gap-3">{item.origin === "import" ? <Link href={`/content-admin/imports?row=${item.importInfo?.rowId}`} className="text-sm text-primaryCol underline">View the full parsed request</Link> : <Link href={`/workItems/openStock/${item.id}`} className="text-sm text-primaryCol underline">View source SKU request</Link>}<Button disabled={busy || !dirty} type="submit">{busy ? "Working…" : "Save tracking"}</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3">{item.origin === "import" ? <div className="space-y-2"><Link href={`/content-admin/imports?row=${item.importInfo?.rowId}`} className="text-sm text-primaryCol underline">View the full parsed request</Link>{item.importInfo && <OriginalActions rowId={item.importInfo.rowId} sourceFile={item.requestTitle} hasOriginal url={item.importInfo.originalUrl} onLinkChanged={() => void onRequestSaved()} />}</div> : <Link href={`/workItems/openStock/${item.id}`} className="text-sm text-primaryCol underline">View source SKU request</Link>}<Button disabled={busy || !dirty} type="submit">{busy ? "Working…" : "Save tracking"}</Button></div>
     </form>
     {item.origin === "form" && <section className="space-y-3 border-t p-5" aria-label="SKU API precheck"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">SKU API precheck</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("precheck")} disabled={busy || dirty}>{busy ? "Working…" : "Precheck SKU"}</Button></div><SkuPrecheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
     <section className="space-y-3 border-t p-5" aria-label="Content validation">

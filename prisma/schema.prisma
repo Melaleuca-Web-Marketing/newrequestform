@@ -955,3 +955,13 @@ model ImportTracking {
   @@unique([entityType, entityKey, sprintMonth])
   @@index([sprintMonth, owner])
 }
+
+// Where an uploaded request file lives outside the app (SharePoint, OneDrive, a shared folder), so "Open original" can go there.
+// Keyed by the file's content hash rather than by an import row: every request in a workbook, and every re-upload of the same
+// file, shares one link, and setting it does not touch the rows' timestamps (build checkoffs depend on those).
+model ImportFileLink {
+  fileHash    String   @id
+  originalUrl String
+  updatedBy   String   @default("")
+  updatedAt   DateTime @updatedAt
+}

@@ -248,7 +248,12 @@ function longDescriptionHtml(cells: Cell[]): string {
   return html.join("");
 }
 
-export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
+export interface EuParseOptions {
+  /** A VIP form has no short or long description sections, so their absence is not a problem. */
+  descriptionsOptional?: boolean;
+}
+
+export function parseEuSkuWorkbook(wb: Workbook, options: EuParseOptions = {}): EuSkuRequest {
   const issues: ParseIssue[] = [];
   const issue = (severity: IssueSeverity, field: string, message: string) => issues.push({ severity, field, message });
 
@@ -339,7 +344,7 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
       const text = oneLine(rich.text.slice(lead.length));
       detailDescription[locale] = text;
     }
-  } else issue("warning", "detailDescription", "No detail description section found.");
+  } else if (!options.descriptionsOptional) issue("warning", "detailDescription", "No detail description section found.");
 
   // Long description: every row between its label and the off-sale title row, per language column.
   const longLabel = rowOf(/^Long description/i);
@@ -352,7 +357,7 @@ export function parseEuSkuWorkbook(wb: Workbook): EuSkuRequest {
       const html = longDescriptionHtml(cells);
       if (html) longDescriptionHtmlByLocale[locale] = html;
     }
-  } else issue("error", "longDescription", "Long description section not found.");
+  } else if (!options.descriptionsOptional) issue("error", "longDescription", "Long description section not found.");
 
   const offSale = offSaleRow ? parseOffSale(cellText(ws.getCell(offSaleRow, 3))) : null;
 

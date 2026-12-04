@@ -130,7 +130,7 @@ export const MIN_RECOMMENDED = 12;
 export const SHORT_DESCRIPTION_GUIDELINE = 180;
 export const MINI_TITLE_GUIDELINE = 35;
 /** Stamps the team uses (the app's stamp list); a format's own reference list can add more. */
-export const KNOWN_STAMPS = ["New", "Limited Time", "Limited Time Offer", "Savings Pack", "While Supplies Last", "Special Offer", "Black Week", "Limited Shelf Life"];
+export const KNOWN_STAMPS = ["New", "Limited Time", "Limited Time Offer", "Savings Pack", "While Supplies Last", "Special Offer", "Black Week", "Limited Shelf Life", "VIP"];
 
 const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 
@@ -141,6 +141,8 @@ const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 export interface ValidationOptions {
   /** Stamp names a format adds to the team's list. */
   knownStamps?: string[];
+  /** False for hidden SKUs (Incrementals, VIP specials), which are never shown on a product page and so have no descriptions. Default true. */
+  descriptionsRequired?: boolean;
   /** EU requests always carry savings; US/CA/MX singles often have none. Default true. */
   savingsRequired?: boolean;
   /** Whether the format has off-sale messaging at all. Default true. */
@@ -191,8 +193,8 @@ export function validateSkuRequest(request: SkuRequest, options: ValidationOptio
   const first = request.variants[0];
   for (const v of request.variants) {
     if (!v.productName) add("error", `productName.${v.id}`, `Product name is missing for ${v.label}.`);
-    if (!v.shortDescription) add("error", `shortDescription.${v.id}`, `Short description is missing for ${v.label}.`);
-    if (!v.longDescriptionHtml) add("error", `longDescription.${v.id}`, `Long description is missing for ${v.label}.`);
+    if (options.descriptionsRequired !== false && !v.shortDescription) add("error", `shortDescription.${v.id}`, `Short description is missing for ${v.label}.`);
+    if (options.descriptionsRequired !== false && !v.longDescriptionHtml) add("error", `longDescription.${v.id}`, `Long description is missing for ${v.label}.`);
     if (v.unit && (!v.unit.title || !v.unit.value)) add("warning", `unitOfMeasure.${v.id}`, `Unit of measure is incomplete for ${v.label}.`);
     if (v.shortDescription.length > SHORT_DESCRIPTION_GUIDELINE) add("info", `shortDescription.${v.id}`, `Short description is ${v.shortDescription.length} characters (guideline is ${SHORT_DESCRIPTION_GUIDELINE}; not enforced).`);
     if (v.miniTitle && v.miniTitle.length > MINI_TITLE_GUIDELINE) add("info", `miniTitle.${v.id}`, `Mini title is ${v.miniTitle.length} characters (guideline is ${MINI_TITLE_GUIDELINE}).`);
@@ -343,3 +345,7 @@ export function analyzeSkuBatch(items: SkuBatchItem[]): Map<number, ParseIssue[]
   }
   return out;
 }
+
+/** An EU VIP special is tracked as its own kind of SKU (hidden, VIP stamp, no descriptions). Here so the browser can use it without the parsers. */
+export const EU_VIP_ENTITY = "SKU_VIP_EU";
+export const isVipEntity = (entityType: string) => entityType === EU_VIP_ENTITY;

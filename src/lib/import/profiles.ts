@@ -16,6 +16,7 @@ import {
   type IncrementalRequest,
 } from "./incrementalRequest";
 import { parseEuIncrementalDocument } from "./euIncrementalRequest";
+import { EU_VIP_ENTITY, EU_VIP_FORMAT_ID, parseEuVipWorkbook } from "./euVipRequest";
 import { analyzeSkuBatch, describeSkuChanges, provisionalKey, validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
 import { WORD_PARAGRAPHS_FORMAT_ID, parseWordParagraphRequests } from "./wordParagraphRequest";
 import { WORD_TABLE_FORMAT_ID, parseWordTableRequest } from "./wordTableRequest";
@@ -101,6 +102,22 @@ const euSkuForm: ImportProfile<SkuRequest> = {
     const request = toSkuRequest(eu);
     // Parse-level issues from the reader, the shared rules, and the EU naming conventions (file name, folder).
     return [skuEntity(request, [...eu.issues, ...validateSkuRequest(request, { knownStamps: eu.referenceStamps }), ...crossCheck(eu, fileName, folder)])];
+  },
+  describeChanges: describeSkuChanges,
+  analyzeBatch: skuBatchAnalysis,
+};
+
+// An EU VIP special: the EU form, tracked as its own kind of SKU (hidden, VIP stamp, no descriptions).
+const euVipForm: ImportProfile<SkuRequest> = {
+  id: EU_VIP_FORMAT_ID,
+  label: "EU VIP SKU Request Form (Excel)",
+  entityType: EU_VIP_ENTITY,
+  format: "EU_VIP_XLSX",
+  kinds: ["xlsx"],
+  parse(source, { fileName, folder }) {
+    if (source.kind !== "xlsx") throw new Error("The EU VIP SKU Request Form is an Excel workbook.");
+    const { request, issues } = parseEuVipWorkbook(source.workbook, fileName, folder);
+    return [skuEntity(request, issues)];
   },
   describeChanges: describeSkuChanges,
   analyzeBatch: skuBatchAnalysis,
@@ -250,7 +267,7 @@ const incrementalsEu: ImportProfile<IncrementalRequest> = {
 };
 
 // Profiles differ in their data type; callers only see the erased interface.
-export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa, incrementalsMx, incrementalsEu] as unknown as ImportProfile[];
+export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, euVipForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa, incrementalsMx, incrementalsEu] as unknown as ImportProfile[];
 
 export function getImportProfile(id: string): ImportProfile | undefined {
   return IMPORT_PROFILES.find((profile) => profile.id === id);

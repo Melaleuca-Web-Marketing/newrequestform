@@ -14,12 +14,13 @@ export type { DocxStructure };
  * market, or the language, so the same template is recognised for US, Canada, Mexico or the EU.
  */
 
-export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "INCREMENTAL_MX_XLSX" | "INCREMENTAL_EU_DOCX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
+export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "INCREMENTAL_MX_XLSX" | "INCREMENTAL_EU_DOCX" | "EU_VIP_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
 export const FORMAT_LABEL: Record<FormatId, string> = {
   EU_SKU_XLSX: "EU SKU Request Form (Excel)",
   INCREMENTAL_US_CA_XLSX: "US/CA Incrementals programming request (Excel)",
   INCREMENTAL_MX_XLSX: "MX Incrementals programming request (Excel)",
   INCREMENTAL_EU_DOCX: "EU Incrementals promotion request (Word)",
+  EU_VIP_XLSX: "EU VIP SKU Request Form (Excel)",
   SKU_WORD_PARAGRAPHS: "SKU Request Form (Word, paragraph style)",
   SKU_WORD_TABLE: "SKU Request Form (Word table)",
   SKU_JSON: "AI-extracted SKU request (JSON)",
@@ -81,9 +82,12 @@ function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): R
   const column = firstColumn(table);
   const labels = (xlsx?.labels ?? []).map(norm);
   const has = (values: string[], re: RegExp) => values.some((v) => re.test(v));
-  return {
-    // The one-SKU-per-workbook form used by the EU team.
-    EU_SKU_XLSX: [
+  const vipTitle = Boolean(labels[0] && /^eu sku request form.*\bvip\b/.test(labels[0]));
+  const vipStamp = Boolean(xlsx?.headerCells.some((c) => /^vip$/i.test(c.trim())));
+  const vipCategory = Boolean(xlsx?.headerCells.some((c) => /vip special/i.test(c)));
+  // A regular EU SKU can have "VIP" in its name, so a VIP special needs the title, or the stamp together with the category.
+  const isVip = vipTitle || (vipStamp && vipCategory);
+  const euSignals: Signal[] = [
       { label: 'sheet "SKU Request Form"', weight: 1, test: () => Boolean(xlsx?.sheetNames.some((n) => /^sku request form$/i.test(n))) },
       { label: 'label "SKU number"', weight: 2, test: () => has(labels, /^sku number\b/) },
       { label: 'label "Product Name"', weight: 1, test: () => has(labels, /^product name\b/) },
@@ -92,6 +96,19 @@ function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): R
       { label: 'label "Item Off-Sale Title"', weight: 2, test: () => has(labels, /^item off-sale title/) },
       { label: "language heading row (GB/NL/DE...)", weight: 2, test: () => Boolean(xlsx?.headerCells.some((c) => /^(gb|nl|de|pl|lt)/i.test(c.trim()))) },
       { label: 'sheet "Reference"', weight: 1, test: () => Boolean(xlsx?.sheetNames.includes("Reference")) },
+  ];
+  return {
+    // The one-SKU-per-workbook form used by the EU team. A VIP special is the same workbook, so a regular form also has to not be one.
+    EU_SKU_XLSX: [
+      { label: "not a VIP special", weight: 4, test: () => !isVip },
+      ...euSignals,
+    ],
+    // An EU "VIP Special" pack: the EU form with the VIP stamp and the VIP Specials category, and no descriptions.
+    EU_VIP_XLSX: [
+      ...euSignals,
+      { label: 'title says "VIP"', weight: 3, test: () => vipTitle },
+      { label: 'stamp "VIP"', weight: 2, test: () => vipStamp },
+      { label: 'category "VIP Specials"', weight: 2, test: () => vipCategory },
     ],
     // The US/Canada Incrementals programming request: repeated "SKU:" header rows over Product Title / PC Savings / Compass Admin
     // Programming columns, then four rows per SKU (enUS, esUS, enCA, frCA).

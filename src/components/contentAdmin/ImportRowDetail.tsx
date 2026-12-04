@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { sanitizeRichTextHtml } from "@/lib/richText";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
 import { MARKET_INFO, SHORT_DESCRIPTION_GUIDELINE, isProvisionalKey, type ParseIssue, type SkuRequest } from "@/lib/import/skuModel";
+import { isVipEntity } from "@/lib/import/skuModel";
 import { isIncrementalEntity, type IncrementalCulture, type IncrementalMarket, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import type { ImportRowSummary } from "@/lib/import/stage.server";
 import StatusDot from "./StatusDot";
@@ -207,6 +208,8 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   }
 
   const isIncremental = isIncrementalEntity(row.entityType);
+  // A VIP special is a hidden SKU: it has no short or long description, so the Content tab does not show them.
+  const isVip = isVipEntity(row.entityType);
   const incremental = detail && isIncremental ? (detail.parsed as IncrementalRequest) : null;
   const p = detail && !isIncremental ? (detail.parsed as SkuRequest) : undefined;
   const marked = (field: string) => (p?.highlights[field] ? <span className="ml-1 text-amber-500" title="Highlighted in the source workbook" aria-label="highlighted in the source workbook">●</span> : null);
@@ -275,6 +278,11 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
 
         {detail && (p || incremental) && tab === "review" && (
           <>
+            {isVip && (
+              <p role="status" className="mx-5 mt-5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-100">
+                <strong>EU VIP SKU.</strong> A hidden SKU with the VIP stamp. It is not shown on a product page, so it has no short or long description.
+              </p>
+            )}
             {p?.aiExtracted && (
               <p role="status" className="mx-5 mt-5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-100">
                 Extracted by an AI assistant{p.aiExtracted.sourceDocument ? <> from <strong>{p.aiExtracted.sourceDocument}</strong></> : ""}, not read by a template. Check each field against the original document before accepting.
@@ -370,17 +378,17 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
               {variant.miniTitle && <Row label="Mini title">{variant.miniTitle}</Row>}
               {variant.optionName && <Row label="Option name">{variant.optionName}</Row>}
               {variant.unit && <Row label={<>Size{marked(`unitOfMeasure.${variant.id}`)}</>}>{[variant.unit.value, variant.unit.title].filter(Boolean).join(" ") || "—"}</Row>}
-              <Row label={<>Short description{marked(`shortDescription.${variant.id}`)}</>}>
+              {!isVip && <Row label={<>Short description{marked(`shortDescription.${variant.id}`)}</>}>
                 {shortText || "—"}
                 {shortText && <span className={`mt-1 block text-xs ${shortText.length > SHORT_DESCRIPTION_GUIDELINE ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}`}>{shortText.length} characters{shortText.length > SHORT_DESCRIPTION_GUIDELINE ? ` · guideline ${SHORT_DESCRIPTION_GUIDELINE}` : ""}</span>}
-              </Row>
+              </Row>}
             </dl>
-            <div>
+            {!isVip && <div>
               <h3 className="mb-2 text-sm font-semibold">Long description{marked(`longDescription.${variant.id}`)}</h3>
               {longHtml
                 ? <div className="space-y-2 rounded-lg border bg-card p-4 text-sm [&_li]:ml-5 [&_li]:list-disc [&_ul]:space-y-1" dangerouslySetInnerHTML={{ __html: longHtml }} />
                 : <p className="text-sm text-red-700 dark:text-red-300">Missing for this language.</p>}
-            </div>
+            </div>}
           </div>
         )}
       </div>

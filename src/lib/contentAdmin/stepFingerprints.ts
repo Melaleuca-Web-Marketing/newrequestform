@@ -58,3 +58,25 @@ export function stepFingerprints(request: SkuRequest): Record<string, string> {
   out.liveSku = hash([request.launchDate, request.offSaleDate ?? null]);
   return out;
 }
+
+/** The culture each market's savings step is tracked under for a VIP SKU: one step per market, not one per language. */
+export const VIP_SAVINGS_CULTURE: Record<string, Culture> = { UK: "enGB", EU: "enIE", PL: "plPL" };
+
+/**
+ * Fingerprints for an EU VIP SKU: each language's product name and mini title, one savings step per market, the VIP stamp, the
+ * image, the SKU number, and the live check (which depends on the SKU, its dates and every product name).
+ */
+export function vipFingerprints(request: SkuRequest): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const variant of request.variants) for (const culture of variant.cultures) out[`copy.${culture}`] = hash([variant.productName, variant.miniTitle ?? ""]);
+  for (const s of request.savings) {
+    const culture = VIP_SAVINGS_CULTURE[s.market];
+    if (culture) out[`savings.${culture}`] = hash([s.amount, s.currency]);
+  }
+  out.incrementalSku = hash(request.sku);
+  out.stamp = hash(request.stamps);
+  out.productImage = hash(request.images.note);
+  out.hidden = hash(true);
+  out.liveSku = hash([request.sku, request.launchDate, request.offSale?.messages ?? null, request.variants.map((v) => v.productName)]);
+  return out;
+}

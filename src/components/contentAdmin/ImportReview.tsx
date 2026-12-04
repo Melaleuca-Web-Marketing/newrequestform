@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
 import { MARKET_INFO, MARKET_ORDER, isProvisionalKey } from "@/lib/import/skuModel";
 import { isIncrementalEntity } from "@/lib/import/incrementalRequest";
+import { isVipEntity } from "@/lib/import/skuModel";
 import type { ImportBatchSummary, ImportRowSummary } from "@/lib/import/stage.server";
 import ImportRowDetail from "./ImportRowDetail";
 import ImportUploadDialog from "./ImportUploadDialog";
@@ -224,7 +225,7 @@ export default function ImportReview({ initialBatches, initialBatchId, initialRo
                     className={`cursor-pointer align-top transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none ${row.current ? "" : "opacity-55"}`}
                   >
                     <td className="max-w-md px-4 py-3">
-                      <p className="truncate"><span className="font-semibold tabular-nums">{isProvisionalKey(row.entityKey) ? "No SKU yet" : row.entityKey}</span><span className="ml-2">{row.label}</span>{isIncrementalEntity(row.entityType) && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">Incremental</span>}{row.summary.status === "Cancelled" && <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">Cancelled</span>}</p>
+                      <p className="truncate"><span className="font-semibold tabular-nums">{isProvisionalKey(row.entityKey) ? "No SKU yet" : row.entityKey}</span><span className="ml-2">{row.label}</span>{isVipEntity(row.entityType) && <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">EU VIP</span>}{isIncrementalEntity(row.entityType) && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">Incremental</span>}{row.summary.status === "Cancelled" && <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">Cancelled</span>}</p>
                       <p className="mt-0.5 truncate text-xs text-muted-foreground" title={row.sourceFile}>{row.sourceFolder ? `${row.sourceFolder} · ` : ""}{row.sourceFile}</p>
                     </td>
                     <td className="px-4 py-3">

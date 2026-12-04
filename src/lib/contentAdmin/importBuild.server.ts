@@ -5,7 +5,8 @@ import { richTextToPlainText } from "@/lib/richText";
 import type { ParseIssue, SkuRequest } from "@/lib/import/skuModel";
 import { applyCheckoff, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
 import { INCREMENTAL_ENTITIES, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
-import { incrementalFingerprints, savingsCultures, stepFingerprints } from "./stepFingerprints";
+import { EU_VIP_ENTITY, isVipEntity } from "@/lib/import/euVipRequest";
+import { VIP_SAVINGS_CULTURE, incrementalFingerprints, savingsCultures, stepFingerprints, vipFingerprints } from "./stepFingerprints";
 import type { ContentSku, TrackingForm } from "./types";
 
 /**
@@ -14,7 +15,7 @@ import type { ContentSku, TrackingForm } from "./types";
  * request and sprint, so a revised file keeps it. A newer staged version is shown as pending until it is accepted.
  */
 
-export const IMPORT_ENTITIES = ["SKU", ...INCREMENTAL_ENTITIES];
+export const IMPORT_ENTITIES = ["SKU", EU_VIP_ENTITY, ...INCREMENTAL_ENTITIES];
 export class ImportTrackingConflict extends Error {}
 
 type Client = Pick<Prisma.TransactionClient, "importTracking">;
@@ -78,7 +79,7 @@ export function serializeImportItem(
   tracking: Tracking,
   pending: { version: number; changes: string[] } | null
 ): ContentSku {
-  const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : skuPart(row);
+  const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
   const fingerprints = part.fingerprints;
   // A step is current when the data behind it is unchanged since it was checked, even if the request was revised or
@@ -109,6 +110,8 @@ export function serializeImportItem(
     kind: part.kind,
     cancelled: part.cancelled,
     titles: part.titles,
+    miniTitles: part.miniTitles,
+    imageNote: part.imageNote,
     importInfo: {
       rowId: row.id,
       version: row.version,
@@ -156,6 +159,8 @@ interface Part {
   contentBundle: string;
   source: ContentSku["source"];
   titles?: Record<string, string>;
+  miniTitles?: Record<string, string>;
+  imageNote?: string;
   fingerprints: Record<string, string>;
 }
 
@@ -174,6 +179,51 @@ function skuPart(row: AcceptedRow): Part {
     contentBundle: contentBundle(row, request),
     source: { adoStory: "", adoUrl: "", stamp: request.stamps[0] ?? "", savings, isPdpRequested: false, pdpStory: "" },
     fingerprints: stepFingerprints(request),
+  };
+}
+
+/** An EU VIP SKU: a hidden SKU with a name and mini title per language, savings per market, the VIP stamp and an image. */
+function vipPart(row: AcceptedRow): Part {
+  const request = JSON.parse(row.parsedJson) as SkuRequest;
+  const titles: Record<string, string> = {};
+  const miniTitles: Record<string, string> = {};
+  for (const v of request.variants) for (const c of v.cultures) {
+    titles[c] = v.productName;
+    miniTitles[c] = v.miniTitle ?? "";
+  }
+  // One savings step per market, tracked under that market's first culture (UK, IE, PL).
+  const savings: Record<string, string> = {};
+  for (const s of request.savings) {
+    const culture = VIP_SAVINGS_CULTURE[s.market];
+    if (culture) savings[culture] = s.amount === null ? "" : String(s.amount);
+  }
+  return {
+    kind: "vip",
+    cancelled: false,
+    aiExtracted: false,
+    sku: request.sku || "No SKU yet",
+    name: request.variants[0]?.productName || request.title || "Untitled VIP SKU",
+    goLiveDate: request.launchDate,
+    markets: Object.keys(titles),
+    titles,
+    miniTitles,
+    imageNote: request.images.note,
+    source: { adoStory: "", adoUrl: "", stamp: request.stamps[0] ?? "", savings, isPdpRequested: false, pdpStory: "" },
+    contentBundle: [
+      `EU VIP SKU: ${request.sku || "Not assigned yet"}`,
+      `Request: ${row.sourceFile} (version ${row.version})`,
+      "Hidden SKU: turn the CMS Hidden toggle on. It is not shown on a product page, so it has no descriptions.",
+      `Stamp: ${request.stamps.join(", ") || "None"}`,
+      `On sale: ${request.launchDate ?? "Not supplied"}`,
+      ...(request.categoriesRaw.trim() ? [`Category on the form: ${request.categoriesRaw.replace(/\s+/g, " ").trim()}`] : []),
+      ...request.variants.flatMap((v) => ["", `${v.label} (${v.cultures.join(", ")})`, `  Product name: ${v.productName}`, `  Mini title: ${v.miniTitle ?? ""}`]),
+      "",
+      ...request.savings.map((s) => `Savings ${s.market}: ${s.amount ?? ""} ${s.currency}${s.reference != null ? ` (direct customer ${s.reference})` : ""}`),
+      `Image: ${request.images.note}`,
+      `Recommended SKUs: ${request.recommended.join(", ")}`,
+      ...(request.offSale ? [`Off-sale: ${request.offSale.kind} ${Object.values(request.offSale.messages).join(" / ")}`.trim()] : []),
+    ].join("\n"),
+    fingerprints: vipFingerprints(request),
   };
 }
 
@@ -284,7 +334,9 @@ export async function saveImportTracking(trackingId: number, version: number, ch
 
 /** The data fingerprint of each step for a stored request, whichever kind it is. */
 const fingerprintsFor = (row: { entityType: string; parsedJson: string }) =>
-  isIncrementalEntity(row.entityType) ? incrementalFingerprints(JSON.parse(row.parsedJson) as IncrementalRequest) : stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest);
+  isIncrementalEntity(row.entityType) ? incrementalFingerprints(JSON.parse(row.parsedJson) as IncrementalRequest)
+    : isVipEntity(row.entityType) ? vipFingerprints(JSON.parse(row.parsedJson) as SkuRequest)
+    : stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest);
 
 /** The request changed (re-accepted or replaced) after the person loaded the sheet. */
 export class ImportSourceChanged extends Error {}

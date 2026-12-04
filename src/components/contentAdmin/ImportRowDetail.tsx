@@ -8,7 +8,7 @@ import { sanitizeRichTextHtml } from "@/lib/richText";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
 import { MARKET_INFO, SHORT_DESCRIPTION_GUIDELINE, isProvisionalKey, type ParseIssue, type SkuRequest } from "@/lib/import/skuModel";
 import { isVipEntity } from "@/lib/import/skuModel";
-import { isIncrementalEntity, type IncrementalCulture, type IncrementalMarket, type IncrementalRequest } from "@/lib/import/incrementalRequest";
+import { isCouponEntity, isIncrementalEntity, type IncrementalCulture, type IncrementalMarket, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import type { ImportRowSummary } from "@/lib/import/stage.server";
 import StatusDot from "./StatusDot";
 
@@ -65,11 +65,12 @@ function IncrementalBody({ request, row }: { request: IncrementalRequest; row: I
   const europe = request.markets.some((m) => m === "UK" || m === "EU" || m === "PL");
   const region = mexico ? "mx" : europe ? "eu" : "na";
   const promotion = request.promotion;
+  const coupon = request.coupon;
   return (
     <>
       {request.cancelled && (
         <p role="status" className="mx-5 mt-5 rounded-lg border border-slate-300 bg-slate-100 p-3 text-sm dark:border-slate-700 dark:bg-slate-900">
-          <strong>Cancelled.</strong> This incremental was struck through in the request, so there is nothing to build. It is kept here so the cancellation stays visible.
+          <strong>Cancelled.</strong> This {coupon ? "coupon" : "incremental"} was struck through in the request, so there is nothing to build. It is kept here so the cancellation stays visible.
         </p>
       )}
       {promotion && promotion.specialRequests.length > 0 && (
@@ -91,9 +92,9 @@ function IncrementalBody({ request, row }: { request: IncrementalRequest; row: I
           {mexico && <Row label="English source"><span className="text-muted-foreground">{request.sourceTitle || "—"}</span><span className="mt-0.5 block text-xs text-muted-foreground">Not shown to customers; the text the Spanish title was written from.</span></Row>}
         </dl>
       </Group>
-      <Group title="Savings" aside={<span className="text-xs text-muted-foreground">Incrementals have no savings field; the amount is in the title</span>}>
+      <Group title={coupon ? "Pack Savings" : "Savings"} aside={<span className="text-xs text-muted-foreground">{coupon ? "Added to the CMS; the title also states it" : "Incrementals have no savings field; the amount is in the title"}</span>}>
         <table className="w-full text-sm">
-          <thead className="text-xs text-muted-foreground"><tr><th className="py-1 text-left font-medium">Market</th>{request.prices && <th className="py-1 text-right font-medium">PC price</th>}<th className="py-1 text-right font-medium">PC savings column</th><th className="py-1 text-right font-medium">Stated in title</th></tr></thead>
+          <thead className="text-xs text-muted-foreground"><tr><th className="py-1 text-left font-medium">Market</th>{request.prices && <th className="py-1 text-right font-medium">{coupon ? "Price" : "PC price"}</th>}<th className="py-1 text-right font-medium">{coupon ? "Pack Savings" : "PC savings column"}</th><th className="py-1 text-right font-medium">Stated in title</th></tr></thead>
           <tbody className="divide-y">
             {request.markets.map((m) => (
               <tr key={m}>
@@ -106,6 +107,16 @@ function IncrementalBody({ request, row }: { request: IncrementalRequest; row: I
           </tbody>
         </table>
       </Group>
+      {coupon && (
+        <Group title="Coupon" aside={<span className="text-xs text-muted-foreground">The code goes in the CMS Tips &amp; Tricks field</span>}>
+          <dl className="divide-y">
+            <Row label="Coupon code"><span className="font-mono text-base font-semibold tracking-wide">{coupon.code || <span className="text-red-700 dark:text-red-300">Missing</span>}</span>{coupon.code && <span className="ml-2 text-xs text-muted-foreground">{coupon.code.length} characters</span>}</Row>
+            <Row label="Runs">{coupon.startDate ?? "—"} to {coupon.endDate ?? "—"}</Row>
+            <Row label="Max redemptions">{coupon.maxRedemptions ?? "—"}</Row>
+            {request.points != null && <Row label="Points">{request.points}</Row>}
+          </dl>
+        </Group>
+      )}
       {promotion && (
         <Group title="Promotion">
           <dl className="divide-y">
@@ -207,7 +218,8 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
     }
   }
 
-  const isIncremental = isIncrementalEntity(row.entityType);
+  // A Coupon is shown like an Incremental (a hidden SKU with a title per language), plus its code, dates and Pack Savings.
+  const isIncremental = isIncrementalEntity(row.entityType) || isCouponEntity(row.entityType);
   // A VIP special is a hidden SKU: it has no short or long description, so the Content tab does not show them.
   const isVip = isVipEntity(row.entityType);
   const incremental = detail && isIncremental ? (detail.parsed as IncrementalRequest) : null;

@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import BuildSheet, { Progress, type Region } from "./BuildSheet";
 import IncrementalSheet from "./IncrementalSheet";
 import VipSheet from "./VipSheet";
+import CouponSheet from "./CouponSheet";
 import SkuPrecheckResults from "./SkuPrecheckResults";
 import { hasSkuConflict, precheckLabel } from "@/lib/contentAdmin/precheck";
 import BuildDetailsFields from "./BuildDetailsFields";
@@ -91,8 +92,9 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   const base = scoped.filter((item) => item.kind === kind);
   const incrementals = kind === "incremental";
   const vip = kind === "vip";
-  // Incrementals and VIP specials are tracked by their own short checklist, not the full SKU sheet.
-  const checklist = incrementals || vip;
+  const coupons = kind === "coupon";
+  // Incrementals, VIP specials and Coupons are tracked by their own short checklist, not the full SKU sheet.
+  const checklist = incrementals || vip || coupons;
   const isBlocked = (i: ContentSku) => Boolean(hasSkuConflict(i) || i.tracking.blocker || i.tracking.testingStatus === "FAILED");
   const left = (i: ContentSku) => { const p = stepProgress(i); return p.total - p.done; };
   const filtered = base.filter((item) => {
@@ -113,7 +115,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
       ? { label: "to build", count: base.filter((i) => !i.cancelled).length, active: view === "todo", apply: () => setView("todo") }
       : { label: "in view", count: base.length, active: view === "all" && scope !== "unassigned", apply: () => { setView("all"); if (scope === "unassigned") setScope("all"); } },
     { label: "need an author", count: base.filter((i) => !i.cancelled && !i.tracking.owner).length, active: scope === "unassigned", apply: () => setScope(scope === "unassigned" ? "all" : "unassigned") },
-    incrementals
+    incrementals || coupons
       ? { label: "cancelled", count: base.filter((i) => i.cancelled).length, active: view === "cancelled", apply: () => setView("cancelled") }
       : { label: "blocked", count: base.filter(isBlocked).length, active: view === "blocked", apply: () => setView("blocked") },
     { label: "complete", count: base.filter(isBuildComplete).length, active: view === "done", apply: () => setView("done") },
@@ -195,10 +197,10 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     <section className="rounded-xl border bg-card">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b p-3">
         <div className="flex gap-1" role="group" aria-label="Kind of SKU">
-          {([["sku", "SKUs"], ["incremental", "Incrementals"], ["vip", "VIP SKUs"]] as const).filter(([key]) => key !== "vip" || kind === "vip" || items.some((i) => i.kind === "vip")).map(([key, label]) => <Button key={key} size="sm" variant={kind === key ? "secondary" : "ghost"} aria-pressed={kind === key} onClick={() => chooseKind(key)}>{label} <span className="ml-1 tabular-nums text-muted-foreground">{scoped.filter((i) => i.kind === key).length}</span></Button>)}
+          {([["sku", "SKUs"], ["incremental", "Incrementals"], ["vip", "VIP SKUs"], ["coupon", "Coupons"]] as const).filter(([key]) => (key !== "vip" && key !== "coupon") || kind === key || items.some((i) => i.kind === key)).map(([key, label]) => <Button key={key} size="sm" variant={kind === key ? "secondary" : "ghost"} aria-pressed={kind === key} onClick={() => chooseKind(key)}>{label} <span className="ml-1 tabular-nums text-muted-foreground">{scoped.filter((i) => i.kind === key).length}</span></Button>)}
         </div>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Queue view">
-          {(incrementals
+          {(incrementals || coupons
             ? ([["all", "All"], ["todo", "To build"], ["blocked", "Blocked"], ["cancelled", "Cancelled"]] as const)
             : vip
             ? ([["all", "All"], ["todo", "To build"], ["blocked", "Blocked"]] as const)
@@ -217,7 +219,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
           {!checklist && <div className="flex gap-1" role="group" aria-label="Dashboard layout"><Button size="sm" variant={layout === "sheet" ? "secondary" : "ghost"} aria-pressed={layout === "sheet"} onClick={() => setLayout("sheet")}>Sheet</Button><Button size="sm" variant={layout === "summary" ? "secondary" : "ghost"} aria-pressed={layout === "summary"} onClick={() => setLayout("summary")}>List</Button></div>}
           <Popover label="Help" icon={<HelpCircle className="mr-2 h-4 w-4" />}>{() => <div className="space-y-2 p-1 text-xs text-muted-foreground">
             <p>Click a step to record your initials and the time. Click a cell to edit it, then save. Click a product name for the full tracker.</p>
-            <p>{vip ? "EU VIP specials: hidden SKUs with the VIP stamp, a name and mini title per language, and savings per market. They take the sprint of the file they came in." : incrementals ? "Hidden promo SKUs shown in the cart. They take the sprint of the file they came in." : "SKUs take their request's sprint, which defaults to the month before go-live. Savings and stamps follow the request."}</p>
+            <p>{coupons ? "US/CA coupons: hidden SKUs with a Pack Savings amount and a coupon code (CMS Tips & Tricks field). They take the sprint of their start date." : vip ? "EU VIP specials: hidden SKUs with the VIP stamp, a name and mini title per language, and savings per market. They take the sprint of the file they came in." : incrementals ? "Hidden promo SKUs shown in the cart. They take the sprint of the file they came in." : "SKUs take their request's sprint, which defaults to the month before go-live. Savings and stamps follow the request."}</p>
             <p>Statuses are recorded by content authors. Nothing is sent to the CMS or the live website, and content checks do not test them.</p>
           </div>}</Popover>
         </div>
@@ -227,7 +229,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
         <span className="ml-auto text-xs text-muted-foreground">{filtered.length} shown</span>
       </div>
       <div className="overflow-hidden rounded-b-xl">
-      {incrementals ? <IncrementalSheet items={filtered} disabled={working} onEdit={setSelected} onCheckoff={update} onSave={update} /> : vip ? <VipSheet items={filtered} disabled={working} onEdit={setSelected} onCheckoff={update} onSave={update} /> : layout === "sheet" ? <BuildSheet items={filtered} disabled={working} region={region} onEdit={setSelected} onCheckoff={update} onSave={update} /> : <div className="overflow-x-auto">
+      {incrementals ? <IncrementalSheet items={filtered} disabled={working} onEdit={setSelected} onCheckoff={update} onSave={update} /> : vip ? <VipSheet items={filtered} disabled={working} onEdit={setSelected} onCheckoff={update} onSave={update} /> : coupons ? <CouponSheet items={filtered} disabled={working} onEdit={setSelected} onCheckoff={update} onSave={update} /> : layout === "sheet" ? <BuildSheet items={filtered} disabled={working} region={region} onEdit={setSelected} onCheckoff={update} onSave={update} /> : <div className="overflow-x-auto">
         <table className="w-full min-w-[1080px] text-left text-sm">
           <thead className="bg-muted/40 text-xs text-muted-foreground"><tr>{["SKU / request", "Sprint / author", "Go live", "Progress", "Content checks", "CMS build", "Translation", "Testing", ""].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
           <tbody className="divide-y">{filtered.map((item) => <tr key={item.key} className="align-top hover:bg-muted/20">
@@ -244,7 +246,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
         </table>
       </div>}
       </div>
-      {!filtered.length && <div className="space-y-2 p-12 text-center"><h3 className="font-medium">{vip ? "No VIP SKUs match this view" : incrementals ? "No Incrementals match this view" : "No SKUs match this view"}</h3><p className="text-sm text-muted-foreground">Adjust the sprint, author or view filters.{!drafts && " To plan requests before they are received, turn on Drafts."}</p></div>}
+      {!filtered.length && <div className="space-y-2 p-12 text-center"><h3 className="font-medium">{coupons ? "No Coupons match this view" : vip ? "No VIP SKUs match this view" : incrementals ? "No Incrementals match this view" : "No SKUs match this view"}</h3><p className="text-sm text-muted-foreground">Adjust the sprint, author or view filters.{!drafts && " To plan requests before they are received, turn on Drafts."}</p></div>}
     </section>
     {selectedItem && <TrackingEditor key={selectedItem.key} item={selectedItem} busy={busy !== null} onClose={() => setSelected(null)} onUpdate={update} onRequestSaved={refresh} />}
   </main>;
@@ -280,7 +282,7 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
     catch { toast.error("Copy was unavailable. Select the content bundle below to copy it."); }
   }
   return <dialog ref={dialog} aria-labelledby="tracking-title" onCancel={(e) => { e.preventDefault(); close(); }} className="m-auto max-h-[90vh] w-[min(960px,95vw)] overflow-auto rounded-xl border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/40">
-    <div className="flex items-start justify-between gap-4 border-b p-5"><div><h2 id="tracking-title" className="text-xl font-semibold">{item.kind === "incremental" ? "Incremental " : item.kind === "vip" ? "EU VIP " : ""}SKU {item.sku} · {item.name}{item.cancelled ? " (cancelled)" : ""}</h2><p className="mt-1 text-xs text-muted-foreground">{item.origin === "import" ? `Imported from ${item.requestTitle} (version ${item.importInfo?.version})` : `Request #${item.requestId}`} · {item.requester} · Go live {date(item.goLiveDate)}</p></div><Button type="button" variant="ghost" size="sm" aria-label="Close tracking" onClick={close} disabled={busy}><X className="h-4 w-4" /></Button></div>
+    <div className="flex items-start justify-between gap-4 border-b p-5"><div><h2 id="tracking-title" className="text-xl font-semibold">{item.kind === "incremental" ? "Incremental " : item.kind === "vip" ? "EU VIP " : item.kind === "coupon" ? "Coupon " : ""}SKU {item.sku} · {item.name}{item.cancelled ? " (cancelled)" : ""}</h2><p className="mt-1 text-xs text-muted-foreground">{item.origin === "import" ? `Imported from ${item.requestTitle} (version ${item.importInfo?.version})` : `Request #${item.requestId}`} · {item.requester} · Go live {date(item.goLiveDate)}</p></div><Button type="button" variant="ghost" size="sm" aria-label="Close tracking" onClick={close} disabled={busy}><X className="h-4 w-4" /></Button></div>
     {discardPending && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted p-4 text-sm"><p>Discard unsaved tracking changes?</p><div className="flex gap-2"><Button type="button" size="sm" variant="outline" onClick={() => setDiscardPending(false)}>Keep editing</Button><Button type="button" size="sm" onClick={onClose}>Discard changes</Button></div></div>}
     {item.origin === "form" && <div className="px-5 pt-5"><RequestSprintControl key={`${item.requestId}-${item.requestUpdatedAt}`} disabled={busy || dirty} request={{ id: item.requestId, dueDate: item.goLiveDate, sprintMonth: item.requestSprintOverride, updatedAt: item.requestUpdatedAt }} onSaved={onRequestSaved} />{dirty && <p className="mt-2 text-xs text-muted-foreground">Save or discard SKU edits before changing the request sprint.</p>}</div>}
     {item.importInfo?.pendingVersion && <div role="alert" className="mx-5 mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">Version {item.importInfo.pendingVersion} of this request is waiting for review{item.importInfo.pendingChanges.length ? <> and changes <strong>{item.importInfo.pendingChanges.join(", ")}</strong></> : ""}. This build row still reflects version {item.importInfo.version}.</div>}

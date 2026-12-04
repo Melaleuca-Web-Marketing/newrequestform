@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { QaResult } from "@/lib/qa/types";
 import { BUILD_STEPS, BuildDetailsInput, categoryWarning, type BuildDetails, type BuildSource, type Checkoff } from "./buildSheet";
 import { sprintMonthSchema } from "./sprints";
+import type { CouponDetails } from "@/lib/import/incrementalRequest";
 import { hasSkuConflict, type SkuPrecheck } from "./precheck";
 
 export const CMS_STATES = { NOT_STARTED: "Not started", IN_PROGRESS: "Building", READY: "Built" } as const;
@@ -47,7 +48,7 @@ export type ContentSku = {
   /** Unique across origins ("form:12", "import:3"); use this, not `id`, to select or key a row. */
   key: string;
   /** A full SKU, or an Incremental: a hidden promo SKU shown in the cart, which has its own short checklist. */
-  kind: "sku" | "incremental" | "vip";
+  kind: "sku" | "incremental" | "vip" | "coupon";
   /** An Incremental that was cancelled for the month: kept for visibility, nothing to build. */
   cancelled: boolean;
   /** For Incrementals: the customer-facing title in each language the SKU is offered in. */
@@ -56,6 +57,8 @@ export type ContentSku = {
   miniTitles?: Record<string, string>;
   /** For EU VIP SKUs: the form's image instruction, e.g. "US image of 2x 2468". */
   imageNote?: string;
+  /** For Coupons: the code (kept in the CMS "Tips & Tricks" field), its dates and its redemption limit. */
+  coupon?: CouponDetails;
   importInfo?: ImportInfo;
   sku: string;
   name: string;
@@ -101,10 +104,19 @@ export function vipRequiredSteps(item: Pick<ContentSku, "markets" | "source">) {
   return ["incrementalSku", ...item.markets.map((l) => `copy.${l}`), ...Object.keys(item.source.savings).map((l) => `savings.${l}`), "stamp", "productImage", "hidden", "liveSku"];
 }
 
+/**
+ * A Coupon is a hidden SKU with a Pack Savings amount per market (one step each, kept in `source.savings`) and a coupon code, which
+ * goes in the CMS's legacy "Tips & Tricks" field.
+ */
+export function couponRequiredSteps(item: Pick<ContentSku, "markets" | "source">) {
+  return ["incrementalSku", ...item.markets.map((l) => `copy.${l}`), ...Object.keys(item.source.savings).map((l) => `savings.${l}`), "couponCode", "hidden", "liveSku"];
+}
+
 /** The checklist steps a row has to finish before it counts as built. */
 export function requiredSteps(item: ContentSku): string[] {
   if (item.kind === "incremental") return incrementalRequiredSteps(item);
   if (item.kind === "vip") return vipRequiredSteps(item);
+  if (item.kind === "coupon") return couponRequiredSteps(item);
   const locales = new Set(item.markets);
   // Form SKUs always get US Spanish and CDN French copy; an imported request lists exactly the languages it has.
   if (item.origin === "form" && locales.has("enUS")) locales.add("esUS");
@@ -125,8 +137,8 @@ export function stepProgress(item: ContentSku, keys?: string[]): { done: number;
 }
 
 export function isBuildComplete(item: ContentSku) {
-  if (item.kind === "incremental" || item.kind === "vip") {
-    // Incrementals and VIP specials arrive already translated and have no CMS family, categories or testing stages: the checklist is the build.
+  if (item.kind === "incremental" || item.kind === "vip" || item.kind === "coupon") {
+    // Incrementals, VIP specials and Coupons arrive already translated and have no CMS family, categories or testing stages: the checklist is the build.
     return Boolean(!item.cancelled && !item.tracking.blocker && item.validation && item.validation.errorCount === 0 &&
       requiredSteps(item).every((key) => isCurrent(item, key)));
   }

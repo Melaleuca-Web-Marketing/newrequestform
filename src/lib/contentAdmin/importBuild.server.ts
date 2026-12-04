@@ -4,9 +4,9 @@ import type { QaFinding, QaResult } from "@/lib/qa/types";
 import { richTextToPlainText } from "@/lib/richText";
 import type { ParseIssue, SkuRequest } from "@/lib/import/skuModel";
 import { applyCheckoff, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
-import { INCREMENTAL_ENTITIES, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
+import { COUPON_ENTITY, INCREMENTAL_ENTITIES, isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import { EU_VIP_ENTITY, isVipEntity } from "@/lib/import/euVipRequest";
-import { VIP_SAVINGS_CULTURE, incrementalFingerprints, savingsCultures, stepFingerprints, vipFingerprints } from "./stepFingerprints";
+import { COUPON_SAVINGS_CULTURE, VIP_SAVINGS_CULTURE, couponFingerprints, incrementalFingerprints, savingsCultures, stepFingerprints, vipFingerprints } from "./stepFingerprints";
 import type { ContentSku, TrackingForm } from "./types";
 
 /**
@@ -15,7 +15,7 @@ import type { ContentSku, TrackingForm } from "./types";
  * request and sprint, so a revised file keeps it. A newer staged version is shown as pending until it is accepted.
  */
 
-export const IMPORT_ENTITIES = ["SKU", EU_VIP_ENTITY, ...INCREMENTAL_ENTITIES];
+export const IMPORT_ENTITIES = ["SKU", EU_VIP_ENTITY, COUPON_ENTITY, ...INCREMENTAL_ENTITIES];
 export class ImportTrackingConflict extends Error {}
 
 type Client = Pick<Prisma.TransactionClient, "importTracking">;
@@ -79,7 +79,7 @@ export function serializeImportItem(
   tracking: Tracking,
   pending: { version: number; changes: string[] } | null
 ): ContentSku {
-  const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : skuPart(row);
+  const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : isCouponEntity(row.entityType) ? couponPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
   const fingerprints = part.fingerprints;
   // A step is current when the data behind it is unchanged since it was checked, even if the request was revised or
@@ -112,6 +112,7 @@ export function serializeImportItem(
     titles: part.titles,
     miniTitles: part.miniTitles,
     imageNote: part.imageNote,
+    coupon: part.coupon,
     importInfo: {
       rowId: row.id,
       version: row.version,
@@ -161,6 +162,7 @@ interface Part {
   titles?: Record<string, string>;
   miniTitles?: Record<string, string>;
   imageNote?: string;
+  coupon?: IncrementalRequest["coupon"];
   fingerprints: Record<string, string>;
 }
 
@@ -179,6 +181,46 @@ function skuPart(row: AcceptedRow): Part {
     contentBundle: contentBundle(row, request),
     source: { adoStory: "", adoUrl: "", stamp: request.stamps[0] ?? "", savings, isPdpRequested: false, pdpStory: "" },
     fingerprints: stepFingerprints(request),
+  };
+}
+
+/** A US/CA Coupon: a hidden SKU with a title per language, a Pack Savings amount per market, and a coupon code. */
+function couponPart(row: AcceptedRow): Part {
+  const request = JSON.parse(row.parsedJson) as IncrementalRequest;
+  const cultures = offeredCultures(request);
+  const coupon = request.coupon ?? { code: "", startDate: null, endDate: null, maxRedemptions: null };
+  // One Pack Savings step per market, tracked under the market's English culture.
+  const savings: Record<string, string> = {};
+  for (const market of ["US", "CA"] as const) {
+    const amount = request.savings[market];
+    if (request.markets.includes(market) && amount != null) savings[COUPON_SAVINGS_CULTURE[market]] = String(amount);
+  }
+  return {
+    kind: "coupon",
+    cancelled: request.cancelled,
+    aiExtracted: false,
+    sku: request.sku || "No SKU yet",
+    name: request.titles.enUS || request.titles.enCA || `SKU ${request.sku}`,
+    goLiveDate: coupon.startDate ?? row.launchDate,
+    markets: cultures,
+    titles: Object.fromEntries(cultures.map((c) => [c, request.titles[c] ?? ""])),
+    coupon,
+    source: { adoStory: "", adoUrl: "", stamp: "", savings, isPdpRequested: false, pdpStory: "" },
+    contentBundle: [
+      `Coupon SKU: ${request.sku || "Not assigned yet"}${request.cancelled ? " (CANCELLED)" : ""}`,
+      `Request: ${row.sourceFile} (version ${row.version})`,
+      "Hidden SKU: turn the CMS Hidden toggle on.",
+      `Coupon code (CMS "Tips & Tricks" field): ${coupon.code}`,
+      "",
+      ...cultures.map((c) => `${CULTURE_LABEL[c]} title: ${request.titles[c] ?? ""}`),
+      "",
+      ...(["US", "CA"] as const).filter((m) => request.markets.includes(m)).map((m) => `Pack Savings ${m}: $${request.savings[m] ?? ""}  (price ${request.prices?.[m] ?? ""})`),
+      ...(request.points != null ? [`Points: ${request.points}`] : []),
+      ...(request.configurable ? [`Configurable / F-SKUs: ${request.configurable}`] : []),
+      ...(request.bom ? [`BOM: ${request.bom}${request.quantity != null ? ` (quantity ${request.quantity})` : ""}`] : []),
+      ...(request.imageSkus.length ? [`Image SKUs: ${request.imageSkus.join(", ")}`] : []),
+    ].join("\n"),
+    fingerprints: couponFingerprints(request),
   };
 }
 
@@ -336,6 +378,7 @@ export async function saveImportTracking(trackingId: number, version: number, ch
 const fingerprintsFor = (row: { entityType: string; parsedJson: string }) =>
   isIncrementalEntity(row.entityType) ? incrementalFingerprints(JSON.parse(row.parsedJson) as IncrementalRequest)
     : isVipEntity(row.entityType) ? vipFingerprints(JSON.parse(row.parsedJson) as SkuRequest)
+    : isCouponEntity(row.entityType) ? couponFingerprints(JSON.parse(row.parsedJson) as IncrementalRequest)
     : stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest);
 
 /** The request changed (re-accepted or replaced) after the person loaded the sheet. */

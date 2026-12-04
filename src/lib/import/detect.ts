@@ -14,13 +14,14 @@ export type { DocxStructure };
  * market, or the language, so the same template is recognised for US, Canada, Mexico or the EU.
  */
 
-export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "INCREMENTAL_MX_XLSX" | "INCREMENTAL_EU_DOCX" | "EU_VIP_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
+export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "INCREMENTAL_MX_XLSX" | "INCREMENTAL_EU_DOCX" | "EU_VIP_XLSX" | "COUPON_US_CA_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
 export const FORMAT_LABEL: Record<FormatId, string> = {
   EU_SKU_XLSX: "EU SKU Request Form (Excel)",
   INCREMENTAL_US_CA_XLSX: "US/CA Incrementals programming request (Excel)",
   INCREMENTAL_MX_XLSX: "MX Incrementals programming request (Excel)",
   INCREMENTAL_EU_DOCX: "EU Incrementals promotion request (Word)",
   EU_VIP_XLSX: "EU VIP SKU Request Form (Excel)",
+  COUPON_US_CA_XLSX: "US/CA Coupon programming request (Excel)",
   SKU_WORD_PARAGRAPHS: "SKU Request Form (Word, paragraph style)",
   SKU_WORD_TABLE: "SKU Request Form (Word table)",
   SKU_JSON: "AI-extracted SKU request (JSON)",
@@ -109,6 +110,18 @@ function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): R
       { label: 'title says "VIP"', weight: 3, test: () => vipTitle },
       { label: 'stamp "VIP"', weight: 2, test: () => vipStamp },
       { label: 'category "VIP Specials"', weight: 2, test: () => vipCategory },
+    ],
+    // The US/Canada "Coupon Programming Request": blocks of a SKU, a 6-character coupon code, dates and a redemption limit down
+    // column A, with a row per language and Product Title / Price / Points / Savings columns.
+    COUPON_US_CA_XLSX: [
+      { label: 'label "6 Character Coupon Code"', weight: 4, test: () => has(labels, /^6 character coupon code/) },
+      { label: 'label "Max Quantity Redemption"', weight: 2, test: () => has(labels, /^max(imum)? quantity redemption/) },
+      { label: 'label "Coupon Programming Request"', weight: 2, test: () => has(labels, /coupon programming request/) },
+      { label: 'label "Start Date" and "End Date"', weight: 1, test: () => has(labels, /^start date/) && has(labels, /^end date/) },
+      { label: 'header "Product Title"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^product title$/i.test(c.trim()))) },
+      { label: 'header "Savings"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^savings$/i.test(c.trim()))) },
+      { label: 'header "Compass Admin Programming"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^compass admin programming$/i.test(c.trim()))) },
+      { label: "a Coupons sheet", weight: 1, test: () => Boolean(xlsx?.sheetNames.some((n) => /coupon/i.test(n))) },
     ],
     // The US/Canada Incrementals programming request: repeated "SKU:" header rows over Product Title / PC Savings / Compass Admin
     // Programming columns, then four rows per SKU (enUS, esUS, enCA, frCA).

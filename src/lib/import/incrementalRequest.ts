@@ -18,6 +18,23 @@ export const INCREMENTAL_MX_ENTITY = "INCREMENTAL_MX";
 export const INCREMENTAL_EU_ENTITY = "INCREMENTAL_EU";
 export const INCREMENTAL_ENTITIES = [INCREMENTAL_ENTITY, INCREMENTAL_MX_ENTITY, INCREMENTAL_EU_ENTITY];
 export const isIncrementalEntity = (entityType: string) => INCREMENTAL_ENTITIES.includes(entityType);
+/**
+ * A US/CA Coupon is a hidden SKU like an Incremental, but it also has a Pack Savings amount, a coupon code (kept in the CMS's legacy
+ * "Tips & Tricks" field), dates and a redemption limit. It reuses the Incremental model and is tracked as its own kind of request.
+ */
+export const COUPON_ENTITY = "COUPON_US_CA";
+export const isCouponEntity = (entityType: string) => entityType === COUPON_ENTITY;
+export const COUPON_FORMAT_ID = "COUPON_US_CA_XLSX";
+
+/** What the Coupon programming request says about the coupon itself. */
+export interface CouponDetails {
+  /** The 6-character code customers enter. */
+  code: string;
+  startDate: string | null;
+  endDate: string | null;
+  /** How many times one customer can redeem it. */
+  maxRedemptions: number | null;
+}
 export const INCREMENTAL_FORMAT_ID = "INCREMENTAL_US_CA_XLSX";
 export const INCREMENTAL_MX_FORMAT_ID = "INCREMENTAL_MX_XLSX";
 export const INCREMENTAL_EU_FORMAT_ID = "INCREMENTAL_EU_DOCX";
@@ -57,6 +74,8 @@ export interface IncrementalRequest {
   titleSavings: Partial<Record<IncrementalMarket, number | null>>;
   /** Europe only: the promotion this request belongs to, the member price per market, and the points the promotion earns. */
   promotion?: IncrementalPromotion;
+  /** Coupons only: the code, dates and redemption limit. For a coupon, `savings` is the Pack Savings amount added to the CMS. */
+  coupon?: CouponDetails;
   /** Europe only: the product's heading on the form, e.g. "EcoSense BOGO Catch All: MelaMagic". */
   productGroup?: string;
   prices?: Partial<Record<IncrementalMarket, number | null>>;
@@ -99,7 +118,7 @@ function rowKey(label: string, region: IncrementalRegion): RowKey | null {
   return (["enUS", "esUS", "enCA", "frCA"] as const).find((c) => c.toLowerCase() === text) ?? null;
 }
 
-function cellText(cell: Cell): string {
+export function cellText(cell: Cell): string {
   const v = cell.value as unknown;
   if (v == null) return "";
   if (v instanceof Date) return v.toISOString().slice(0, 10);
@@ -113,7 +132,7 @@ function cellText(cell: Cell): string {
   return String(v).trim();
 }
 
-function isStruck(cell: Cell): boolean {
+export function isStruck(cell: Cell): boolean {
   if (cell.font?.strike) return true;
   const v = cell.value as { richText?: { text: string; font?: { strike?: boolean } }[] } | null;
   return Boolean(v && typeof v === "object" && v.richText?.some((r) => r.text.trim() && r.font?.strike));
@@ -122,7 +141,7 @@ function isStruck(cell: Cell): boolean {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** A number from a savings cell: 25, "25.5", or Canadian French "25,00 $". */
-function amount(text: string): number | null {
+export function amount(text: string): number | null {
   const match = text.replace(/\s/g, "").replace(/\$/g, "").match(/^-?\d+(?:[.,]\d+)?$/);
   if (!match) return null;
   const n = Number(match[0].replace(",", "."));
@@ -275,6 +294,9 @@ export function describeIncrementalChanges(previous: IncrementalRequest, next: I
   for (const m of MARKET_ORDER) if ((previous.savings[m] ?? null) !== (next.savings[m] ?? null)) changes.push(`savings.${m}`);
   for (const m of MARKET_ORDER) if ((previous.prices?.[m] ?? null) !== (next.prices?.[m] ?? null)) changes.push(`price.${m}`);
   if ((previous.points ?? null) !== (next.points ?? null)) changes.push("points");
+  if ((previous.coupon?.code ?? "") !== (next.coupon?.code ?? "")) changes.push("coupon.code");
+  if ((previous.coupon?.startDate ?? null) !== (next.coupon?.startDate ?? null) || (previous.coupon?.endDate ?? null) !== (next.coupon?.endDate ?? null)) changes.push("coupon.dates");
+  if ((previous.coupon?.maxRedemptions ?? null) !== (next.coupon?.maxRedemptions ?? null)) changes.push("coupon.maxRedemptions");
   if ((previous.promotion?.startDate ?? null) !== (next.promotion?.startDate ?? null) || (previous.promotion?.endDate ?? null) !== (next.promotion?.endDate ?? null)) changes.push("promotion.dates");
   if ((previous.promotion?.specialRequests ?? []).join("\n") !== (next.promotion?.specialRequests ?? []).join("\n")) changes.push("promotion.specialRequests");
   for (const key of ["configurable", "bom", "quantity"] as const) if (previous[key] !== next[key]) changes.push(key);

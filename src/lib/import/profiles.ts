@@ -4,6 +4,8 @@ import type { FormatId } from "./detect";
 import { crossCheck, parseEuSkuWorkbook } from "./euSkuRequest";
 import { EU_FORMAT_ID, toSkuRequest } from "./euToSku";
 import {
+  COUPON_ENTITY,
+  COUPON_FORMAT_ID,
   INCREMENTAL_ENTITY,
   INCREMENTAL_FORMAT_ID,
   INCREMENTAL_EU_ENTITY,
@@ -16,6 +18,7 @@ import {
   type IncrementalRequest,
 } from "./incrementalRequest";
 import { parseEuIncrementalDocument } from "./euIncrementalRequest";
+import { parseCouponWorkbook } from "./couponRequest";
 import { EU_VIP_ENTITY, EU_VIP_FORMAT_ID, parseEuVipWorkbook } from "./euVipRequest";
 import { analyzeSkuBatch, describeSkuChanges, provisionalKey, validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
 import { WORD_PARAGRAPHS_FORMAT_ID, parseWordParagraphRequests } from "./wordParagraphRequest";
@@ -266,8 +269,45 @@ const incrementalsEu: ImportProfile<IncrementalRequest> = {
   analyzeBatch: analyzeEuIncrementalBatch,
 };
 
+/** One error per repeated SKU or repeated coupon code within an upload; the first occurrence is the one that counts. */
+function analyzeCouponBatch(entries: BatchEntry<IncrementalRequest>[]): Map<number, ParseIssue[]> {
+  const result = analyzeIncrementalBatch(entries);
+  const codes = new Map<string, number>();
+  entries.forEach((entry, index) => {
+    const code = (entry.entity.data.coupon?.code ?? "").trim().toUpperCase();
+    if (!code) return;
+    const first = codes.get(code);
+    if (first === undefined) codes.set(code, index);
+    else result.set(index, [...(result.get(index) ?? []), { severity: "error", field: "coupon.code", message: `Coupon code ${code} is also used by SKU ${entries[first].entity.data.sku}.` }]);
+  });
+  return result;
+}
+
+const couponsUsCa: ImportProfile<IncrementalRequest> = {
+  id: COUPON_FORMAT_ID,
+  label: "US/CA Coupon programming request (Excel)",
+  entityType: COUPON_ENTITY,
+  format: "COUPON_US_CA_XLSX",
+  kinds: ["xlsx"],
+  parse(source) {
+    if (source.kind !== "xlsx") throw new Error("The Coupon programming request is an Excel workbook.");
+    // One entity per coupon. Its start date is the go-live date, which sets the sprint.
+    return parseCouponWorkbook(source.workbook).requests.map(({ request, issues }) => ({
+      entityKey: request.sku || `NEW-${request.coupon?.code || "coupon"}`,
+      markets: request.markets,
+      label: request.titles.enUS || request.titles.enCA || `SKU ${request.sku}`,
+      summary: { "savings.US": request.savings.US ?? null, "savings.CA": request.savings.CA ?? null, code: request.coupon?.code ?? "", status: request.cancelled ? "Cancelled" : "Build" },
+      launchDate: request.coupon?.startDate ?? null,
+      data: request,
+      issues,
+    }));
+  },
+  describeChanges: describeIncrementalChanges,
+  analyzeBatch: analyzeCouponBatch,
+};
+
 // Profiles differ in their data type; callers only see the erased interface.
-export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, euVipForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa, incrementalsMx, incrementalsEu] as unknown as ImportProfile[];
+export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, euVipForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa, incrementalsMx, incrementalsEu, couponsUsCa] as unknown as ImportProfile[];
 
 export function getImportProfile(id: string): ImportProfile | undefined {
   return IMPORT_PROFILES.find((profile) => profile.id === id);

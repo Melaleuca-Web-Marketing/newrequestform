@@ -6,6 +6,8 @@ import { EU_FORMAT_ID, toSkuRequest } from "./euToSku";
 import {
   COUPON_ENTITY,
   COUPON_FORMAT_ID,
+  COUPON_MX_ENTITY,
+  COUPON_MX_FORMAT_ID,
   INCREMENTAL_ENTITY,
   INCREMENTAL_FORMAT_ID,
   INCREMENTAL_EU_ENTITY,
@@ -18,7 +20,7 @@ import {
   type IncrementalRequest,
 } from "./incrementalRequest";
 import { parseEuIncrementalDocument } from "./euIncrementalRequest";
-import { parseCouponWorkbook } from "./couponRequest";
+import { parseCouponWorkbook, type CouponRegion } from "./couponRequest";
 import { EU_VIP_ENTITY, EU_VIP_FORMAT_ID, parseEuVipWorkbook } from "./euVipRequest";
 import { analyzeSkuBatch, describeSkuChanges, provisionalKey, validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
 import { WORD_PARAGRAPHS_FORMAT_ID, parseWordParagraphRequests } from "./wordParagraphRequest";
@@ -183,7 +185,10 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 /** The first day of the month a programming request is named for ("NA Dec 2026 INC Programming Request.xlsx"), which sets its sprint. */
 export function monthFromFileName(fileName: string): string | null {
   const match = fileName.match(/(?<![a-z])(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s_-]*(20\d\d)\b/i);
-  return match ? `${match[2]}-${String(MONTHS.indexOf(match[1].toLowerCase()) + 1).padStart(2, "0")}-01` : null;
+  if (match) return `${match[2]}-${String(MONTHS.indexOf(match[1].toLowerCase()) + 1).padStart(2, "0")}-01`;
+  // "MX 01_2027 Coupon Request Form": a month number and a year.
+  const numeric = fileName.match(/(?<!\d)(0[1-9]|1[0-2])[\s_-](20\d\d)(?!\d)/);
+  return numeric ? `${numeric[2]}-${numeric[1]}-01` : null;
 }
 
 /** One duplicate-SKU error per repeated SKU within an upload; the first occurrence is the one that counts. */
@@ -283,31 +288,46 @@ function analyzeCouponBatch(entries: BatchEntry<IncrementalRequest>[]): Map<numb
   return result;
 }
 
-const couponsUsCa: ImportProfile<IncrementalRequest> = {
-  id: COUPON_FORMAT_ID,
-  label: "US/CA Coupon programming request (Excel)",
-  entityType: COUPON_ENTITY,
-  format: "COUPON_US_CA_XLSX",
-  kinds: ["xlsx"],
-  parse(source) {
-    if (source.kind !== "xlsx") throw new Error("The Coupon programming request is an Excel workbook.");
-    // One entity per coupon. Its start date is the go-live date, which sets the sprint.
-    return parseCouponWorkbook(source.workbook).requests.map(({ request, issues }) => ({
-      entityKey: request.sku || `NEW-${request.coupon?.code || "coupon"}`,
-      markets: request.markets,
-      label: request.titles.enUS || request.titles.enCA || `SKU ${request.sku}`,
-      summary: { "savings.US": request.savings.US ?? null, "savings.CA": request.savings.CA ?? null, code: request.coupon?.code ?? "", status: request.cancelled ? "Cancelled" : "Build" },
-      launchDate: request.coupon?.startDate ?? null,
-      data: request,
-      issues,
-    }));
-  },
-  describeChanges: describeIncrementalChanges,
-  analyzeBatch: analyzeCouponBatch,
-};
+/** The two Coupon profiles differ in the layout they read and the entity type they are tracked under. */
+function couponProfile(options: { id: string; label: string; entityType: string; format: FormatId; region: CouponRegion }): ImportProfile<IncrementalRequest> {
+  return {
+    id: options.id,
+    label: options.label,
+    entityType: options.entityType,
+    format: options.format,
+    kinds: ["xlsx"],
+    parse(source, { fileName }) {
+      if (source.kind !== "xlsx") throw new Error("The Coupon programming request is an Excel workbook.");
+      const fromFileName = monthFromFileName(fileName);
+      // One entity per coupon. Its start date is the go-live date, which sets the sprint.
+      return parseCouponWorkbook(source.workbook, options.region).requests.map(({ request, issues }) => {
+        const start = request.coupon?.startDate ?? null;
+        // A draft form often has no usable dates yet; the month in the file name ("MX 01_2027 ...") still says which sprint it is for.
+        const fallback: ParseIssue[] = !start && fromFileName && !request.cancelled
+          ? [{ severity: "info", field: "coupon.dates", message: `The sprint is taken from the month in the file name (${fromFileName.slice(0, 7)}).` }]
+          : [];
+        return {
+          entityKey: request.sku || `NEW-${request.coupon?.code || "coupon"}`,
+          markets: request.markets,
+          // The English title is the one the team reads at a glance; for Mexico it is the source text the Spanish title was written from.
+          label: request.sourceTitle || request.titles.enUS || request.titles.enCA || request.titles.esMX || `SKU ${request.sku}`,
+          summary: Object.fromEntries([...request.markets.map((m) => [`savings.${m}`, request.savings[m] ?? null]), ["code", request.coupon?.code ?? ""], ["status", request.cancelled ? "Cancelled" : "Build"]]),
+          launchDate: start ?? fromFileName,
+          data: request,
+          issues: [...issues, ...fallback],
+        };
+      });
+    },
+    describeChanges: describeIncrementalChanges,
+    analyzeBatch: analyzeCouponBatch,
+  };
+}
+
+const couponsUsCa = couponProfile({ id: COUPON_FORMAT_ID, label: "US/CA Coupon programming request (Excel)", entityType: COUPON_ENTITY, format: "COUPON_US_CA_XLSX", region: "NA" });
+const couponsMx = couponProfile({ id: COUPON_MX_FORMAT_ID, label: "MX Coupon request form (Excel)", entityType: COUPON_MX_ENTITY, format: "COUPON_MX_XLSX", region: "MX" });
 
 // Profiles differ in their data type; callers only see the erased interface.
-export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, euVipForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa, incrementalsMx, incrementalsEu, couponsUsCa] as unknown as ImportProfile[];
+export const IMPORT_PROFILES: readonly ImportProfile[] = [euSkuForm, euVipForm, wordTableForm, wordParagraphForm, aiJsonForm, incrementalsUsCa, incrementalsMx, incrementalsEu, couponsUsCa, couponsMx] as unknown as ImportProfile[];
 
 export function getImportProfile(id: string): ImportProfile | undefined {
   return IMPORT_PROFILES.find((profile) => profile.id === id);

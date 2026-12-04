@@ -1,5 +1,5 @@
-import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { loadWorkbook } from "./loadWorkbook";
 import { detectFormat, FORMAT_LABEL, type Detection } from "./detect";
 import { AUTO_PROFILE, getImportProfile, profileForFormat, type ImportProfile, type ImportSource, type ParsedEntity } from "./profiles";
 
@@ -9,9 +9,7 @@ export type ParseFileResult =
 
 async function openSource(data: Buffer, kind: Detection["container"]): Promise<ImportSource | null> {
   if (kind === "xlsx") {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(data as unknown as ArrayBuffer);
-    return { kind: "xlsx", workbook };
+    return { kind: "xlsx", workbook: await loadWorkbook(data) };
   }
   if (kind === "json") {
     const text = data.toString("utf8");

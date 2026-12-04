@@ -88,7 +88,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     (!owner || (owner === "unassigned" ? !item.tracking.owner : item.tracking.owner === owner)) &&
     (scope === "all" || (scope === "mine" ? isMine(item.tracking.owner) : !item.tracking.owner)) &&
     // US/Canada, Mexico and Europe Incrementals sit side by side in a sprint; the market filter only applies to them.
-    (item.kind !== "incremental" || market === "all" || incrementalRegion(item) === market) &&
+    (!(item.kind === "incremental" || item.kind === "coupon") || market === "all" || incrementalRegion(item) === market) &&
     `${item.sku} ${item.name} ${item.requestTitle} ${item.requestId} ${item.requester}`.toLowerCase().includes(search.toLowerCase()));
   const base = scoped.filter((item) => item.kind === kind);
   const incrementals = kind === "incremental";
@@ -186,8 +186,9 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
         <option value="">Any author</option><option value="unassigned">Unassigned author</option>
         {owners.map((o) => <option key={o}>{o}</option>)}
       </select>
-      {incrementals && new Set(items.filter((i) => i.kind === "incremental").map(incrementalRegion)).size > 1 && <select aria-label="Market" className={`${controlClass} min-w-36`} value={market} onChange={(e) => setMarket(e.target.value as typeof market)}>
-        <option value="all">All markets</option><option value="na">US / Canada</option><option value="mx">Mexico</option><option value="eu">Europe</option>
+      {(incrementals || coupons) && new Set(items.filter((i) => i.kind === kind).map(incrementalRegion)).size > 1 && <select aria-label="Market" className={`${controlClass} min-w-36`} value={market} onChange={(e) => setMarket(e.target.value as typeof market)}>
+        <option value="all">All markets</option>
+        {([["na", "US / Canada"], ["mx", "Mexico"], ["eu", "Europe"]] as const).filter(([key]) => items.some((i) => i.kind === kind && incrementalRegion(i) === key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>}
       {!checklist && layout === "sheet" && <select aria-label="Language columns" className={`${controlClass} min-w-36`} value={region} onChange={(e) => setRegion(e.target.value as Region)}>
         <option value="NA">US / Canada</option><option value="EU">Europe</option><option value="MX">Mexico</option><option value="ALL">All languages</option>

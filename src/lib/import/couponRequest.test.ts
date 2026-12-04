@@ -4,7 +4,8 @@ import { detectFormat } from "./detect";
 import { parseImportFile } from "./parseFile";
 import { couponTitleAmounts } from "./couponRequest";
 import { describeIncrementalChanges, type IncrementalRequest } from "./incrementalRequest";
-import { couponFile, type CouponBlock, type CouponFileOptions } from "./testCouponWorkbook";
+import { couponFile, couponMxFile, withNamespacePrefix, type CouponBlock, type CouponFileOptions, type MxCouponBlock } from "./testCouponWorkbook";
+import { monthFromFileName } from "./profiles";
 import { incrementalFile } from "./testIncrementalWorkbook";
 
 const parse = async (blocks: CouponBlock[], options?: CouponFileOptions, fileName = "December Coupon Programming Request.xlsx") => {
@@ -124,4 +125,99 @@ test("changes between versions include the code, the dates and the redemption li
   const b = (await parse([{ sku: 1, code: "ABCDEG", end: new Date(Date.UTC(2027, 0, 5)), max: 3 }])).entities[0].data as IncrementalRequest;
   assert.deepEqual(describeIncrementalChanges(a, b).sort(), ["coupon.code", "coupon.dates", "coupon.maxRedemptions"]);
   assert.deepEqual(describeIncrementalChanges(a, a), []);
+});
+
+// ---- Mexico -------------------------------------------------------------------------------------------------------------
+
+const MX_FILE = "MX 01_2027 Coupon Request Form - DRAFT.xlsx";
+const parseMx = async (blocks: MxCouponBlock[], fileName = MX_FILE, wrap?: (file: Buffer) => Promise<Buffer>) => {
+  const file = await couponMxFile(blocks);
+  const result = await parseImportFile(wrap ? await wrap(file) : file, fileName, "");
+  if (!result.ok) throw new Error(result.error);
+  return result;
+};
+const mxIssues = async (block: MxCouponBlock, fileName = MX_FILE) =>
+  (await parseMx([{ sku: 100, code: "ABC123", ...block }], fileName)).entities[0].issues.filter((i) => i.severity !== "info" && i.field !== "format").map((i) => [i.severity, i.field]);
+const JUNK_DATE = new Date(Date.UTC(1905, 6, 19)); // Excel serial 2026: a year typed into a date cell
+
+test("the Mexico coupon form is recognised by its MX Spanish row, and US/Canada coupons are not mistaken for it", async () => {
+  const mx = await detectFormat(await couponMxFile([{ sku: 100, code: "ABC123" }]));
+  assert.equal(mx.format, "COUPON_MX_XLSX");
+  assert.equal(mx.ambiguous, false);
+  const na = await detectFormat(await couponFile([{ sku: 100, code: "ABCDEF" }]));
+  assert.equal(na.format, "COUPON_US_CA_XLSX");
+  assert.equal(na.ambiguous, false);
+});
+
+test("a Mexico coupon is its SKU and code, the Spanish title customers see, the English source, and Pack Savings in pesos", async () => {
+  const result = await parseMx([{ sku: 49780, code: "RWB031", english: "Save $31.00 on Renew Body Wash", spanish: "Ahorre $31.00 en Jabón líquido para el cuerpo Renew", savings: 31, prices: [139, 139], points: 4, bom: "3620", image: "3620" }]);
+  assert.equal(result.profile.entityType, "COUPON_MX");
+  const [entity] = result.entities;
+  const r = entity.data as IncrementalRequest;
+  assert.deepEqual([r.sku, r.markets, r.coupon?.code, r.coupon?.startDate], ["49780", ["MX"], "RWB031", "2027-01-01"]);
+  assert.deepEqual(r.titles, { esMX: "Ahorre $31.00 en Jabón líquido para el cuerpo Renew" });
+  assert.equal(r.sourceTitle, "Save $31.00 on Renew Body Wash");
+  assert.deepEqual([r.savings, r.prices, r.titleSavings, r.points], [{ MX: 31 }, { MX: 139 }, { MX: 31 }, 4]);
+  assert.deepEqual([r.configurable, r.bom, r.imageSkus, r.quantity, r.accessories], ["No", "3620", ["3620"], 1, []]);
+  assert.deepEqual(entity.issues.filter((i) => i.severity !== "info"), []);
+  assert.deepEqual([entity.entityKey, entity.launchDate, entity.label], ["49780", "2027-01-01", "Save $31.00 on Renew Body Wash"]);
+  assert.deepEqual(entity.summary, { "savings.MX": 31, code: "RWB031", status: "Build" });
+});
+
+test("a date that is really a number typed into a date cell is not used; a draft falls back to the month in the file name", async () => {
+  const bad = (await parseMx([{ sku: 1, code: "ABC123", start: JUNK_DATE, end: JUNK_DATE }])).entities[0];
+  assert.equal((bad.data as IncrementalRequest).coupon?.startDate, null);
+  assert.equal(bad.launchDate, "2027-01-01", "from 'MX 01_2027' in the file name");
+  assert.deepEqual(bad.issues.map((i) => [i.severity, i.field]), [["warning", "coupon.dates"], ["info", "coupon.dates"]]);
+  assert.match(bad.issues[0].message, /reads as 1905-07-19, which is not a plausible coupon date/);
+  assert.match(bad.issues[1].message, /taken from the month in the file name \(2027-01\)/);
+  // Unreadable text is flagged too.
+  assert.deepEqual(await mxIssues({ start: "TBD" }), [["warning", "coupon.dates"]]);
+  // No month in the file name to fall back on: no sprint, and no note about it.
+  const none = (await parseMx([{ sku: 1, code: "ABC123", start: JUNK_DATE }], "Coupon Request Form.xlsx")).entities[0];
+  assert.equal(none.launchDate, null);
+  assert.deepEqual(none.issues.map((i) => i.severity), ["warning"]);
+  // A real start date wins over the file name.
+  assert.equal((await parseMx([{ sku: 1, code: "ABC123", start: new Date(Date.UTC(2027, 1, 3)) }])).entities[0].launchDate, "2027-02-03");
+});
+
+test("the Spanish title is required, the English source is not, and each row's title must state its savings", async () => {
+  assert.deepEqual(await mxIssues({ spanish: "" }), [["error", "title.esMX"]]);
+  assert.deepEqual(await mxIssues({ english: "" }), [], "the English text is a reference, not what customers see");
+  assert.deepEqual(await mxIssues({ spanish: "Ahorre $35.00 en Item" }), [["warning", "title.esMX"]]);
+  assert.deepEqual(await mxIssues({ english: "Save $35.00 on Item" }), [["warning", "title.source"]]);
+  assert.deepEqual(await mxIssues({ spanish: "Ahorre $ en Item" }), [["warning", "title.esMX"]]);
+  assert.deepEqual(await mxIssues({ prices: [139, 150] }), [["warning", "price.MX"]]);
+  assert.ok((await mxIssues({ savings: "" })).some((i) => i[0] === "error" && i[1] === "savings.MX"), "no Pack Savings is an error");
+});
+
+test("a choice coupon (Yes) lists the SKUs to choose from, and a single-product coupon (No) lists one", async () => {
+  assert.deepEqual(await mxIssues({ config: "Yes", bom: "60124, 60125" }), []);
+  assert.deepEqual(await mxIssues({ config: "No", bom: "3620" }), []);
+  assert.deepEqual(await mxIssues({ config: "Yes", bom: "60124" }), [["warning", "configurable"]]);
+  assert.deepEqual(await mxIssues({ config: "No", bom: "60124, 60125" }), [["warning", "configurable"]]);
+});
+
+test("a struck-through Mexico coupon is cancelled; several coupons come out in order; a repeated SKU or code is flagged", async () => {
+  const result = await parseMx([{ sku: 1, code: "AAA111" }, { sku: 2, code: "BBB222", struck: true }, { sku: 3, code: "aaa111" }, { sku: 1, code: "CCC333" }]);
+  assert.deepEqual(result.entities.map((e) => e.entityKey), ["1", "2", "3", "1"]);
+  assert.deepEqual([(result.entities[1].data as IncrementalRequest).cancelled, result.entities[1].summary.status], [true, "Cancelled"]);
+  const analysis = result.profile.analyzeBatch(result.entities.map((entity) => ({ fileName: "f.xlsx", folder: "", entity })));
+  assert.deepEqual(analysis.get(2)!.map((i) => i.field), ["coupon.code"]);
+  assert.deepEqual(analysis.get(3)!.map((i) => i.field), ["sku"]);
+});
+
+test("a workbook whose XML elements all carry a namespace prefix is imported", async () => {
+  const result = await parseMx([{ sku: 49780, code: "RWB031" }], MX_FILE, withNamespacePrefix);
+  assert.deepEqual(result.entities.map((e) => e.entityKey), ["49780"]);
+  assert.equal(result.detection.format, "COUPON_MX_XLSX");
+});
+
+test("the month in a file name: a month name and year, or a month number and year", () => {
+  assert.equal(monthFromFileName("MX 01_2027 Coupon Request Form - DRAFT.xlsx"), "2027-01-01");
+  assert.equal(monthFromFileName("Coupons 12-2026.xlsx"), "2026-12-01");
+  assert.equal(monthFromFileName("MX January 2027 INC Programming Request.xlsx"), "2027-01-01");
+  assert.equal(monthFromFileName("IT_EU_Promo_Request_Form_1126_vs1.docx"), null);
+  assert.equal(monthFromFileName("13_2027 draft.xlsx"), null);
+  assert.equal(monthFromFileName("Coupon Request Form.xlsx"), null);
 });

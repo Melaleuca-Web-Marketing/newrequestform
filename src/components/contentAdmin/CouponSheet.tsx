@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import EditableBuildCell from "./EditableBuildCell";
 import { Progress, Step, useAuthorInitials } from "./BuildSheet";
 import { COPY_LOCALES, COUPON_STEPS, INCREMENTAL_STEPS, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
-import { stepProgress, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
+import { INCREMENTAL_REGION_LABEL, incrementalRegion, stepProgress, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
 
 type Props = {
   items: ContentSku[]; disabled: boolean; onEdit: (key: string) => void;
@@ -15,8 +15,8 @@ type Props = {
 };
 const th = "border-r border-cyan-500 px-3 py-4 text-center align-middle font-semibold whitespace-normal";
 const td = "border-r border-b border-border px-3 py-3 align-top text-center";
-const ALL_LANGUAGES = ["enUS", "esUS", "enCA", "frCA"] as const;
-const SAVINGS = [{ culture: "enUS", label: "US Pack Savings" }, { culture: "enCA", label: "CDN Pack Savings" }] as const;
+const ALL_LANGUAGES = ["enUS", "esUS", "enCA", "frCA", "esMX"] as const;
+const SAVINGS = [{ culture: "enUS", label: "US Pack Savings" }, { culture: "enCA", label: "CDN Pack Savings" }, { culture: "esMX", label: "MX Pack Savings" }] as const;
 
 async function copyText(text: string, what: string) {
   try { await navigator.clipboard.writeText(text); toast.success(`${what} copied.`); }
@@ -33,15 +33,19 @@ export default function CouponSheet({ items, disabled, onEdit, onCheckoff, onSav
   const step = (item: ContentSku, key: string, label: string) => <Step item={item} step={key} label={label} disabled={disabled} initials={initials} onCheckoff={onCheckoff} />;
   const none = (why: string) => <span className="text-xs text-muted-foreground" title={why}>—</span>;
   const shown = ALL_LANGUAGES.filter((l) => items.some((i) => i.markets.includes(l)));
-  const languages = shown.length ? shown : ALL_LANGUAGES;
-  const width = 110 + 330 + 150 + 220 + 120 + languages.length * 260 + SAVINGS.length * 150 + 220 + 130 + 130;
+  const languages = shown.length ? shown : ALL_LANGUAGES.slice(0, 4);
+  // Only the markets some coupon in view has Pack Savings for get a column, and region badges only help when the view mixes regions.
+  const savingsShown = SAVINGS.filter((s) => items.some((i) => Object.hasOwn(i.source.savings, s.culture)));
+  const savingsColumns = savingsShown.length ? savingsShown : SAVINGS.slice(0, 2);
+  const mixed = new Set(items.map(incrementalRegion)).size > 1;
+  const width = 110 + 330 + 150 + 220 + 120 + languages.length * 260 + savingsColumns.length * 150 + 220 + 130 + 130;
   return <div>
     <div className="border-b px-4 py-3 text-xs text-muted-foreground"><p>Coupons are hidden SKUs. Work down each row as you add the SKU in the CMS: enter the SKU, paste each title, set the Pack Savings, put the coupon code in the Tips &amp; Tricks field, turn the Hidden toggle on, then confirm it is live. Click a step to record your initials.</p></div>
     <div className="max-h-[65vh] overflow-auto" role="region" aria-label="Coupon build checklist" tabIndex={0}>
       <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width }}>
         <colgroup>
           <col style={{ width: 110 }} /><col style={{ width: 330 }} /><col style={{ width: 150 }} /><col style={{ width: 220 }} /><col style={{ width: 120 }} />
-          {languages.map((l) => <col key={l} style={{ width: 260 }} />)}{SAVINGS.map((s) => <col key={s.culture} style={{ width: 150 }} />)}
+          {languages.map((l) => <col key={l} style={{ width: 260 }} />)}{savingsColumns.map((s) => <col key={s.culture} style={{ width: 150 }} />)}
           <col style={{ width: 220 }} /><col style={{ width: 130 }} /><col style={{ width: 130 }} />
         </colgroup>
         <thead className="sticky top-0 z-30 bg-[#0f9fcb] text-white"><tr>
@@ -49,7 +53,7 @@ export default function CouponSheet({ items, disabled, onEdit, onCheckoff, onSav
           <th className={`${th} sticky left-[110px] z-40 bg-[#0f9fcb] text-left shadow-[3px_0_0_0_#94a3b8]`}>Product Title</th>
           <th className={th}>Request</th><th className={th}>Notes</th><th className={th}>{INCREMENTAL_STEPS.incrementalSku}</th>
           {languages.map((l) => <th key={l} className={th}>{COPY_LOCALES[l]} title</th>)}
-          {SAVINGS.map((s) => <th key={s.culture} className={th}>{s.label}</th>)}
+          {savingsColumns.map((s) => <th key={s.culture} className={th}>{s.label}</th>)}
           <th className={th}>{COUPON_STEPS.couponCode}<span className="block text-xs font-normal opacity-80">CMS: Tips &amp; Tricks</span></th>
           <th className={th}>{INCREMENTAL_STEPS.hidden}</th><th className={th}>Live</th>
         </tr></thead>
@@ -62,6 +66,7 @@ export default function CouponSheet({ items, disabled, onEdit, onCheckoff, onSav
             <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}>
               <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
               <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Coupon</span>
+              {mixed && <span className="ml-1 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">{INCREMENTAL_REGION_LABEL[incrementalRegion(item)]}</span>}
               {off && <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200">Cancelled</span>}
               {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
               {item.validation && item.validation.warningCount + item.validation.errorCount > 0 && !off && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200" title="See the request for details">{item.validation.errorCount + item.validation.warningCount} to check</span>}
@@ -76,7 +81,7 @@ export default function CouponSheet({ items, disabled, onEdit, onCheckoff, onSav
                 {step(item, `copy.${l}`, `${COPY_LOCALES[l]} title`)}
               </div>}
             </td>)}
-            {SAVINGS.map((s) => <td key={s.culture} className={td}>
+            {savingsColumns.map((s) => <td key={s.culture} className={td}>
               {off ? none("Cancelled") : Object.hasOwn(item.source.savings, s.culture)
                 ? <div className="space-y-1"><div className="text-xs tabular-nums">${item.source.savings[s.culture]}</div>{step(item, `savings.${s.culture}`, s.label)}</div>
                 : none("The request has no Pack Savings for this market")}

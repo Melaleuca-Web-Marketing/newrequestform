@@ -82,7 +82,7 @@ export function vipFingerprints(request: SkuRequest): Record<string, string> {
 }
 
 /** The savings step each market's Pack Savings is tracked under for a Coupon (the same culture keys the SKU sheet uses). */
-export const COUPON_SAVINGS_CULTURE = { US: "enUS", CA: "enCA" } as const;
+export const COUPON_SAVINGS_CULTURE = { US: "enUS", CA: "enCA", MX: "esMX" } as const;
 
 /**
  * Fingerprints for a US/CA Coupon: each language's title, the Pack Savings per market, the coupon code, the SKU, and the live check
@@ -92,7 +92,7 @@ export function couponFingerprints(request: IncrementalRequest): Record<string, 
   const out: Record<string, string> = {};
   const cultures = offeredCultures(request);
   for (const culture of cultures) out[`copy.${culture}`] = hash(request.titles[culture] ?? "");
-  for (const market of ["US", "CA"] as const) if (request.markets.includes(market)) out[`savings.${COUPON_SAVINGS_CULTURE[market]}`] = hash(request.savings[market] ?? null);
+  for (const market of ["US", "CA", "MX"] as const) if (request.markets.includes(market)) out[`savings.${COUPON_SAVINGS_CULTURE[market]}`] = hash(request.savings[market] ?? null);
   out.couponCode = hash((request.coupon?.code ?? "").trim());
   out.incrementalSku = hash(request.sku);
   out.hidden = hash(true);

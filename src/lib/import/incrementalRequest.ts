@@ -23,8 +23,12 @@ export const isIncrementalEntity = (entityType: string) => INCREMENTAL_ENTITIES.
  * "Tips & Tricks" field), dates and a redemption limit. It reuses the Incremental model and is tracked as its own kind of request.
  */
 export const COUPON_ENTITY = "COUPON_US_CA";
-export const isCouponEntity = (entityType: string) => entityType === COUPON_ENTITY;
+/** Mexico's coupons are their own type: the same SKU number is routinely requested as a US/CA coupon in the same sprint. */
+export const COUPON_MX_ENTITY = "COUPON_MX";
+export const COUPON_ENTITIES = [COUPON_ENTITY, COUPON_MX_ENTITY];
+export const isCouponEntity = (entityType: string) => COUPON_ENTITIES.includes(entityType);
 export const COUPON_FORMAT_ID = "COUPON_US_CA_XLSX";
+export const COUPON_MX_FORMAT_ID = "COUPON_MX_XLSX";
 
 /** What the Coupon programming request says about the coupon itself. */
 export interface CouponDetails {

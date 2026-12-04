@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { couponFile, type CouponBlock } from "../import/testCouponWorkbook";
+import { couponFile, couponMxFile, type CouponBlock, type MxCouponBlock } from "../import/testCouponWorkbook";
 import { incrementalFile } from "../import/testIncrementalWorkbook";
 import { CheckoffInput, type CheckoffAction } from "./buildSheet";
 import { couponRequiredSteps, isBuildComplete, stepProgress } from "./types";
@@ -80,6 +80,45 @@ test("a US/CA Coupon becomes a hidden-SKU build row with a coupon-code step, and
     // The same SKU number in the US/Canada Incrementals file in the same sprint is a different request.
     const inc = await stage(await incrementalFile([{ sku: "100" }]), "NA Dec 2026 INC Programming Request.xlsx");
     assert.deepEqual(inc.map((r) => [r.entityType, r.version]), [["INCREMENTAL", 1]]);
+
+    // Mexico: the same SKU number in the same sprint is a separate coupon, with a shorter checklist (one language, one savings step).
+    const mxFile = "MX 01_2027 Coupon Request Form - DRAFT.xlsx";
+    const mxBlock: MxCouponBlock = { sku: 100, code: "RWB031", english: "Save $31.00 on Item 100", spanish: "Ahorre $31.00 en 100", savings: 31 };
+    const mxRows = await stage(await couponMxFile([mxBlock]), mxFile);
+    assert.deepEqual(mxRows.map((r) => [r.entityType, r.entityKey, r.version]), [["COUPON_MX", "100", 1]], "its own entity, not version 5 of the US/Canada coupon");
+    await accept(mxRows);
+    const same = (await items()).filter((i) => i.sku === "100");
+    assert.equal(same.length, 2);
+    assert.deepEqual(same.find((i) => !i.markets.includes("esMX"))!.markets, ["enUS", "esUS", "enCA", "frCA"], "the US/Canada coupon is untouched");
+    const mxCurrent = async () => (await items()).find((i) => i.sku === "100" && i.markets.includes("esMX"))!;
+    let mx = await mxCurrent();
+    assert.deepEqual([mx.markets, mx.name, mx.titles, mx.source.savings, mx.coupon?.code], [["esMX"], "Save $31.00 on Item 100", { esMX: "Ahorre $31.00 en 100" }, { esMX: "31" }, "RWB031"]);
+    assert.deepEqual(couponRequiredSteps(mx), ["incrementalSku", "copy.esMX", "savings.esMX", "couponCode", "hidden", "liveSku"]);
+    assert.match(mx.contentBundle, /English source title \(not shown to customers\): Save \$31.00 on Item 100/);
+    assert.match(mx.contentBundle, /Pack Savings MX: \$31/);
+    assert.match(mx.contentBundle, /Coupon code \(CMS "Tips & Tricks" field\): RWB031/);
+    for (const key of couponRequiredSteps(mx)) mx = (await recordImportCheckoff(mx.id, checkoff(mx, key), "tester@example.com"))!;
+    assert.equal(isBuildComplete(mx), true);
+
+    const mxStale = () => couponRequiredSteps(mx).filter((key) => mx.checkoffs[key]?.sourceUpdatedAt !== mx.sourceUpdatedAt);
+    const mxRevise = async (changes: Partial<MxCouponBlock>) => {
+      await accept(await stage(await couponMxFile([{ ...mxBlock, ...changes }]), mxFile));
+      mx = await mxCurrent();
+      return mxStale();
+    };
+    // The English source text is a reference: changing only it needs nothing re-checked.
+    assert.deepEqual(await mxRevise({ english: "Save $31.00 on the Item 100 pack" }), []);
+    assert.equal(mx.importInfo?.version, 2);
+    // The Spanish title customers see: that language and the live check.
+    assert.deepEqual(await mxRevise({ english: "Save $31.00 on the Item 100 pack", spanish: "Ahorre $31.00 en el paquete 100" }), ["copy.esMX", "liveSku"]);
+    await recordImportCheckoffs(mx, ["copy.esMX", "liveSku"]);
+    // Only the Pack Savings.
+    assert.deepEqual(await mxRevise({ english: "Save $31.00 on the Item 100 pack", spanish: "Ahorre $31.00 en el paquete 100", savings: 35 }), ["savings.esMX"]);
+
+    async function recordImportCheckoffs(item: typeof mx, keys: string[]) {
+      for (const key of keys) item = (await recordImportCheckoff(item.id, checkoff(item, key), "tester@example.com"))!;
+      mx = item;
+    }
   } finally {
     await prisma.$disconnect();
     if (previousUrl === undefined) delete process.env.DATABASE_URL;

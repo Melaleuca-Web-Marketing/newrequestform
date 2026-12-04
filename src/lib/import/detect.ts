@@ -3,6 +3,7 @@ import ExcelJS from "exceljs";
 import { readDocxStructure, type DocxStructure } from "./docx";
 import { AI_SCHEMA_ID, extractJson, looksLikeJson } from "./aiImport";
 import { marketFromHeading } from "./skuModel";
+import { loadWorkbook } from "./loadWorkbook";
 
 export { readDocxStructure };
 export type { DocxStructure };
@@ -14,7 +15,7 @@ export type { DocxStructure };
  * market, or the language, so the same template is recognised for US, Canada, Mexico or the EU.
  */
 
-export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "INCREMENTAL_MX_XLSX" | "INCREMENTAL_EU_DOCX" | "EU_VIP_XLSX" | "COUPON_US_CA_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
+export type FormatId = "EU_SKU_XLSX" | "INCREMENTAL_US_CA_XLSX" | "INCREMENTAL_MX_XLSX" | "INCREMENTAL_EU_DOCX" | "EU_VIP_XLSX" | "COUPON_US_CA_XLSX" | "COUPON_MX_XLSX" | "SKU_WORD_PARAGRAPHS" | "SKU_WORD_TABLE" | "SKU_JSON" | "TRANSLATION_WORD" | "UNKNOWN";
 export const FORMAT_LABEL: Record<FormatId, string> = {
   EU_SKU_XLSX: "EU SKU Request Form (Excel)",
   INCREMENTAL_US_CA_XLSX: "US/CA Incrementals programming request (Excel)",
@@ -22,6 +23,7 @@ export const FORMAT_LABEL: Record<FormatId, string> = {
   INCREMENTAL_EU_DOCX: "EU Incrementals promotion request (Word)",
   EU_VIP_XLSX: "EU VIP SKU Request Form (Excel)",
   COUPON_US_CA_XLSX: "US/CA Coupon programming request (Excel)",
+  COUPON_MX_XLSX: "MX Coupon request form (Excel)",
   SKU_WORD_PARAGRAPHS: "SKU Request Form (Word, paragraph style)",
   SKU_WORD_TABLE: "SKU Request Form (Word table)",
   SKU_JSON: "AI-extracted SKU request (JSON)",
@@ -59,6 +61,8 @@ export interface XlsxStructure {
   headerCells: string[];
   /** Column B text of the first sheet: the language each row is for in the Incrementals workbooks. Optional so older callers still work. */
   columnB?: string[];
+  /** Column C text: the language each row is for in the Coupon workbooks. */
+  columnC?: string[];
 }
 
 type Signal = { label: string; weight: number; test: () => boolean };
@@ -122,6 +126,19 @@ function fingerprints(docx: DocxStructure | null, xlsx: XlsxStructure | null): R
       { label: 'header "Savings"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^savings$/i.test(c.trim()))) },
       { label: 'header "Compass Admin Programming"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^compass admin programming$/i.test(c.trim()))) },
       { label: "a Coupons sheet", weight: 1, test: () => Boolean(xlsx?.sheetNames.some((n) => /coupon/i.test(n))) },
+      { label: "US/Canada language rows in column C", weight: 4, test: () => Boolean(xlsx?.columnC?.some((c) => /^(us|canada|canadian) (english|spanish|french)$/i.test(c.trim()))) },
+    ],
+    // The Mexico coupon form: the same blocks, labelled "Coupon SKU:", with an "MX English" (source) and an "MX Spanish" row.
+    COUPON_MX_XLSX: [
+      { label: 'label "6 Character Coupon Code"', weight: 4, test: () => has(labels, /^6 character coupon code/) },
+      { label: 'label "Max Quantity Redemption"', weight: 2, test: () => has(labels, /^max(imum)? quantity redemption/) },
+      { label: 'label "Coupon Programming Request"', weight: 2, test: () => has(labels, /coupon programming request/) },
+      { label: 'label "Start Date" and "End Date"', weight: 1, test: () => has(labels, /^start date/) && has(labels, /^end date/) },
+      { label: 'header "Product Title"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^product title$/i.test(c.trim()))) },
+      { label: 'header "Savings"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^savings$/i.test(c.trim()))) },
+      { label: 'header "Compass Admin Programming"', weight: 1, test: () => Boolean(xlsx?.headerCells.some((c) => /^compass admin programming$/i.test(c.trim()))) },
+      { label: 'label "Coupon SKU"', weight: 1, test: () => has(labels, /^coupon sku/) },
+      { label: '"MX Spanish" rows in column C', weight: 4, test: () => Boolean(xlsx?.columnC?.some((c) => /^mx spanish$/i.test(c.trim()))) },
     ],
     // The US/Canada Incrementals programming request: repeated "SKU:" header rows over Product Title / PC Savings / Compass Admin
     // Programming columns, then four rows per SKU (enUS, esUS, enCA, frCA).
@@ -257,8 +274,7 @@ export async function detectFormat(data: Buffer | ArrayBuffer): Promise<Detectio
   const document = zip.file("word/document.xml");
   if (document) return detectFromStructure({ docx: readDocxStructure(await document.async("string")) });
   if (zip.file("xl/workbook.xml")) {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(bytes as unknown as ArrayBuffer);
+    const workbook = await loadWorkbook(bytes);
     const sheet = workbook.worksheets[0];
     const text = (cell: ExcelJS.Cell) => {
       const v = cell.value as unknown;
@@ -275,13 +291,15 @@ export async function detectFormat(data: Buffer | ArrayBuffer): Promise<Detectio
     const labels: string[] = [];
     const headerCells: string[] = [];
     const columnB: string[] = [];
+    const columnC: string[] = [];
     sheet?.eachRow((row, n) => {
       if (n > 120) return;
       labels.push(text(row.getCell(1)).trim());
       columnB.push(text(row.getCell(2)).trim());
+      columnC.push(text(row.getCell(3)).trim());
       if (n <= 40) row.eachCell({ includeEmpty: false }, (cell, col) => { if (col >= 3) headerCells.push(text(cell).trim()); });
     });
-    return detectFromStructure({ xlsx: { sheetNames: workbook.worksheets.map((s) => s.name), labels, headerCells, columnB } });
+    return detectFromStructure({ xlsx: { sheetNames: workbook.worksheets.map((s) => s.name), labels, headerCells, columnB, columnC } });
   }
   return { container: "unknown", format: "UNKNOWN", confidence: 0, ambiguous: false, evidence: [], markets: [], alternatives: [], reason: "This is a zip archive, not a Word or Excel file." };
 }

@@ -4,7 +4,7 @@ import type { QaFinding, QaResult } from "@/lib/qa/types";
 import { richTextToPlainText } from "@/lib/richText";
 import type { ParseIssue, SkuRequest } from "@/lib/import/skuModel";
 import { applyCheckoff, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
-import { COUPON_ENTITY, INCREMENTAL_ENTITIES, isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
+import { COUPON_ENTITIES, INCREMENTAL_ENTITIES, isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import { EU_VIP_ENTITY, isVipEntity } from "@/lib/import/euVipRequest";
 import { originalLinks } from "@/lib/import/original.server";
 import { COUPON_SAVINGS_CULTURE, VIP_SAVINGS_CULTURE, couponFingerprints, incrementalFingerprints, savingsCultures, stepFingerprints, vipFingerprints } from "./stepFingerprints";
@@ -16,7 +16,7 @@ import type { ContentSku, TrackingForm } from "./types";
  * request and sprint, so a revised file keeps it. A newer staged version is shown as pending until it is accepted.
  */
 
-export const IMPORT_ENTITIES = ["SKU", EU_VIP_ENTITY, COUPON_ENTITY, ...INCREMENTAL_ENTITIES];
+export const IMPORT_ENTITIES = ["SKU", EU_VIP_ENTITY, ...COUPON_ENTITIES, ...INCREMENTAL_ENTITIES];
 export class ImportTrackingConflict extends Error {}
 
 type Client = Pick<Prisma.TransactionClient, "importTracking">;
@@ -192,9 +192,9 @@ function couponPart(row: AcceptedRow): Part {
   const request = JSON.parse(row.parsedJson) as IncrementalRequest;
   const cultures = offeredCultures(request);
   const coupon = request.coupon ?? { code: "", startDate: null, endDate: null, maxRedemptions: null };
-  // One Pack Savings step per market, tracked under the market's English culture.
+  // One Pack Savings step per market, tracked under the market's first culture (English for US/Canada, Spanish for Mexico).
   const savings: Record<string, string> = {};
-  for (const market of ["US", "CA"] as const) {
+  for (const market of ["US", "CA", "MX"] as const) {
     const amount = request.savings[market];
     if (request.markets.includes(market) && amount != null) savings[COUPON_SAVINGS_CULTURE[market]] = String(amount);
   }
@@ -203,7 +203,8 @@ function couponPart(row: AcceptedRow): Part {
     cancelled: request.cancelled,
     aiExtracted: false,
     sku: request.sku || "No SKU yet",
-    name: request.titles.enUS || request.titles.enCA || `SKU ${request.sku}`,
+    // The English title is the one the team reads at a glance; Mexico's is the source text its Spanish title was written from.
+    name: request.sourceTitle || request.titles.enUS || request.titles.enCA || request.titles.esMX || `SKU ${request.sku}`,
     goLiveDate: coupon.startDate ?? row.launchDate,
     markets: cultures,
     titles: Object.fromEntries(cultures.map((c) => [c, request.titles[c] ?? ""])),
@@ -217,7 +218,8 @@ function couponPart(row: AcceptedRow): Part {
       "",
       ...cultures.map((c) => `${CULTURE_LABEL[c]} title: ${request.titles[c] ?? ""}`),
       "",
-      ...(["US", "CA"] as const).filter((m) => request.markets.includes(m)).map((m) => `Pack Savings ${m}: $${request.savings[m] ?? ""}  (price ${request.prices?.[m] ?? ""})`),
+      ...(request.sourceTitle ? [`English source title (not shown to customers): ${request.sourceTitle}`, ""] : []),
+      ...(["US", "CA", "MX"] as const).filter((m) => request.markets.includes(m)).map((m) => `Pack Savings ${m}: $${request.savings[m] ?? ""}  (price ${request.prices?.[m] ?? ""})`),
       ...(request.points != null ? [`Points: ${request.points}`] : []),
       ...(request.configurable ? [`Configurable / F-SKUs: ${request.configurable}`] : []),
       ...(request.bom ? [`BOM: ${request.bom}${request.quantity != null ? ` (quantity ${request.quantity})` : ""}`] : []),

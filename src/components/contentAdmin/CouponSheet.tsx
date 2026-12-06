@@ -5,6 +5,7 @@ import { Copy } from "lucide-react";
 import { toast } from "sonner";
 import ApiCheckBadge from "./ApiCheckBadge";
 import CmsCheckBadge from "./CmsCheckBadge";
+import CmsThumbnail from "./CmsThumbnail";
 import EditableBuildCell from "./EditableBuildCell";
 import { Progress, Step, useAuthorInitials } from "./BuildSheet";
 import { COPY_LOCALES, COUPON_STEPS, INCREMENTAL_STEPS, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
@@ -66,7 +67,7 @@ export default function CouponSheet({ items, disabled, onEdit, onCheckoff, onSav
           const progress = stepProgress(item);
           const code = item.coupon?.code ?? "";
           return <tr key={item.key} className={`${index % 2 ? "bg-muted/20" : "bg-card"} ${off ? "opacity-60" : ""}`}>
-            <td className={`${td} sticky left-0 z-20 bg-card font-semibold ${off ? "line-through" : ""}`}>{item.sku}</td>
+            <td className={`${td} sticky left-0 z-20 bg-card font-semibold ${off ? "line-through" : ""}`}><span>{item.sku}</span>{item.cmsCheck?.images.length ? <div className="mt-2 flex justify-center"><CmsThumbnail images={item.cmsCheck.images} label={`SKU ${item.sku}`} /></div> : null}</td>
             <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}>
               <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
               <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Coupon</span>

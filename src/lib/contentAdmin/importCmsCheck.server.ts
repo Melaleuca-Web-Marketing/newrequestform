@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import type { SkuRequest } from "@/lib/import/skuModel";
 import { richTextToPlainText } from "@/lib/richText";
-import { cmsStatus, verifyCms, type CmsCheck, type CmsExpectation, type CmsSnapshot } from "./cmsCheck";
+import { cmsStatus, previewImages, verifyCms, type CmsCheck, type CmsExpectation, type CmsSnapshot } from "./cmsCheck";
 import { COUPON_SAVINGS_CULTURE, savingsCultures } from "./stepFingerprints";
 
 /** The cultures the CMS check can read: the markets the product service covers (US, Canada, Mexico). */
@@ -52,6 +52,7 @@ export function importCmsExpectation(row: { entityType: string; parsedJson: stri
     ...(request.stamps.length ? { stamps: request.stamps } : {}),
     ...(request.facets.length ? { facets: request.facets.map((f) => ({ name: f.name, values: f.values })) } : {}),
     images: true,
+    ...(request.images.labelNote?.trim() ? { label: true } : {}),
   };
 }
 
@@ -66,5 +67,5 @@ export const cmsExpectationFingerprint = (expected: CmsExpectation) => createHas
 
 export function buildCmsCheck(expected: CmsExpectation, snapshot: CmsSnapshot, actorEmail: string): CmsCheck {
   const steps = verifyCms(expected, snapshot);
-  return { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail, fingerprint: cmsExpectationFingerprint(expected), steps };
+  return { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail, fingerprint: cmsExpectationFingerprint(expected), images: previewImages(snapshot), steps };
 }

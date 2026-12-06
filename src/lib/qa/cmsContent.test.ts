@@ -1,6 +1,6 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { clearCmsCache, getCmsSnapshot } from "./cmsContent.server";
+import { clearCmsCache, getCmsSnapshot, readProduct } from "./cmsContent.server";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; clearCmsCache(); });
@@ -70,4 +70,31 @@ test("Mexico is read in Mexico's own market", async () => {
   assert.ok(calls[1].endsWith("country=Mexico"));
   assert.equal(snapshot.products.esMX?.isHidden, true);
   assert.deepEqual((await getCmsSnapshot("9", ["enGB", "plPL"])).products, {}, "markets the service does not cover are not asked about");
+});
+
+test("a SKU's own image kinds come from the product record, with no separate call", async () => {
+  const media = { ProductHeroImage_Other: [{ mediaPath: "a.png" }], ProductHeroImage_SmallClear: [{ mediaPath: "b.png" }], ProductLabelImage_Other: [{ mediaPath: "c.png" }] };
+  const calls = fakeService({ "/Products/78940?culture=en-US": { ...product, mediaInfo: media }, "/ProductFamilies/4365": family });
+  const snapshot = await getCmsSnapshot("78940", ["enUS"]);
+  assert.deepEqual(snapshot.products.enUS?.imageTypes, ["ProductHeroImage", "ProductLabelImage"]);
+  assert.equal(calls.some((c) => c.includes("/Images")), false);
+  assert.deepEqual(readProduct({ ...product, mediaInfo: media }).media, [{ type: "ProductHeroImage", size: "Other", path: "a.png" }, { type: "ProductHeroImage", size: "SmallClear", path: "b.png" }, { type: "ProductLabelImage", size: "Other", path: "c.png" }]);
+  assert.deepEqual(readProduct({ ...product, mediaInfo: {} }).imageTypes, [], "a SKU with no images of its own");
+  assert.deepEqual(readProduct(product).imageTypes, [], "no media at all");
+});
+
+test("reads go to the content service, and a read that fails once is tried again", async () => {
+  let attempts = 0;
+  const urls: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    urls.push(String(input));
+    if (++attempts === 1) throw new Error("socket hang up");
+    return new Response(JSON.stringify(product), { status: 200 });
+  }) as typeof fetch;
+  const snapshot = await getCmsSnapshot("77", ["enUS"]);
+  assert.equal(snapshot.products.enUS?.isHidden, true, "the second try answered");
+  assert.ok(urls.every((u) => u.startsWith("https://wcfcntus.melaleuca.net/US/Web/DataServices/ProductService.API/v1/")), urls.join("\n"));
+  // Two failures in a row are recorded, not thrown.
+  globalThis.fetch = (async () => { throw new Error("down"); }) as typeof fetch;
+  assert.match((await getCmsSnapshot("78", ["enUS"])).errors["product.enUS"], /down/);
 });

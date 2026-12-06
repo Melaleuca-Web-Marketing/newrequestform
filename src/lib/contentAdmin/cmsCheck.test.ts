@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canCmsCheck, cmsCheckCounts, cmsCheckLabel, cmsStatus, normalizeText, verifyCms, type CmsExpectation, type CmsProduct, type CmsSnapshot } from "./cmsCheck";
+import { canCmsCheck, cmsCheckCounts, cmsCheckLabel, cmsImageUrl, cmsStatus, normalizeText, previewImages, verifyCms, type CmsExpectation, type CmsProduct, type CmsSnapshot } from "./cmsCheck";
 import { readFamily, readProduct } from "@/lib/qa/cmsContent.server";
 
-const product = (over: Partial<CmsProduct> = {}): CmsProduct => ({ title: "", description: "", longDescription: "", isHidden: true, packSavings: null, percentSavings: null, stamps: [], facets: [], familyIds: [4365], ...over });
+const product = (over: Partial<CmsProduct> = {}): CmsProduct => ({ title: "", description: "", longDescription: "", isHidden: true, packSavings: null, percentSavings: null, stamps: [], facets: [], familyIds: [4365], imageTypes: [], media: [], ...over });
 
 // What the CMS holds for the coupon SKU 78975, as the product service returned it.
 const couponCms = (over: Partial<CmsSnapshot> = {}): CmsSnapshot => ({
@@ -16,7 +16,7 @@ const couponCms = (over: Partial<CmsSnapshot> = {}): CmsSnapshot => ({
       enCA: { title: "Save $4.50 on Sei Bella Lip Treatment", description: "" },
       frCA: { title: "Économisez $4.50 sur Traitement pour les lèvres Sei Bella®", description: "" },
     },
-    skuImages: { "78975": "global/products/78975h-01-enus.png" }, heroImage: true,
+    skuImages: { "78975": "global/products/78975h-01-enus.png" }, heroImage: true, images: [{ type: "ProductHeroImage", path: "global/products/78975h-01-enus.png" }],
   },
   errors: {}, ...over,
 });
@@ -68,26 +68,27 @@ test("a SKU that is not in the CMS yet is not built yet, and one that could not 
 test("a full SKU is checked for description, savings, stamp, facets and images", () => {
   const cms: CmsSnapshot = {
     sku: "78940",
-    products: { enUS: product({ isHidden: false, title: "Gift Set", description: "Brighten your routine—and someone else’s holiday.", longDescription: "", packSavings: 10, stamps: ["LIMITED TIME"], facets: [{ name: "Brand", refiner: "Sei Bella" }, { name: "Product Type", refiner: "Treatment" }] }) },
-    family: { cultures: { enUS: { title: "Gift Set", description: "Brighten your routine—and someone else’s holiday." } }, skuImages: { "78940": "global/products/78940h-02-enus.png" }, heroImage: true },
+    products: { enUS: product({ isHidden: false, title: "Gift Set", description: "Brighten your routine—and someone else’s holiday.", longDescription: "", packSavings: 10, stamps: ["LIMITED TIME"], imageTypes: ["ProductHeroImage", "ProductLabelImage"], facets: [{ name: "Brand", refiner: "Sei Bella" }, { name: "Product Type", refiner: "Treatment" }] }) },
+    family: { cultures: { enUS: { title: "Gift Set", description: "Brighten your routine—and someone else’s holiday." } }, skuImages: { "78940": "global/products/78940h-02-enus.png" }, heroImage: true, images: [] },
     errors: {},
   };
   const wants: CmsExpectation = {
-    sku: "78940", kind: "sku", images: true,
+    sku: "78940", kind: "sku", images: true, label: true,
     copy: { enUS: { title: "Gift Set", description: "Brighten your routine-and someone else's holiday." } },
     savings: { "savings.enUS": { from: "enUS", amount: 10 } }, stamps: ["Limited Time"],
     facets: [{ name: "Brand", values: ["Sei Bella"] }, { name: "Product Type", values: ["Treatment"] }],
   };
-  assert.deepEqual(outcomes(verifyCms(wants, cms)), { "copy.enUS": "match", "savings.enUS": "match", stamp: "match", facets: "match", productImage: "match", familyImage: "match" });
+  assert.deepEqual(outcomes(verifyCms(wants, cms)), { "copy.enUS": "match", "savings.enUS": "match", stamp: "match", facets: "match", familyImage: "match", productImage: "match", ingredientLabel: "match" });
   // Stamp, facet and image problems.
-  cms.products.enUS = product({ ...cms.products.enUS!, stamps: ["NEW"], facets: [{ name: "Brand", refiner: "Sei Bella" }] });
+  cms.products.enUS = product({ ...cms.products.enUS!, stamps: ["NEW"], imageTypes: [], facets: [{ name: "Brand", refiner: "Sei Bella" }] });
   cms.family!.heroImage = false;
-  cms.family!.skuImages = {};
   const steps = verifyCms({ ...wants, longDescription: { culture: "enUS", text: "A long description." } }, cms);
   assert.equal(steps.stamp.outcome, "mismatch");
   assert.equal(steps.facets.outcome, "mismatch");
   assert.match(steps.facets.message, /Product Type: Treatment/);
   assert.equal(steps.productImage.outcome, "missing");
+  assert.match(steps.productImage.message, /family has one attached/, "a hint that the family image is there");
+  assert.equal(steps.ingredientLabel.outcome, "missing");
   assert.equal(steps.familyImage.outcome, "missing");
   assert.equal(steps.longDescription.outcome, "missing", "the CMS has none yet");
   // Savings given as a percentage in the CMS still count.
@@ -98,11 +99,21 @@ test("a full SKU is checked for description, savings, stamp, facets and images",
 test("a SKU record with nothing written on it yet is not built yet, not a difference", () => {
   const shell: CmsSnapshot = { sku: "11559", products: { enUS: product({ isHidden: false, familyIds: [] }) }, family: null, errors: {} };
   const steps = verifyCms({ sku: "11559", kind: "sku", images: true, copy: { enUS: { title: "Travel Set", description: "A set." } }, savings: { "savings.enUS": { from: "enUS", amount: 5 } } }, shell);
-  assert.deepEqual(outcomes(steps), { "copy.enUS": "missing", "savings.enUS": "missing", productImage: "missing", familyImage: "missing" });
+  assert.deepEqual(outcomes(steps), { "copy.enUS": "missing", "savings.enUS": "missing", familyImage: "missing", productImage: "missing" });
   assert.equal(cmsStatus(steps), "INCOMPLETE");
   // A title that is there but a description that is not is a difference to fix.
-  shell.family = { cultures: { enUS: { title: "Travel Set", description: "" } }, skuImages: {}, heroImage: false };
+  shell.family = { cultures: { enUS: { title: "Travel Set", description: "" } }, skuImages: {}, heroImage: false, images: [] };
   assert.match(verifyCms({ sku: "11559", kind: "sku", copy: { enUS: { title: "Travel Set", description: "A set." } }, savings: {} }, shell)["copy.enUS"].message, /Short description: not in the CMS yet/);
+});
+
+test("SKU images are read from the product record, and unreadable ones are not called missing", () => {
+  const wants: CmsExpectation = { sku: "1", kind: "sku", images: true, label: true, copy: {}, savings: {} };
+  const base: CmsSnapshot = { sku: "1", products: { enUS: product({ isHidden: false, imageTypes: ["ProductHeroImage"] }) }, family: { cultures: {}, skuImages: {}, heroImage: true, images: [] }, errors: {} };
+  assert.deepEqual(outcomes(verifyCms(wants, base)), { familyImage: "match", productImage: "match", ingredientLabel: "missing" });
+  assert.equal(verifyCms({ ...wants, label: false }, base).ingredientLabel, undefined, "no label asked for");
+  assert.deepEqual(outcomes(verifyCms(wants, { ...base, products: {}, errors: { "product.enUS": "ProductService returned 500" } })), { familyImage: "match", productImage: "unchecked", ingredientLabel: "unchecked" });
+  // Canada alone: its own record is used.
+  assert.equal(verifyCms(wants, { ...base, products: { enCA: product({ imageTypes: ["ProductHeroImage", "ProductLabelImage"] }) } }).ingredientLabel.outcome, "match");
 });
 
 test("text is compared the way people read it", () => {
@@ -121,7 +132,7 @@ test("the service's answers are read into the few fields the check uses", () => 
 
 test("labels and eligibility", () => {
   const steps = verifyCms(couponWants, couponCms());
-  const check = { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail: "a@b.c", fingerprint: "x", steps };
+  const check = { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail: "a@b.c", fingerprint: "x", images: [], steps };
   assert.equal(cmsCheckLabel({ cmsCheck: null, cmsCheckStale: false }), "Not checked against the CMS");
   assert.equal(cmsCheckLabel({ cmsCheck: check, cmsCheckStale: false }), "Matches the CMS");
   assert.equal(cmsCheckLabel({ cmsCheck: check, cmsCheckStale: true }), "CMS check out of date");
@@ -133,4 +144,25 @@ test("labels and eligibility", () => {
   assert.equal(canCmsCheck({ ...row, origin: "form" }), false);
   assert.equal(canCmsCheck({ ...row, markets: ["enGB"] }), false);
   assert.equal(canCmsCheck({ ...row, sku: "NEW-thing" }), false);
+});
+
+test("the pictures shown beside a row: the SKU's own first, then its family's, each only once", () => {
+  const cms = couponCms();
+  cms.products.enUS = product({ media: [
+    { type: "ProductHeroImage", size: "Other", path: "global/products/1.png" },
+    { type: "ProductHeroImage", size: "Other", path: "global/products/2.png" },
+    { type: "ProductHeroImage", size: "SmallClear", path: "ProductContent/117h_01_enUs_SmallClear.png" },
+    { type: "ProductHeroImage", size: "MediumClear", path: "ProductContent/117h_01_enUs_MediumClear.png" },
+    { type: "ProductLabelImage", size: "Other", path: "global/products/label.png" },
+    { type: "ProductGlamourImage", size: "Other", path: "global/products/glam.png" },
+  ] });
+  cms.family!.images = [{ type: "ProductHeroImage", path: "global/products/family.png" }, { type: "ProductHeroImage", path: "global/products/1.png" }];
+  assert.deepEqual(previewImages(cms).map((i) => [i.label, i.path]), [
+    ["SKU image 1", "global/products/1.png"], ["SKU image 2", "global/products/2.png"], ["SKU image", "ProductContent/117h_01_enUs_MediumClear.png"],
+    ["Family image", "global/products/family.png"], ["SKU glamour image", "global/products/glam.png"],
+  ], "one rendition stands for the sized set, labels are not pictures to browse, and a repeated path is dropped");
+  // A SKU with none of its own (a hidden promo) shows its family's picture; nothing at all when there is none.
+  assert.deepEqual(previewImages(couponCms()).map((i) => i.label), ["Family image"]);
+  assert.deepEqual(previewImages({ sku: "1", products: {}, family: null, errors: {} }), []);
+  assert.equal(cmsImageUrl("global/products/1.png"), "https://cdnsc1.melaleuca.com/global/products/1.png");
 });

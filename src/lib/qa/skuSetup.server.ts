@@ -66,7 +66,7 @@ function matchesCountry(rowCountry: string | null | undefined, country: string) 
 }
 
 /** A GET to the product service with the app's usual headers and TLS settings. The caller reads the status and body. */
-export async function productApiGet(path: string): Promise<Response> {
+export async function productApiGet(path: string, { base = PRODUCT_API_BASE_URL, timeoutMs = 30_000 }: { base?: string; timeoutMs?: number } = {}): Promise<Response> {
   const headers: Record<string, string> = {
     accept: "text/plain",
     SoftwareSystem: PRODUCT_API_SOFTWARE_SYSTEM,
@@ -74,15 +74,15 @@ export async function productApiGet(path: string): Promise<Response> {
   };
   if (PRODUCT_API_USER_ID) headers.UserId = PRODUCT_API_USER_ID;
   try {
-    return await fetch(`${PRODUCT_API_BASE_URL}${path}`, {
+    return await fetch(`${base}${path}`, {
       headers,
       cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(timeoutMs),
       dispatcher: productApiDispatcher,
     } as RequestInit & { dispatcher?: Agent });
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Unknown fetch error";
-    throw new Error(`ProductService request failed before response: ${detail}. Check PRODUCT_API_BASE_URL, VPN/network access, and internal TLS settings.`);
+    throw new Error(`ProductService request failed before response: ${detail}. Check the product API base URL, VPN/network access, and internal TLS settings.`);
   }
 }
 

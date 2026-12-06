@@ -5,6 +5,7 @@ import { Copy } from "lucide-react";
 import { toast } from "sonner";
 import ApiCheckBadge from "./ApiCheckBadge";
 import CmsCheckBadge from "./CmsCheckBadge";
+import CmsThumbnail from "./CmsThumbnail";
 import EditableBuildCell from "./EditableBuildCell";
 import { Progress, Step, useAuthorInitials } from "./BuildSheet";
 import { COPY_LOCALES, INCREMENTAL_STEPS, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
@@ -54,7 +55,7 @@ export default function IncrementalSheet({ items, disabled, onEdit, onCheckoff, 
         <tbody>{items.map((item, index) => {
           const off = item.cancelled;
           return <tr key={item.key} className={`${index % 2 ? "bg-muted/20" : "bg-card"} ${off ? "opacity-60" : ""}`}>
-            <td className={`${td} sticky left-0 z-20 bg-card font-semibold ${off ? "line-through" : ""}`}>{item.sku}</td>
+            <td className={`${td} sticky left-0 z-20 bg-card font-semibold ${off ? "line-through" : ""}`}><span>{item.sku}</span>{item.cmsCheck?.images.length ? <div className="mt-2 flex justify-center"><CmsThumbnail images={item.cmsCheck.images} label={`SKU ${item.sku}`} /></div> : null}</td>
             <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}>
               <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
               {mixed && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">{INCREMENTAL_REGION_LABEL[incrementalRegion(item)]}</span>}

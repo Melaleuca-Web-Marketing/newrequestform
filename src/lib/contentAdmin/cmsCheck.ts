@@ -17,6 +17,10 @@ export interface CmsProduct {
   stamps: string[];
   facets: { name: string; refiner: string }[];
   familyIds: number[];
+  /** The kinds of image the SKU itself has (ProductHeroImage, ProductLabelImage, ...); empty when it has none. */
+  imageTypes: string[];
+  /** Every image on the SKU: its kind (ProductHeroImage, ...), size (Other, MediumClear, ...) and path. */
+  media: { type: string; size: string; path: string }[];
 }
 export interface CmsFamily {
   /** Title and description per culture (enUS, esUS, enCA, frCA, esMX), as the CMS family holds them. */
@@ -25,6 +29,8 @@ export interface CmsFamily {
   skuImages: Record<string, string>;
   /** The family carries a hero image. */
   heroImage: boolean;
+  /** The family's images, with their kind (ProductHeroImage, ...). */
+  images: { type: string; path: string }[];
 }
 export interface CmsSnapshot {
   sku: string;
@@ -50,15 +56,21 @@ export interface CmsExpectation {
   facets?: { name: string; values: string[] }[];
   /** The SKU must be hidden in the CMS (Incrementals and Coupons). */
   hidden?: boolean;
-  /** The SKU needs its image, and the family a hero image (full SKUs). */
+  /** The SKU needs a hero image and its family one (full SKUs). */
   images?: boolean;
+  /** The request describes a label to feature, so the SKU needs a label image. */
+  label?: boolean;
 }
+
+export interface CmsImage { label: string; path: string }
 
 export const CmsCheckSchema = z.object({
   status: z.enum(["MATCH", "MISMATCH", "INCOMPLETE"]),
   checkedAt: z.string().datetime(),
   actorEmail: z.string(),
   fingerprint: z.string(),
+  /** The pictures to show beside the row, so a check result carries what the dashboard needs for its thumbnail. */
+  images: z.array(z.object({ label: z.string(), path: z.string() })).default([]),
   steps: z.record(z.string(), z.object({ outcome: z.enum(["match", "mismatch", "missing", "unchecked"]), message: z.string() })),
 });
 export type CmsCheck = z.infer<typeof CmsCheckSchema>;
@@ -166,14 +178,53 @@ export function verifyCms(expected: CmsExpectation, cms: CmsSnapshot): Record<st
   }
 
   if (expected.images) {
-    if (cms.errors.family) { steps.productImage = unchecked(cms.errors.family); steps.familyImage = unchecked(cms.errors.family); }
-    else if (!cms.family) { steps.productImage = missing(found.length ? "The SKU has no family in the CMS yet." : notFound); steps.familyImage = steps.productImage; }
-    else {
-      steps.productImage = cms.family.skuImages[expected.sku] ? match("The SKU has an image in the CMS.") : missing("The SKU has no image in the CMS yet.");
-      steps.familyImage = cms.family.heroImage ? match("The family has a hero image in the CMS.") : missing("The family has no hero image in the CMS yet.");
+    // The family's hero image is what a family page shows.
+    if (cms.errors.family) steps.familyImage = unchecked(cms.errors.family);
+    else if (!cms.family) steps.familyImage = missing(found.length ? "The SKU has no family in the CMS yet." : notFound);
+    else steps.familyImage = cms.family.heroImage ? match("The family has a hero image in the CMS.") : missing("The family has no hero image in the CMS yet.");
+    // The SKU's own images come from its product record. Most SKUs use the US images in Canada, so the US record stands for all.
+    const imageProduct = cms.products.enUS ?? found[0]?.[1];
+    if (!imageProduct) {
+      const why = anyError ? unchecked(anyError) : missing(notFound);
+      steps.productImage = why;
+      if (expected.label) steps.ingredientLabel = why;
+    } else {
+      const types = imageProduct.imageTypes;
+      const familyImage = cms.family?.skuImages[expected.sku];
+      steps.productImage = types.includes("ProductHeroImage") ? match("The SKU has a hero image in the CMS.")
+        : missing(`The SKU has no hero image in the CMS yet${familyImage ? " (the family has one attached)" : ""}.`);
+      if (expected.label) steps.ingredientLabel = types.includes("ProductLabelImage") ? match("The SKU has a label image in the CMS.") : missing("The SKU has no label image in the CMS yet.");
     }
   }
   return steps;
+}
+
+/** Where the CMS images are served from (the paths in the product records are relative to it). */
+export const cmsImageUrl = (path: string) => `${(process.env.NEXT_PUBLIC_CMS_IMAGE_BASE_URL ?? "https://cdnsc1.melaleuca.com").replace(/\/$/, "")}/${path.replace(/^\//, "")}`;
+
+const SIZE_PREFERENCE = ["MediumClear", "Large", "ExtraLarge", "SmallClear"];
+const SHOWN_KINDS: Record<string, string> = { ProductHeroImage: "SKU image", ProductGlamourImage: "SKU glamour image" };
+
+/**
+ * The pictures worth showing beside a row, most useful first: the SKU's own hero images (each "Other" entry is a separate picture;
+ * the sized variants are renditions of one older picture, so one of them stands for the set), then its family's hero image, then
+ * glamour shots. The same path is never listed twice.
+ */
+export function previewImages(cms: CmsSnapshot): CmsImage[] {
+  const product = cms.products.enUS ?? Object.values(cms.products).find((p): p is CmsProduct => p !== null);
+  const out: CmsImage[] = [];
+  const add = (label: string, path: string | undefined) => { if (path && !out.some((i) => i.path === path)) out.push({ label, path }); };
+  const kind = (type: string) => {
+    const media = (product?.media ?? []).filter((m) => m.type === type);
+    const others = media.filter((m) => m.size === "Other");
+    others.forEach((m, i) => add(others.length > 1 ? `${SHOWN_KINDS[type]} ${i + 1}` : SHOWN_KINDS[type], m.path));
+    const sized = media.filter((m) => m.size !== "Other");
+    add(SHOWN_KINDS[type], SIZE_PREFERENCE.map((size) => sized.find((m) => m.size === size)).find(Boolean)?.path ?? sized[0]?.path);
+  };
+  kind("ProductHeroImage");
+  for (const image of cms.family?.images ?? []) if (/hero/i.test(image.type)) add("Family image", image.path);
+  kind("ProductGlamourImage");
+  return out;
 }
 
 export function cmsStatus(steps: Record<string, CmsStepResult>): CmsCheck["status"] {

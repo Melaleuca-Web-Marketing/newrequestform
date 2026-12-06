@@ -17,7 +17,7 @@ async function rowFor(data: Buffer, fileName: string) {
   if (!result.ok) throw new Error(result.error);
   return { entityType: result.profile.entityType, parsedJson: JSON.stringify(result.entities[0].data) };
 }
-const product = (over: Partial<CmsProduct> = {}): CmsProduct => ({ title: "", description: "", longDescription: "", isHidden: true, packSavings: null, percentSavings: null, stamps: [], facets: [], familyIds: [1], ...over });
+const product = (over: Partial<CmsProduct> = {}): CmsProduct => ({ title: "", description: "", longDescription: "", isHidden: true, packSavings: null, percentSavings: null, stamps: [], facets: [], familyIds: [1], imageTypes: [], media: [], ...over });
 
 test("what the CMS is expected to hold for each kind of imported request, and what is left alone", async () => {
   // A coupon: hidden, a title per language, Pack Savings per market.
@@ -74,7 +74,7 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     family: { cultures: {
       enUS: { title: "Save $3.25 on Item 100", description: "" }, esUS: { title: "Ahorre $3.25 en 100", description: "" },
       enCA: { title: "Save $4.25 on Item 100", description: "" }, frCA: { title: "Économisez 4,25 $ sur 100", description: "" },
-    }, skuImages: {}, heroImage: false },
+    }, skuImages: {}, heroImage: false, images: [] },
     errors: {}, ...over,
   });
   const asked: { sku: string; markets: string[]; fresh?: boolean }[] = [];

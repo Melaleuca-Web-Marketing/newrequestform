@@ -11,6 +11,10 @@ import { productApiGet } from "./skuSetup.server";
  */
 
 const TTL_MS = 5 * 60_000;
+/** The CMS reads use their own host (the content service); the SKU precheck keeps PRODUCT_API_BASE_URL. Override with CMS_API_BASE_URL. */
+const CMS_API_BASE_URL = (process.env.CMS_API_BASE_URL ?? "https://wcfcntus.melaleuca.net/US/Web/DataServices/ProductService.API").replace(/\/$/, "");
+/** The content service can take half a minute to answer the first request after sitting idle, so reads wait longer than the SKU precheck does and try once more. */
+const CMS_TIMEOUT_MS = 60_000;
 const API_CULTURES: Record<string, string> = { enUS: "en-US", esUS: "es-US", enCA: "en-CA", frCA: "fr-CA", esMX: "es-MX" };
 const APP_CULTURES = Object.fromEntries(Object.entries(API_CULTURES).map(([app, api]) => [api.toLowerCase(), app]));
 const FAMILY_COUNTRY: Record<string, string> = { enUS: "UnitedStates", enCA: "Canada", esMX: "Mexico" };
@@ -34,7 +38,7 @@ const num = (value: unknown) => (typeof value === "number" ? value : null);
 
 /** The JSON body, or null when the service has nothing for the request (204 or 404). */
 async function getJson(path: string): Promise<Upstream | null> {
-  const response = await productApiGet(path);
+  const response = await productApiGet(path, { base: CMS_API_BASE_URL, timeoutMs: CMS_TIMEOUT_MS }).catch(() => productApiGet(path, { base: CMS_API_BASE_URL, timeoutMs: CMS_TIMEOUT_MS }));
   if (response.status === 204 || response.status === 404) return null;
   if (!response.ok) throw new Error(`ProductService returned ${response.status}`);
   const body = await response.text();
@@ -52,6 +56,8 @@ export function readProduct(json: Upstream): CmsProduct {
     percentSavings: num(json.percentSavings),
     stamps: list(json.stamps).map((s) => text(s.name)).filter(Boolean),
     facets: list(json.facets).map((f) => ({ name: text(f.facetName).trim(), refiner: text(f.refinerName).trim() })),
+    imageTypes: [...new Set(Object.keys((json.mediaInfo as Upstream | null) ?? {}).map((key) => key.split("_")[0]))],
+    media: Object.entries((json.mediaInfo as Record<string, Upstream[]> | null) ?? {}).flatMap(([key, items]) => (Array.isArray(items) ? items : []).filter((m) => text(m.mediaPath)).map((m) => ({ type: key.split("_")[0], size: key.split("_").slice(1).join("_"), path: text(m.mediaPath) }))),
     familyIds: Array.isArray(json.productFamilyIds) ? (json.productFamilyIds as unknown[]).filter((n): n is number => typeof n === "number") : [],
   };
 }
@@ -60,14 +66,16 @@ export function readFamily(json: Upstream): CmsFamily {
   const list = (value: unknown): Upstream[] => (Array.isArray(value) ? (value as Upstream[]) : []);
   const cultures: CmsFamily["cultures"] = {};
   let heroImage = false;
+  const images: CmsFamily["images"] = [];
   for (const c of list(json.cultures)) {
     const culture = APP_CULTURES[text(c.culture).toLowerCase()];
     if (culture) cultures[culture] = { title: text(c.name), description: text(c.description) };
+    for (const image of list(c.images)) if (text(image.name)) images.push({ type: text(image.type), path: text(image.name) });
     if (list(c.images).some((image) => /hero/i.test(text(image.type)))) heroImage = true;
   }
   const skuImages: CmsFamily["skuImages"] = {};
   for (const s of list(json.skus)) if (text(s.sku) && text(s.imagePath)) skuImages[text(s.sku)] = text(s.imagePath);
-  return { cultures, skuImages, heroImage };
+  return { cultures, skuImages, heroImage, images };
 }
 
 const fetchProduct = (sku: string, culture: string, fresh: boolean) =>

@@ -1,5 +1,6 @@
 "use client";
 import { cmsCheckLabel } from "@/lib/contentAdmin/cmsCheck";
+import CmsThumbnail from "./CmsThumbnail";
 import type { ContentSku } from "@/lib/contentAdmin/types";
 
 const TONE = { match: "text-emerald-800 dark:text-emerald-300", mismatch: "text-red-800 dark:text-red-300", missing: "text-amber-800 dark:text-amber-300", unchecked: "text-muted-foreground" } as const;
@@ -9,6 +10,7 @@ const WORD = { match: "Matches", mismatch: "Differs", missing: "Not built yet", 
 export default function CmsCheckResults({ item }: { item: ContentSku }) {
   const steps = Object.entries(item.cmsCheck?.steps ?? {});
   return <div className="space-y-3">
+    {!!item.cmsCheck?.images.length && <CmsThumbnail images={item.cmsCheck.images} size={140} label={`SKU ${item.sku}`} />}
     <p className="text-sm font-medium">{cmsCheckLabel(item)}</p>
     {item.cmsCheck && <p className="text-xs text-muted-foreground">Checked {new Date(item.cmsCheck.checkedAt).toLocaleString()} by {item.cmsCheck.actorEmail}</p>}
     {item.cmsCheckStale && <p className="text-sm text-amber-800 dark:text-amber-300">The request changed since this check. Check again.</p>}

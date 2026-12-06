@@ -10,6 +10,7 @@ import { COPY_LOCALES, categoryWarning, type CheckoffAction } from "@/lib/conten
 import { stepProgress, TRANSLATION_STATES, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
 import { hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/lib/contentAdmin/precheck";
 import { PrecheckNotes } from "./SkuPrecheckResults";
+import CmsThumbnail from "./CmsThumbnail";
 
 export type Region = "NA" | "EU" | "MX" | "ALL";
 type Props = {
@@ -197,7 +198,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
         <tbody>{items.map((item, index) => {
           const progress = stepProgress(item);
           return <tr key={item.key} className={index % 2 ? "bg-muted/20" : "bg-card"}>
-            <td className={`${td} sticky left-0 z-20 bg-card font-semibold`}><span>{item.sku}</span></td>
+            <td className={`${td} sticky left-0 z-20 bg-card font-semibold`}><span>{item.sku}</span>{item.cmsCheck?.images.length ? <div className="mt-2 flex justify-center"><CmsThumbnail images={item.cmsCheck.images} label={`SKU ${item.sku}`} /></div> : null}</td>
             <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}>
               <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
               {mixed && item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}

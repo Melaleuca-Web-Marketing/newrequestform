@@ -8,6 +8,9 @@ import { COUPON_ENTITIES, INCREMENTAL_ENTITIES, isCouponEntity, isIncrementalEnt
 import { EU_VIP_ENTITY, isVipEntity } from "@/lib/import/euVipRequest";
 import { originalLinks } from "@/lib/import/original.server";
 import { COUPON_SAVINGS_CULTURE, VIP_SAVINGS_CULTURE, couponFingerprints, incrementalFingerprints, savingsCultures, stepFingerprints, vipFingerprints } from "./stepFingerprints";
+import { importPrecheckFingerprint, importPrecheckInput } from "./importPrecheck.server";
+import { readPrecheck } from "./precheck";
+import { runPrecheck } from "./precheck.server";
 import type { ContentSku, TrackingForm } from "./types";
 
 /**
@@ -81,6 +84,8 @@ export function serializeImportItem(
   pending: { version: number; changes: string[] } | null,
   originalUrl = ""
 ): ContentSku {
+  const precheck = readPrecheck(tracking.precheckJson);
+  const precheckInput = importPrecheckInput(row);
   const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : isCouponEntity(row.entityType) ? couponPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
   const fingerprints = part.fingerprints;
@@ -142,8 +147,9 @@ export function serializeImportItem(
     tracking: trackingForm,
     validation: validationFrom(row),
     validationStale: false,
-    precheck: null,
-    precheckStale: false,
+    precheck,
+    // A saved result is out of date once the SKU, its go-live date or its markets change, or when there is nothing left to check.
+    precheckStale: Boolean(precheck && (!precheckInput || precheck.fingerprint !== importPrecheckFingerprint(precheckInput))),
     contentBundle: part.contentBundle,
     build,
     source: part.source,
@@ -372,7 +378,7 @@ export async function getImportBuildItem(trackingId: number): Promise<ContentSku
   return serializeImportItem(row, tracking, newer ? { version: newer.version, changes } : null, (await originalLinks([row.fileHash])).get(row.fileHash) ?? "");
 }
 
-export type ImportTrackingChanges = Partial<Omit<TrackingForm, "version" | "build" | "sprintMonth" | "sprintOverride">> & { buildDetailsJson?: string; checkoffsJson?: string };
+export type ImportTrackingChanges = Partial<Omit<TrackingForm, "version" | "build" | "sprintMonth" | "sprintOverride">> & { buildDetailsJson?: string; checkoffsJson?: string; precheckJson?: string };
 
 /** Save tracking changes if nobody else changed it since `version`. */
 export async function saveImportTracking(trackingId: number, version: number, changes: ImportTrackingChanges) {
@@ -408,5 +414,28 @@ export async function recordImportCheckoff(trackingId: number, input: CheckoffAc
   const checkoffs = applyCheckoff(readCheckoffs(tracking.checkoffsJson), input, actorEmail, sourceUpdatedAt);
   if (checkoffs[input.key]) checkoffs[input.key] = { ...checkoffs[input.key], fingerprint: fingerprintsFor(row)[input.key] };
   await saveImportTracking(tracking.id, tracking.version, { checkoffsJson: JSON.stringify(checkoffs) });
+  return getImportBuildItem(tracking.id);
+}
+
+/** There is nothing to check against the product API for this request (a cancelled one, or one only in markets the API does not cover). */
+export class PrecheckNotApplicable extends Error {}
+
+/**
+ * Run the SKU API precheck for an imported request and save the result on its tracking row. The request is read at its latest
+ * accepted version, and the save fails with ImportTrackingConflict if someone changed the row since `version`.
+ */
+export async function runImportPrecheck(trackingId: number, version: number, actorEmail: string, lookup?: Parameters<typeof runPrecheck>[3]): Promise<ContentSku | null> {
+  const tracking = await prisma.importTracking.findUnique({ where: { id: trackingId } });
+  if (!tracking) return null;
+  const row = await prisma.importRow.findFirst({
+    where: { entityType: tracking.entityType, entityKey: tracking.entityKey, sprintMonth: tracking.sprintMonth, status: "ACCEPTED" },
+    orderBy: { version: "desc" },
+  });
+  if (!row) return null;
+  if (version !== tracking.version) throw new ImportTrackingConflict();
+  const input = importPrecheckInput(row);
+  if (!input) throw new PrecheckNotApplicable();
+  const result = await runPrecheck(input, actorEmail, importPrecheckFingerprint(input), lookup);
+  await saveImportTracking(tracking.id, tracking.version, { precheckJson: JSON.stringify(result) });
   return getImportBuildItem(tracking.id);
 }

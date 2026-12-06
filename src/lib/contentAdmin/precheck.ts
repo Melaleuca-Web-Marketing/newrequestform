@@ -33,3 +33,9 @@ export function skuIssueLabel(item: IssueItem) {
   if (item.precheck?.status === "PASSED") return item.build.issueStatus === "PASSED" ? "N" : "N · API only";
   return item.build.issueStatus === "PASSED" ? "N · manual" : "Not checked";
 }
+
+/** The cultures the product API can be asked about (US, Canada and Mexico). EU, UK and Poland have no country mapping yet. */
+export const PRECHECK_CULTURES = ["enUS", "esUS", "enCA", "frCA", "esMX"];
+
+/** Whether the SKU API can check a row: at least one of its languages is in a market the API covers. */
+export const canPrecheck = (item: { markets: string[] }) => item.markets.some((c) => PRECHECK_CULTURES.includes(c));

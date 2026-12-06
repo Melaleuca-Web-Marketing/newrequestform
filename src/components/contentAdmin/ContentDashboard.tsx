@@ -13,7 +13,7 @@ import IncrementalSheet from "./IncrementalSheet";
 import VipSheet from "./VipSheet";
 import CouponSheet from "./CouponSheet";
 import SkuPrecheckResults from "./SkuPrecheckResults";
-import { hasSkuConflict, precheckLabel } from "@/lib/contentAdmin/precheck";
+import { canPrecheck, hasSkuConflict, precheckLabel } from "@/lib/contentAdmin/precheck";
 import BuildDetailsFields from "./BuildDetailsFields";
 import RequestSprintControl from "./RequestSprintControl";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
@@ -148,16 +148,23 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     finally { setBusy(null); }
   }
 
+  /**
+   * Run a check on every row in view that it applies to. Content validation is for request-form SKUs (imported requests were checked
+   * when they were imported). The SKU API precheck applies to any row in a market the API covers, from either source, except
+   * cancelled ones.
+   */
   async function validateView(action: "validate" | "precheck" = "validate") {
     setBatchRunning(true);
     let checked = 0;
     try {
-      // Imported requests were checked when they were imported, so only form SKUs are run here.
-      const targets = filtered.filter((i) => i.origin === "form");
+      const applies = (i: ContentSku) => (action === "precheck" ? canPrecheck(i) && !i.cancelled : i.origin === "form");
+      const targets = filtered.filter(applies);
+      const skipped = filtered.length - targets.length;
       for (const item of targets) {
         if (await update(item, { action, version: item.tracking.version }, true)) checked++;
       }
-      if (checked === targets.length) toast.success(`Results saved for ${checked} SKU requests. Review conflicts and incomplete checks in the table.`);
+      const note = skipped && action === "precheck" ? ` ${skipped} in markets the API does not cover (or cancelled) ${skipped === 1 ? "was" : "were"} skipped.` : "";
+      if (checked === targets.length) toast.success(`${action === "precheck" ? "SKU API results" : "Results"} saved for ${checked} ${checked === 1 ? "request" : "requests"}. Review conflicts and incomplete checks in the table.${note}`);
       else toast.error(`${checked} of ${targets.length} checked. Refresh and retry the remaining SKUs; their data may have changed.`);
     } finally { setBatchRunning(false); }
   }
@@ -213,11 +220,18 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
           <select aria-label="Sort" className={`${controlClass} h-8 text-xs`} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
             <option value="golive">Sort: go-live date</option><option value="left">Sort: most steps left</option>
           </select>
-          {!checklist && <Popover label="Run checks" icon={<CheckCircle2 className="mr-2 h-4 w-4" />}>{(close) => <div className="space-y-1">
-            <p className="px-2 py-1 text-xs text-muted-foreground">Runs on the {filtered.filter((i) => i.origin === "form").length} request-form SKUs shown. Imported requests were checked when they were imported.</p>
-            <Button variant="ghost" size="sm" className="w-full justify-start" disabled={working || !filtered.length} onClick={() => { close(); void validateView(); }}>Validate content</Button>
-            <Button variant="ghost" size="sm" className="w-full justify-start" disabled={working || !filtered.length} onClick={() => { close(); void validateView("precheck"); }}>Precheck SKUs</Button>
-          </div>}</Popover>}
+          <Popover label="Run checks" icon={<CheckCircle2 className="mr-2 h-4 w-4" />}>{(close) => {
+            const forms = filtered.filter((i) => i.origin === "form").length;
+            const api = filtered.filter((i) => canPrecheck(i) && !i.cancelled).length;
+            return <div className="space-y-1">
+              <p className="px-2 py-1 text-xs text-muted-foreground">Precheck asks the product system whether each SKU is set up (web availability, price and points) for its go-live date. It covers US, Canada and Mexico: {api} of the {filtered.length} shown.</p>
+              <Button variant="ghost" size="sm" className="w-full justify-start" disabled={working || !api} onClick={() => { close(); void validateView("precheck"); }}>Precheck SKUs ({api})</Button>
+              {!checklist && <>
+                <p className="px-2 pt-2 text-xs text-muted-foreground">Content checks run on request-form SKUs ({forms} shown). Imported requests were checked when they were imported.</p>
+                <Button variant="ghost" size="sm" className="w-full justify-start" disabled={working || !forms} onClick={() => { close(); void validateView(); }}>Validate content ({forms})</Button>
+              </>}
+            </div>;
+          }}</Popover>
           {!checklist && <div className="flex gap-1" role="group" aria-label="Dashboard layout"><Button size="sm" variant={layout === "sheet" ? "secondary" : "ghost"} aria-pressed={layout === "sheet"} onClick={() => setLayout("sheet")}>Sheet</Button><Button size="sm" variant={layout === "summary" ? "secondary" : "ghost"} aria-pressed={layout === "summary"} onClick={() => setLayout("summary")}>List</Button></div>}
           <Popover label="Help" icon={<HelpCircle className="mr-2 h-4 w-4" />}>{() => <div className="space-y-2 p-1 text-xs text-muted-foreground">
             <p>Click a step to record your initials and the time. Click a cell to edit it, then save. Click a product name for the full tracker.</p>
@@ -312,7 +326,7 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
       {item.kind === "sku" && <details className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">Build details: issues, family, categories, translation job</summary><div className="mt-4"><BuildDetailsFields item={item} value={form.build ?? item.build} disabled={busy} onChange={(build) => field("build", build)} /></div></details>}
       <div className="flex flex-wrap items-center justify-between gap-3">{item.origin === "import" ? <div className="space-y-2"><Link href={`/content-admin/imports?row=${item.importInfo?.rowId}`} className="text-sm text-primaryCol underline">View the full parsed request</Link>{item.importInfo && <OriginalActions rowId={item.importInfo.rowId} sourceFile={item.requestTitle} hasOriginal url={item.importInfo.originalUrl} onLinkChanged={() => void onRequestSaved()} />}</div> : <Link href={`/workItems/openStock/${item.id}`} className="text-sm text-primaryCol underline">View source SKU request</Link>}<Button disabled={busy || !dirty} type="submit">{busy ? "Working…" : "Save tracking"}</Button></div>
     </form>
-    {item.origin === "form" && <section className="space-y-3 border-t p-5" aria-label="SKU API precheck"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">SKU API precheck</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("precheck")} disabled={busy || dirty}>{busy ? "Working…" : "Precheck SKU"}</Button></div><SkuPrecheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
+    {(item.origin === "form" || (canPrecheck(item) && !item.cancelled)) && <section className="space-y-3 border-t p-5" aria-label="SKU API precheck"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">SKU API precheck</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("precheck")} disabled={busy || dirty}>{busy ? "Working…" : "Precheck SKU"}</Button></div><SkuPrecheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
     <section className="space-y-3 border-t p-5" aria-label="Content validation">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Content validation</h3><p className="mt-1 text-xs text-muted-foreground">Checks submitted copy, dates, units, paths, and required fields. Run the API precheck above for SKU setup, and spelling checks from the source form.</p></div>{item.origin === "form" && <Button variant="outline" size="sm" type="button" onClick={() => validate()} disabled={busy || dirty}><CheckCircle2 className="mr-2 h-4 w-4" />{busy ? "Working…" : "Run content checks"}</Button>}</div>
       {dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}

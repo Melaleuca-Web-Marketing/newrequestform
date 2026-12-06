@@ -141,7 +141,8 @@ export function stepProgress(item: ContentSku, keys?: string[]): { done: number;
 export function isBuildComplete(item: ContentSku) {
   if (item.kind === "incremental" || item.kind === "vip" || item.kind === "coupon") {
     // Incrementals, VIP specials and Coupons arrive already translated and have no CMS family, categories or testing stages: the checklist is the build.
-    return Boolean(!item.cancelled && !item.tracking.blocker && item.validation && item.validation.errorCount === 0 &&
+    // A conflict from the SKU API (not set up for its go-live date) means it is not done.
+    return Boolean(!item.cancelled && !item.tracking.blocker && !hasSkuConflict(item) && item.validation && item.validation.errorCount === 0 &&
       requiredSteps(item).every((key) => isCurrent(item, key)));
   }
   const checked = requiredSteps(item).every((key) => isCurrent(item, key));

@@ -948,6 +948,8 @@ model ImportTracking {
   notes             String   @default("")
   buildDetailsJson  String   @default("{}")
   checkoffsJson     String   @default("{}")
+  // The last SKU API precheck (availability, price and points in the product system), as JSON; empty until one is run.
+  precheckJson      String   @default("")
   version           Int      @default(0)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt

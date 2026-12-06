@@ -10,14 +10,29 @@ export function precheckFingerprint(item: TrackedSku) {
   return JSON.stringify([item.sku, item.updatedAt.toISOString(), item.workRequestItem!.workRequest.dueDate?.toISOString() ?? null,
     item.content.map((c) => [c.culture, c.onSaleDate?.toISOString() ?? null, c.offSaleDate?.toISOString() ?? null]).sort()]);
 }
-const market = (culture: string) => ({ esUS: "enUS", frCA: "enCA" }[culture] ?? culture);
-export async function precheckSku(item: TrackedSku, actorEmail: string, lookup = getSkuSetup): Promise<SkuPrecheck> {
-  const cultures = [...new Set(item.content.map((c) => market(c.culture)))];
-  const setup = cultures.length ? await lookup(item.sku, cultures, item.workRequestItem!.workRequest.dueDate) : { sku: item.sku, goLiveDate: null, countries: [] };
-  const data = { skuNumber: item.sku } as OpenStockSKUFormData;
+
+/** The market the product API is asked about: a Spanish US or French Canadian row is the same offer as its English market. */
+export const apiCulture = (culture: string) => ({ esUS: "enUS", frCA: "enCA" }[culture] ?? culture);
+
+/** What the check needs to know about a SKU, wherever it came from: the SKU, its go-live date, and the sale dates per culture. */
+export interface PrecheckInput {
+  sku: string;
+  goLive: Date | string | null;
+  dates: { culture: string; onSale: string | null; offSale: string | null }[];
+}
+
+/**
+ * Ask the product system whether a SKU is set up for the dates the request gives: web availability, pricing and points that cover
+ * the launch window, in each market the API knows. Anything it cannot check (an error, a market it does not cover, no dates) is
+ * INCOMPLETE and never a pass.
+ */
+export async function runPrecheck(input: PrecheckInput, actorEmail: string, fingerprint: string, lookup = getSkuSetup): Promise<SkuPrecheck> {
+  const cultures = [...new Set(input.dates.map((d) => apiCulture(d.culture)))];
+  const setup = cultures.length ? await lookup(input.sku, cultures, input.goLive) : { sku: input.sku, goLiveDate: null, countries: [] };
+  const data = { skuNumber: input.sku } as OpenStockSKUFormData;
   for (const culture of cultures) {
-    const content = item.content.find((c) => c.culture === culture) ?? item.content.find((c) => market(c.culture) === culture)!;
-    Object.assign(data, { [`onSaleDate${culture}`]: content.onSaleDate?.toISOString().slice(0, 10) ?? "", [`offSaleDate${culture}`]: content.offSaleDate?.toISOString().slice(0, 10) ?? "" });
+    const dates = input.dates.find((d) => d.culture === culture) ?? input.dates.find((d) => apiCulture(d.culture) === culture)!;
+    Object.assign(data, { [`onSaleDate${culture}`]: dates.onSale ?? "", [`offSaleDate${culture}`]: dates.offSale ?? "" });
   }
   const findings = await globalProductSetup.run(buildQaContext(data, {
     cultures: [], recommendedProducts: [], accessories: [], existingSkus: new Set(), ongoingByCulture: {},
@@ -28,5 +43,17 @@ export async function precheckSku(item: TrackedSku, actorEmail: string, lookup =
   if (!cultures.length || unsupported.length) findings.push({ checkId: "contentAdmin.precheckScope", severity: "info", message: cultures.length ? `API validation is not available for: ${unsupported.join(", ")}.` : "No SKU markets were supplied." });
   const incomplete = !cultures.length || unsupported.length > 0 || findings.some((f) => f.outcome !== "pass" && f.severity === "info");
   const conflict = findings.some((f) => f.outcome !== "pass" && f.severity !== "info");
-  return { status: conflict ? "CONFLICT" : incomplete ? "INCOMPLETE" : "PASSED", checkedAt: new Date().toISOString(), actorEmail, fingerprint: precheckFingerprint(item), findings };
+  return { status: conflict ? "CONFLICT" : incomplete ? "INCOMPLETE" : "PASSED", checkedAt: new Date().toISOString(), actorEmail, fingerprint, findings };
+}
+
+const day = (date: Date | null | undefined) => date?.toISOString().slice(0, 10) ?? null;
+
+/** A request-form SKU: its dates come from the request and the SKU form. */
+export async function precheckSku(item: TrackedSku, actorEmail: string, lookup = getSkuSetup): Promise<SkuPrecheck> {
+  return runPrecheck(
+    { sku: item.sku, goLive: item.workRequestItem!.workRequest.dueDate, dates: item.content.map((c) => ({ culture: c.culture, onSale: day(c.onSaleDate), offSale: day(c.offSaleDate) })) },
+    actorEmail,
+    precheckFingerprint(item),
+    lookup
+  );
 }

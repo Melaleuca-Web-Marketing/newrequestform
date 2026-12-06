@@ -11,6 +11,9 @@ import { COUPON_SAVINGS_CULTURE, VIP_SAVINGS_CULTURE, couponFingerprints, increm
 import { importPrecheckFingerprint, importPrecheckInput } from "./importPrecheck.server";
 import { readPrecheck } from "./precheck";
 import { runPrecheck } from "./precheck.server";
+import { readCmsCheck, type CmsSnapshot } from "./cmsCheck";
+import { buildCmsCheck, cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
+import { getCmsSnapshot } from "@/lib/qa/cmsContent.server";
 import type { ContentSku, TrackingForm } from "./types";
 
 /**
@@ -86,6 +89,8 @@ export function serializeImportItem(
 ): ContentSku {
   const precheck = readPrecheck(tracking.precheckJson);
   const precheckInput = importPrecheckInput(row);
+  const cmsCheck = readCmsCheck(tracking.cmsCheckJson);
+  const cmsExpected = importCmsExpectation(row);
   const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : isCouponEntity(row.entityType) ? couponPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
   const fingerprints = part.fingerprints;
@@ -150,6 +155,9 @@ export function serializeImportItem(
     precheck,
     // A saved result is out of date once the SKU, its go-live date or its markets change, or when there is nothing left to check.
     precheckStale: Boolean(precheck && (!precheckInput || precheck.fingerprint !== importPrecheckFingerprint(precheckInput))),
+    // Out of date once the request changes what it expects of the CMS, or when there is nothing left to check.
+    cmsCheck,
+    cmsCheckStale: Boolean(cmsCheck && (!cmsExpected || cmsCheck.fingerprint !== cmsExpectationFingerprint(cmsExpected))),
     contentBundle: part.contentBundle,
     build,
     source: part.source,
@@ -378,7 +386,7 @@ export async function getImportBuildItem(trackingId: number): Promise<ContentSku
   return serializeImportItem(row, tracking, newer ? { version: newer.version, changes } : null, (await originalLinks([row.fileHash])).get(row.fileHash) ?? "");
 }
 
-export type ImportTrackingChanges = Partial<Omit<TrackingForm, "version" | "build" | "sprintMonth" | "sprintOverride">> & { buildDetailsJson?: string; checkoffsJson?: string; precheckJson?: string };
+export type ImportTrackingChanges = Partial<Omit<TrackingForm, "version" | "build" | "sprintMonth" | "sprintOverride">> & { buildDetailsJson?: string; checkoffsJson?: string; precheckJson?: string; cmsCheckJson?: string };
 
 /** Save tracking changes if nobody else changed it since `version`. */
 export async function saveImportTracking(trackingId: number, version: number, changes: ImportTrackingChanges) {
@@ -437,5 +445,31 @@ export async function runImportPrecheck(trackingId: number, version: number, act
   if (!input) throw new PrecheckNotApplicable();
   const result = await runPrecheck(input, actorEmail, importPrecheckFingerprint(input), lookup);
   await saveImportTracking(tracking.id, tracking.version, { precheckJson: JSON.stringify(result) });
+  return getImportBuildItem(tracking.id);
+}
+
+/** There is nothing to read from the CMS for this request (cancelled, no SKU number yet, or only in markets the product service does not cover). */
+export class CmsCheckNotApplicable extends Error {}
+
+/**
+ * Compare the built content in the CMS with an imported request and save the result on its tracking row. "fresh" skips the short-lived
+ * cache of CMS reads, for a person who has just fixed something. "read" is the CMS reader, replaceable in tests.
+ */
+export async function runImportCmsCheck(
+  trackingId: number, version: number, actorEmail: string,
+  { fresh = false, read = getCmsSnapshot }: { fresh?: boolean; read?: (sku: string, markets: string[], options: { fresh?: boolean }) => Promise<CmsSnapshot> } = {}
+): Promise<ContentSku | null> {
+  const tracking = await prisma.importTracking.findUnique({ where: { id: trackingId } });
+  if (!tracking) return null;
+  const row = await prisma.importRow.findFirst({
+    where: { entityType: tracking.entityType, entityKey: tracking.entityKey, sprintMonth: tracking.sprintMonth, status: "ACCEPTED" },
+    orderBy: { version: "desc" },
+  });
+  if (!row) return null;
+  if (version !== tracking.version) throw new ImportTrackingConflict();
+  const expected = importCmsExpectation(row);
+  if (!expected) throw new CmsCheckNotApplicable();
+  const snapshot = await read(expected.sku, cmsMarkets(expected), { fresh });
+  await saveImportTracking(tracking.id, tracking.version, { cmsCheckJson: JSON.stringify(buildCmsCheck(expected, snapshot, actorEmail)) });
   return getImportBuildItem(tracking.id);
 }

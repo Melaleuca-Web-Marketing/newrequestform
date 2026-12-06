@@ -85,6 +85,7 @@ export function serializeSku(item: TrackedSku): ContentSku {
     requestUpdatedAt: request.updatedAt.toISOString(),
     tracking, validation, precheck,
     precheckStale: Boolean(precheck && precheck.fingerprint !== precheckFingerprint(item)),
+    cmsCheck: null, cmsCheckStale: false,
     validationStale: Boolean(validation && t?.validatedSourceAt?.getTime() !== item.updatedAt.getTime()),
     contentBundle,
     build,

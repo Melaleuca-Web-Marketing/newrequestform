@@ -13,7 +13,9 @@ import IncrementalSheet from "./IncrementalSheet";
 import VipSheet from "./VipSheet";
 import CouponSheet from "./CouponSheet";
 import SkuPrecheckResults from "./SkuPrecheckResults";
+import CmsCheckResults from "./CmsCheckResults";
 import { canPrecheck, hasSkuConflict, precheckLabel } from "@/lib/contentAdmin/precheck";
+import { canCmsCheck, cmsCheckLabel } from "@/lib/contentAdmin/cmsCheck";
 import BuildDetailsFields from "./BuildDetailsFields";
 import RequestSprintControl from "./RequestSprintControl";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
@@ -133,7 +135,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     finally { setBusy(null); }
   }
 
-  async function update(item: ContentSku, payload: TrackingForm | { action: "validate" | "precheck"; version: number } | CheckoffAction, quiet = false) {
+  async function update(item: ContentSku, payload: TrackingForm | { action: "validate" | "precheck" | "cms-check"; version: number; fresh?: boolean } | CheckoffAction, quiet = false) {
     setBusy(item.key);
     try {
       const response = await fetch(`/api/content-admin/${item.origin === "import" ? "build" : "skus"}/${item.id}`, {
@@ -142,7 +144,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Unable to update tracking.");
       replace(data.item);
-      if (!quiet) toast.success("action" in payload ? payload.action === "checkoff" ? "Build checkoff saved." : payload.action === "precheck" ? precheckLabel(data.item) : "Content checks completed." : "Tracking saved.");
+      if (!quiet) toast.success("action" in payload ? payload.action === "checkoff" ? "Build checkoff saved." : payload.action === "precheck" ? precheckLabel(data.item) : payload.action === "cms-check" ? cmsCheckLabel(data.item) : "Content checks completed." : "Tracking saved.");
       return data.item as ContentSku;
     } catch (e) { if (!quiet) toast.error(e instanceof Error ? e.message : "Unable to update tracking."); return null; }
     finally { setBusy(null); }
@@ -153,18 +155,18 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
    * when they were imported). The SKU API precheck applies to any row in a market the API covers, from either source, except
    * cancelled ones.
    */
-  async function validateView(action: "validate" | "precheck" = "validate") {
+  async function validateView(action: "validate" | "precheck" | "cms-check" = "validate") {
     setBatchRunning(true);
     let checked = 0;
     try {
-      const applies = (i: ContentSku) => (action === "precheck" ? canPrecheck(i) && !i.cancelled : i.origin === "form");
+      const applies = (i: ContentSku) => (action === "precheck" ? canPrecheck(i) && !i.cancelled : action === "cms-check" ? canCmsCheck(i) : i.origin === "form");
       const targets = filtered.filter(applies);
       const skipped = filtered.length - targets.length;
       for (const item of targets) {
         if (await update(item, { action, version: item.tracking.version }, true)) checked++;
       }
-      const note = skipped && action === "precheck" ? ` ${skipped} in markets the API does not cover (or cancelled) ${skipped === 1 ? "was" : "were"} skipped.` : "";
-      if (checked === targets.length) toast.success(`${action === "precheck" ? "SKU API results" : "Results"} saved for ${checked} ${checked === 1 ? "request" : "requests"}. Review conflicts and incomplete checks in the table.${note}`);
+      const note = skipped && action !== "validate" ? ` ${skipped} in markets the API does not cover (or cancelled) ${skipped === 1 ? "was" : "were"} skipped.` : "";
+      if (checked === targets.length) toast.success(`${action === "precheck" ? "SKU API results" : action === "cms-check" ? "CMS results" : "Results"} saved for ${checked} ${checked === 1 ? "request" : "requests"}. Review conflicts and incomplete checks in the table.${note}`);
       else toast.error(`${checked} of ${targets.length} checked. Refresh and retry the remaining SKUs; their data may have changed.`);
     } finally { setBatchRunning(false); }
   }
@@ -223,9 +225,12 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
           <Popover label="Run checks" icon={<CheckCircle2 className="mr-2 h-4 w-4" />}>{(close) => {
             const forms = filtered.filter((i) => i.origin === "form").length;
             const api = filtered.filter((i) => canPrecheck(i) && !i.cancelled).length;
+            const cms = filtered.filter(canCmsCheck).length;
             return <div className="space-y-1">
               <p className="px-2 py-1 text-xs text-muted-foreground">Precheck asks the product system whether each SKU is set up (web availability, price and points) for its go-live date. It covers US, Canada and Mexico: {api} of the {filtered.length} shown.</p>
               <Button variant="ghost" size="sm" className="w-full justify-start" disabled={working || !api} onClick={() => { close(); void validateView("precheck"); }}>Precheck SKUs ({api})</Button>
+              <p className="px-2 pt-2 text-xs text-muted-foreground">Verify reads each SKU and its family from the CMS and compares copy, savings, stamp, facets, images and Hidden with the request (US, Canada and Mexico imports): {cms} shown. Reads are cached for a few minutes.</p>
+              <Button variant="ghost" size="sm" className="w-full justify-start" disabled={working || !cms} onClick={() => { close(); void validateView("cms-check"); }}>Verify against CMS ({cms})</Button>
               {!checklist && <>
                 <p className="px-2 pt-2 text-xs text-muted-foreground">Content checks run on request-form SKUs ({forms} shown). Imported requests were checked when they were imported.</p>
                 <Button variant="ghost" size="sm" className="w-full justify-start" disabled={working || !forms} onClick={() => { close(); void validateView(); }}>Validate content ({forms})</Button>
@@ -270,7 +275,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
 
 function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
   item: ContentSku; busy: boolean; onClose: () => void;
-  onUpdate: (item: ContentSku, payload: TrackingForm | { action: "validate" | "precheck"; version: number }) => Promise<ContentSku | null>;
+  onUpdate: (item: ContentSku, payload: TrackingForm | { action: "validate" | "precheck" | "cms-check"; version: number; fresh?: boolean }) => Promise<ContentSku | null>;
   onRequestSaved: () => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -289,8 +294,9 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
     const result = await onUpdate(item, form);
     if (result) setForm(result.tracking);
   }
-  async function validate(action: "validate" | "precheck" = "validate") {
-    const result = await onUpdate(item, { action, version: item.tracking.version });
+  async function validate(action: "validate" | "precheck" | "cms-check" = "validate") {
+    // A person pressing the button has usually just changed something in the CMS, so this reads fresh rather than from the cache.
+    const result = await onUpdate(item, { action, version: item.tracking.version, ...(action === "cms-check" ? { fresh: true } : {}) });
     if (result) setForm(result.tracking);
   }
   async function copy() {
@@ -326,6 +332,7 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
       {item.kind === "sku" && <details className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">Build details: issues, family, categories, translation job</summary><div className="mt-4"><BuildDetailsFields item={item} value={form.build ?? item.build} disabled={busy} onChange={(build) => field("build", build)} /></div></details>}
       <div className="flex flex-wrap items-center justify-between gap-3">{item.origin === "import" ? <div className="space-y-2"><Link href={`/content-admin/imports?row=${item.importInfo?.rowId}`} className="text-sm text-primaryCol underline">View the full parsed request</Link>{item.importInfo && <OriginalActions rowId={item.importInfo.rowId} sourceFile={item.requestTitle} hasOriginal url={item.importInfo.originalUrl} onLinkChanged={() => void onRequestSaved()} />}</div> : <Link href={`/workItems/openStock/${item.id}`} className="text-sm text-primaryCol underline">View source SKU request</Link>}<Button disabled={busy || !dirty} type="submit">{busy ? "Working…" : "Save tracking"}</Button></div>
     </form>
+    {canCmsCheck(item) && <section className="space-y-3 border-t p-5" aria-label="CMS check"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Check against the CMS</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("cms-check")} disabled={busy || dirty}>{busy ? "Working…" : "Verify against CMS"}</Button></div><CmsCheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
     {(item.origin === "form" || (canPrecheck(item) && !item.cancelled)) && <section className="space-y-3 border-t p-5" aria-label="SKU API precheck"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">SKU API precheck</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("precheck")} disabled={busy || dirty}>{busy ? "Working…" : "Precheck SKU"}</Button></div><SkuPrecheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
     <section className="space-y-3 border-t p-5" aria-label="Content validation">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Content validation</h3><p className="mt-1 text-xs text-muted-foreground">Checks submitted copy, dates, units, paths, and required fields. Run the API precheck above for SKU setup, and spelling checks from the source form.</p></div>{item.origin === "form" && <Button variant="outline" size="sm" type="button" onClick={() => validate()} disabled={busy || dirty}><CheckCircle2 className="mr-2 h-4 w-4" />{busy ? "Working…" : "Run content checks"}</Button>}</div>

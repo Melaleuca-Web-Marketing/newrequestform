@@ -65,6 +65,27 @@ function matchesCountry(rowCountry: string | null | undefined, country: string) 
   return !rowCountry || rowCountry.toLowerCase() === country.toLowerCase();
 }
 
+/** A GET to the product service with the app's usual headers and TLS settings. The caller reads the status and body. */
+export async function productApiGet(path: string): Promise<Response> {
+  const headers: Record<string, string> = {
+    accept: "text/plain",
+    SoftwareSystem: PRODUCT_API_SOFTWARE_SYSTEM,
+    CorrelationId: `newrequestform-cms-${crypto.randomUUID()}`,
+  };
+  if (PRODUCT_API_USER_ID) headers.UserId = PRODUCT_API_USER_ID;
+  try {
+    return await fetch(`${PRODUCT_API_BASE_URL}${path}`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(30_000),
+      dispatcher: productApiDispatcher,
+    } as RequestInit & { dispatcher?: Agent });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Unknown fetch error";
+    throw new Error(`ProductService request failed before response: ${detail}. Check PRODUCT_API_BASE_URL, VPN/network access, and internal TLS settings.`);
+  }
+}
+
 async function fetchCountrySku(sku: string, country: string): Promise<UpstreamSkuItem | null> {
   const params = new URLSearchParams();
   params.append("skus", sku);

@@ -1,6 +1,7 @@
 "use client";
 import type { ContentSku } from "@/lib/contentAdmin/types";
 import { precheckLabel } from "@/lib/contentAdmin/precheck";
+import { cmsCheckLabel } from "@/lib/contentAdmin/cmsCheck";
 
 export function PrecheckNotes({ item }: { item: ContentSku }) {
   if (!item.precheck) return null;
@@ -8,6 +9,7 @@ export function PrecheckNotes({ item }: { item: ContentSku }) {
   return <div className="mt-2 space-y-1 border-t pt-2 text-xs text-muted-foreground">
     <p className="font-medium">{precheckLabel(item)} · {new Date(item.precheck.checkedAt).toLocaleString()}</p>
     <p>{issues.length ? issues.map((f) => f.message).join(" ") : "Web, price and points setup passed."}</p>
+    {item.cmsCheck && <p>{cmsCheckLabel(item)}.</p>}
     <p>Kit Details: manual review required.</p>
   </div>;
 }

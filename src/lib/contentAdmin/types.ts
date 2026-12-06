@@ -4,6 +4,7 @@ import { BUILD_STEPS, BuildDetailsInput, categoryWarning, type BuildDetails, typ
 import { sprintMonthSchema } from "./sprints";
 import type { CouponDetails } from "@/lib/import/incrementalRequest";
 import { hasSkuConflict, type SkuPrecheck } from "./precheck";
+import type { CmsCheck } from "./cmsCheck";
 
 export const CMS_STATES = { NOT_STARTED: "Not started", IN_PROGRESS: "Building", READY: "Built" } as const;
 export const TRANSLATION_STATES = { NOT_STARTED: "Not started", REQUESTED: "Requested", RECEIVED: "Received", NOT_REQUIRED: "Not required" } as const;
@@ -81,6 +82,9 @@ export type ContentSku = {
   validationStale: boolean;
   precheck: SkuPrecheck | null;
   precheckStale: boolean;
+  /** The last comparison of the built content in the CMS with the request (imported requests only). */
+  cmsCheck: CmsCheck | null;
+  cmsCheckStale: boolean;
   contentBundle: string;
   build: BuildDetails;
   source: BuildSource;

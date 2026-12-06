@@ -950,6 +950,8 @@ model ImportTracking {
   checkoffsJson     String   @default("{}")
   // The last SKU API precheck (availability, price and points in the product system), as JSON; empty until one is run.
   precheckJson      String   @default("")
+  // The last check of the built content in the CMS against the request (copy, savings, hidden, stamp, facets, images), as JSON; empty until one is run.
+  cmsCheckJson      String   @default("")
   version           Int      @default(0)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt

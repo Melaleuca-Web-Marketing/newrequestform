@@ -57,10 +57,17 @@ export function Step({ item, step, label, disabled, initials, onCheckoff }: {
     <div className="flex flex-wrap gap-1"><Button type="submit" size="sm" className="h-7 px-2 text-xs" disabled={disabled}>Save</Button><Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={disabled} onClick={() => setOpen(false)}>Cancel</Button></div>
     {error && <p role="alert" className="text-red-700">{error}</p>}
   </form>;
-  return <button type="button" disabled={disabled} title={description} aria-label={"Update " + label + " for SKU " + item.sku} onClick={() => { setStatus(checked ? checked.status : "DONE"); setError(""); setOpen(true); }}
+  const cms = !item.cmsCheckStale ? item.cmsCheck?.steps[step] : undefined;
+  return <span className="inline-flex items-center gap-1"><button type="button" disabled={disabled} title={description} aria-label={"Update " + label + " for SKU " + item.sku} onClick={() => { setStatus(checked ? checked.status : "DONE"); setError(""); setOpen(true); }}
     className={"min-h-8 min-w-16 rounded border px-2 text-xs transition-colors disabled:opacity-50 " + (stale ? "border-amber-400 bg-amber-50 text-amber-900" : checked?.status === "DONE" ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : "border-transparent hover:border-input hover:bg-muted")}>
     {checked ? checked.status === "NA" ? "N/A · " + checked.initials : checked.initials : <span className="text-muted-foreground">Pending</span>}{stale && <span className="block">Recheck</span>}
-  </button>;
+  </button>{cms && <CmsMark result={cms} />}</span>;
+}
+
+/** What the CMS check found for one step: a tick when the CMS matches the request, a warning when it differs, a dot when it is not built there yet. */
+function CmsMark({ result }: { result: { outcome: "match" | "mismatch" | "missing" | "unchecked"; message: string } }) {
+  const [symbol, tone, word] = result.outcome === "match" ? ["✓", "text-emerald-700 dark:text-emerald-300", "CMS matches"] : result.outcome === "mismatch" ? ["⚠", "text-red-700 dark:text-red-300", "CMS differs"] : ["…", "text-amber-700 dark:text-amber-300", "Not in the CMS yet"];
+  return <span className={"cursor-help text-xs font-semibold " + tone} title={word + ": " + result.message} aria-label={word + ": " + result.message}>{symbol}</span>;
 }
 
 /** The initials recorded on a checkoff: the initials of the author's name, or the start of their email. */

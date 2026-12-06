@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Copy } from "lucide-react";
 import { toast } from "sonner";
 import ApiCheckBadge from "./ApiCheckBadge";
+import CmsCheckBadge from "./CmsCheckBadge";
 import EditableBuildCell from "./EditableBuildCell";
 import { Progress, Step, useAuthorInitials } from "./BuildSheet";
 import { COPY_LOCALES, COUPON_STEPS, INCREMENTAL_STEPS, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
@@ -70,7 +71,7 @@ export default function CouponSheet({ items, disabled, onEdit, onCheckoff, onSav
               <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
               <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Coupon</span>
               {mixed && <span className="ml-1 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">{INCREMENTAL_REGION_LABEL[incrementalRegion(item)]}</span>}
-              {!off && <ApiCheckBadge item={item} />}{off && <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200">Cancelled</span>}
+              {!off && <ApiCheckBadge item={item} />}{!off && <CmsCheckBadge item={item} />}{off && <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-800 dark:bg-slate-800 dark:text-slate-200">Cancelled</span>}
               {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
               {item.validation && item.validation.warningCount + item.validation.errorCount > 0 && !off && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200" title="See the request for details">{item.validation.errorCount + item.validation.warningCount} to check</span>}
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}</span>{!off && <Progress done={progress.done} total={progress.total} />}</div>

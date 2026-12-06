@@ -11,7 +11,7 @@ function ready(): ContentSku {
     sprintMonth: "2026-12", requestSprintMonth: "2026-12", requestSprintOverride: null, requestUpdatedAt: "2026-11-16T00:00:00Z",
     build: BuildDetailsInput.parse({ issueStatus: "PASSED", familyId: "100", defaultCategory: "370", categoryList: "370,375" }), source: { adoStory: "", adoUrl: "", stamp: "", savings: {}, isPdpRequested: false, pdpStory: "" },
     checkoffs: Object.fromEntries([...Object.keys(BUILD_STEPS), "copy.enUS", "copy.esUS"].map((key) => [key, { status: "DONE", initials: "CA", actorEmail: "author@example.com", at: "2026-11-16T00:00:00Z", sourceUpdatedAt: "2026-11-16T00:00:00Z" }])),
-    precheck: null, precheckStale: false,
+    precheck: null, precheckStale: false, cmsCheck: null, cmsCheckStale: false,
     validationStale: false, validation: { findings: [], errorCount: 0, warningCount: 0, infoCount: 0, passed: true, ranAt: 1 },
     tracking: { version: 0, sprintMonth: null, sprintOverride: false, owner: "Content Author", cmsStatus: "READY", cmsUrl: "",
       translationStatus: "RECEIVED", translationUrl: "", testingStatus: "PASSED", testUrl: "", blocker: "", notes: "" },

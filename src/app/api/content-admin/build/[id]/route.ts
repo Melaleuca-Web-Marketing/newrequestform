@@ -5,8 +5,10 @@ import { TrackingInput } from "@/lib/contentAdmin/types";
 import {
   ImportSourceChanged,
   ImportTrackingConflict,
+  CmsCheckNotApplicable,
   PrecheckNotApplicable,
   getImportBuildItem,
+  runImportCmsCheck,
   runImportPrecheck,
   recordImportCheckoff,
   saveImportTracking,
@@ -38,6 +40,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       if (!item) return NextResponse.json({ error: "Build row not found." }, { status: 404 });
       return NextResponse.json({ item });
     }
+    if (body?.action === "cms-check") {
+      // Read what was built in the CMS and compare it with the request, step by step. "fresh" skips the short-lived cache of CMS reads.
+      const version = Number(body.version);
+      if (!Number.isSafeInteger(version) || version < 0) return NextResponse.json({ error: "Invalid build row version." }, { status: 400 });
+      const item = await runImportCmsCheck(id, version, access.email, { fresh: body.fresh === true });
+      if (!item) return NextResponse.json({ error: "Build row not found." }, { status: 404 });
+      return NextResponse.json({ item });
+    }
     if (body?.action === "validate") {
       // An imported request's content checks ran when it was imported and were reviewed when it was accepted.
       const item = await getImportBuildItem(id);
@@ -57,6 +67,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ item });
   } catch (error) {
     if (error instanceof PrecheckNotApplicable) return NextResponse.json({ error: "The SKU API has nothing to check for this request: it is cancelled, or only in markets the API does not cover." }, { status: 422 });
+    if (error instanceof CmsCheckNotApplicable) return NextResponse.json({ error: "There is nothing to compare with the CMS for this request: it is cancelled, has no SKU number yet, or is only in markets the product service does not cover." }, { status: 422 });
     if (error instanceof ImportSourceChanged) return NextResponse.json({ error: "The request changed. Refresh and review it before checking off this step." }, { status: 409 });
     if (error instanceof ImportTrackingConflict) return NextResponse.json({ error: "Tracking changed. Reload the dashboard before saving." }, { status: 409 });
     throw error;

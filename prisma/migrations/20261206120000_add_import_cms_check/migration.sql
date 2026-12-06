@@ -1,0 +1,1 @@
+ALTER TABLE "ImportTracking" ADD COLUMN "cmsCheckJson" TEXT NOT NULL DEFAULT '';

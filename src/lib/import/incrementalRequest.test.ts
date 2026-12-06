@@ -153,3 +153,16 @@ test("requests saved before Mexico existed do not look changed when the same US/
   assert.deepEqual(describeIncrementalChanges(old, request), []);
   assert.deepEqual(describeIncrementalChanges(request, { ...request, sourceTitle: "x" }), ["sourceTitle"]);
 });
+
+test("an Incremental title with leftover placeholder text, or Canada savings below the US ones, is flagged", async () => {
+  const issuesFor = async (block: Block) => (await parseImportFile(await incrementalFile([block]), "NA Dec 2026 INC Programming Request.xlsx", "")) as { ok: true; entities: { issues: { severity: string; field: string; message: string }[] }[] };
+  const clean = await issuesFor({ sku: "100" });
+  assert.deepEqual(clean.entities[0].issues, []);
+  const placeholder = (await issuesFor({ sku: "100", titles: ["Save XX% on Item 100!", "Ahorre $20.00 en 100", "Save $25.00 on Item 100!", "Économisez 25,00 $ sur 100"] })).entities[0].issues;
+  assert.deepEqual(placeholder.map((i) => [i.severity, i.field]), [["warning", "title.enUS"]]);
+  assert.match(placeholder[0].message, /placeholder text: "XX%"/);
+  const lower = (await issuesFor({ sku: "100", savings: [20, 15], titles: ["Save $20.00 on Item 100!", "Ahorre $20.00 en 100", "Save $15.00 on Item 100!", "Économisez 15,00 $ sur 100"] })).entities[0].issues;
+  assert.deepEqual(lower.map((i) => i.field), ["savings.CA", "savings.CA"], "the column and the amount the title states");
+  assert.match(lower[0].message, /Canada savings \(\$15\.00\) is lower than US savings \(\$20\.00\)/);
+  assert.equal((await issuesFor({ sku: "100", savings: [20, 20] })).entities[0].issues.filter((i) => /lower than US/.test(i.message)).length, 0);
+});

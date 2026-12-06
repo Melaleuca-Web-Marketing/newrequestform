@@ -141,3 +141,17 @@ test("small readers: lists, savings text, stamps", () => {
   assert.equal(canonicalStamp("Nuevo"), "New");
   assert.equal(canonicalStamp("Black Week"), "Black Week", "names we do not translate are kept as written");
 });
+
+test("the importer warns about a pack with no image SKUs, leftover placeholders and Canada savings below US", async () => {
+  const { parseImportFile } = await import("./parseFile");
+  const { skuTableDocx } = await import("./testDocx");
+  const parse = async (rows: Parameters<typeof skuTableDocx>[0]["rows"]) => {
+    const result = await parseImportFile(await skuTableDocx({ markets: ["United States", "Canada"], rows }), "700.docx", "");
+    if (!result.ok) throw new Error(result.error);
+    return result.entities[0].issues;
+  };
+  const pack = await parse({ sku: "700", name: "Coco & Lala Soft Chews 2-Pack", image: "", short: "Save XX% today." });
+  assert.ok(pack.some((i) => i.field === "images" && /no image SKUs/.test(i.message)));
+  assert.ok(pack.some((i) => /^shortDescription\./.test(i.field) && /"XX%"/.test(i.message)));
+  assert.equal((await parse({ sku: "700", name: "Coco & Lala Soft Chews 2-Pack", image: "2x 700" })).some((i) => i.field === "images"), false);
+});

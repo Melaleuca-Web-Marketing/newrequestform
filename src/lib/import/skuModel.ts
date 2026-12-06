@@ -152,7 +152,25 @@ export interface ValidationOptions {
    * copied from another request. Other forms list the SKUs shown in the image, which includes their own. Default true.
    */
   imageReferenceCheck?: boolean;
+  /** Whether a bundle or pack must say which SKUs to picture (the US/CA/MX forms have an image section for it). Default false. */
+  bundleImageSkus?: boolean;
 }
+
+/**
+ * Text a requester forgot to replace. Template fill-ins ("XX%", "$XX.XX"), "TBD", Word's untouched content-control prompt and
+ * bracketed instructions all end up on the product page if they reach the CMS. "XXL" and similar words are not placeholders.
+ */
+const PLACEHOLDER_PATTERNS = [/(?<![A-Za-z])X{2,}%?(?![A-Za-z])/, /\b(?:TBD|TBC|TBA)\b/, /click here to enter text/i, /\[(?:insert|enter|add|your)[^\]]*\]/i, /lorem ipsum/i];
+export function findPlaceholders(text: string | null | undefined): string[] {
+  const plain = (text ?? "").replace(/<[^>]*>/g, " ");
+  return [...new Set(PLACEHOLDER_PATTERNS.flatMap((pattern) => plain.match(pattern)?.[0] ?? []))];
+}
+
+/** Canadian dollars are worth less than US dollars, so a Canadian savings amount below the US one is almost always a typo or a stale number. */
+export const canadaBelowUs = (us: number | null | undefined, ca: number | null | undefined) => typeof us === "number" && typeof ca === "number" && ca < us;
+
+/** A product named like a bundle, pack or set is shown with a picture of what is in it, so the request should say which SKUs to picture. */
+const BUNDLE_WORDS = /\b(?:bundle|\d+[- ]?packs?|packs?|set|kit|duo|trio|combo|collection)\b/i;
 
 export function validateSkuRequest(request: SkuRequest, options: ValidationOptions = {}): ParseIssue[] {
   const issues: ParseIssue[] = [];
@@ -180,6 +198,9 @@ export function validateSkuRequest(request: SkuRequest, options: ValidationOptio
     if (hasReference && (s.amount === null) !== (s.reference == null)) add("error", `savings.${s.market}`, `${label} (${s.currency}) has only one of the two savings figures.`);
     if (s.amount !== null && s.reference != null && s.amount >= s.reference) add("warning", `savings.${s.market}`, `${label} savings (${s.amount}) is not lower than the reference (${s.reference}); check for a typo.`);
   }
+  const usSavings = request.savings.find((s) => s.market === "US")?.amount;
+  const caSavings = request.savings.find((s) => s.market === "CA")?.amount;
+  if (canadaBelowUs(usSavings, caSavings)) add("warning", "savings.CA", `Canada savings (${caSavings}) is lower than US savings (${usSavings}); Canadian dollar amounts are normally higher, so check for a typo or a stale number.`);
   // Every market that has copy needs savings, once any market has them.
   if (request.savings.length) {
     const covered = new Set(request.savings.map((s) => s.market));
@@ -195,6 +216,14 @@ export function validateSkuRequest(request: SkuRequest, options: ValidationOptio
     if (!v.productName) add("error", `productName.${v.id}`, `Product name is missing for ${v.label}.`);
     if (options.descriptionsRequired !== false && !v.shortDescription) add("error", `shortDescription.${v.id}`, `Short description is missing for ${v.label}.`);
     if (options.descriptionsRequired !== false && !v.longDescriptionHtml) add("error", `longDescription.${v.id}`, `Long description is missing for ${v.label}.`);
+    const fillIns: [string, string, string | undefined][] = [
+      ["productName", "Product name", v.productName], ["shortDescription", "Short description", v.shortDescription],
+      ["longDescription", "Long description", v.longDescriptionHtml], ["miniTitle", "Mini title", v.miniTitle], ["optionName", "Option name", v.optionName],
+    ];
+    for (const [field, name, text] of fillIns) {
+      const found = findPlaceholders(text);
+      if (found.length) add("warning", `${field}.${v.id}`, `${name} for ${v.label} still has placeholder text: ${found.map((p) => `"${p}"`).join(", ")}.`);
+    }
     if (v.unit && (!v.unit.title || !v.unit.value)) add("warning", `unitOfMeasure.${v.id}`, `Unit of measure is incomplete for ${v.label}.`);
     if (v.shortDescription.length > SHORT_DESCRIPTION_GUIDELINE) add("info", `shortDescription.${v.id}`, `Short description is ${v.shortDescription.length} characters (guideline is ${SHORT_DESCRIPTION_GUIDELINE}; not enforced).`);
     if (v.miniTitle && v.miniTitle.length > MINI_TITLE_GUIDELINE) add("info", `miniTitle.${v.id}`, `Mini title is ${v.miniTitle.length} characters (guideline is ${MINI_TITLE_GUIDELINE}).`);
@@ -221,6 +250,11 @@ export function validateSkuRequest(request: SkuRequest, options: ValidationOptio
     if (on && off && off < on) add("error", "offSaleDate", `Off-sale date ${off} is before the on-sale date ${on}${suffix}.`);
   }
 
+  // A bundle or pack is shown with a picture of its contents; without image SKUs nobody knows what to picture.
+  const bundleName = request.variants[0]?.productName || request.title;
+  if (options.bundleImageSkus && options.descriptionsRequired !== false && BUNDLE_WORDS.test(bundleName) && !/\d{3,}/.test(request.images.note)) {
+    add("warning", "images", `"${oneLine(bundleName)}" looks like a bundle or pack, but the request lists no image SKUs.`);
+  }
   // The image note names the source SKU; a request whose own SKU equals it was usually filled with the wrong number.
   if (options.imageReferenceCheck !== false && sku && new RegExp(`\\b${sku}\\b`).test(request.images.note)) {
     add("warning", "sku", `SKU ${sku} also appears in the image reference ("${request.images.note}"); the SKU number may be the source SKU rather than this request's SKU.`);

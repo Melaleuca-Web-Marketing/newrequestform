@@ -138,7 +138,7 @@ const wordTableForm: ImportProfile<SkuRequest> = {
     if (source.kind !== "docx") throw new Error("This SKU Request Form is a Word document.");
     const { request, issues } = parseWordTableRequest(source.documentXml);
     // Savings only matter for bundles and savings offers, and this template has no off-sale messaging.
-    return [skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, offSaleRequired: false, imageReferenceCheck: false })])];
+    return [skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, offSaleRequired: false, imageReferenceCheck: false, bundleImageSkus: true })])];
   },
   describeChanges: describeSkuChanges,
   analyzeBatch: skuBatchAnalysis,
@@ -155,7 +155,7 @@ const wordParagraphForm: ImportProfile<SkuRequest> = {
     // One request per SKU listed on the form. Savings only matter for bundles and offers, and the form's image section lists
     // the SKUs shown (which include the request's own), so the EU image-reference check does not apply.
     return parseWordParagraphRequests(source.documentXml).map(({ request, issues }) =>
-      skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, imageReferenceCheck: false })])
+      skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, imageReferenceCheck: false, bundleImageSkus: true })])
     );
   },
   describeChanges: describeSkuChanges,
@@ -173,7 +173,7 @@ const aiJsonForm: ImportProfile<SkuRequest> = {
     // One request per SKU in the file. Held to the same shared rules as every other format, with the lenient options the
     // Word forms use: savings and off-sale messaging are not required, and the image section is not checked for the SKU.
     return parseAiSkuJson(source.text).map(({ request, issues }) =>
-      skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, offSaleRequired: false, imageReferenceCheck: false })])
+      skuEntity(request, [...issues, ...validateSkuRequest(request, { savingsRequired: false, offSaleRequired: false, imageReferenceCheck: false, bundleImageSkus: true })])
     );
   },
   describeChanges: describeSkuChanges,

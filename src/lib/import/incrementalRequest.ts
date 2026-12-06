@@ -1,5 +1,5 @@
 import type { Cell, Row, Workbook, Worksheet } from "exceljs";
-import type { ParseIssue } from "./skuModel";
+import { canadaBelowUs, findPlaceholders, type ParseIssue } from "./skuModel";
 
 /**
  * Incrementals: the promo SKUs the website offers in the cart before checkout. They are hidden SKUs (the product detail page
@@ -264,6 +264,14 @@ export function validateIncremental(request: IncrementalRequest, presentCultures
   for (const c of request.markets.flatMap((m) => MARKET_CULTURES[m])) {
     if (!presentCultures.includes(c)) issues.push(issue("error", `title.${c}`, `No ${c === "esMX" ? "MX Spanish" : c} row for this SKU.`));
     else if (!request.titles[c]) issues.push(issue("error", `title.${c}`, `No ${c === "esMX" ? "MX Spanish" : c} product title.`));
+  }
+  for (const c of request.markets.flatMap((m) => MARKET_CULTURES[m])) {
+    const found = findPlaceholders(request.titles[c]);
+    if (found.length) issues.push(issue("warning", `title.${c}`, `The ${c === "esMX" ? "MX Spanish" : c} title still has placeholder text: ${found.map((p) => `"${p}"`).join(", ")}.`));
+  }
+  // Canadian dollars are worth less, so Canada's savings below the US figure (in the column, or as the title states it) is a likely typo.
+  for (const [what, us, ca] of [["savings", request.savings.US, request.savings.CA], ["title savings", request.titleSavings.US, request.titleSavings.CA]] as const) {
+    if (canadaBelowUs(us, ca)) issues.push(issue("warning", "savings.CA", `Canada ${what} ($${ca!.toFixed(2)}) is lower than US ${what} ($${us!.toFixed(2)}); Canadian dollar amounts are normally higher, so check for a typo or a stale number.`));
   }
   // The title is what the customer reads: the amount it states should match the savings column for that market.
   for (const market of request.markets) {

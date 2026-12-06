@@ -70,7 +70,8 @@ test("prose savings that could not be read as an amount are surfaced for review"
 
 test("a second savings figure must exist for every market and be above the amount it explains", () => {
   const issues = validateSkuRequest(request({ savings: [{ market: "US", currency: "USD", amount: 5, reference: 4 }, { market: "CA", currency: "CAD", amount: 3.69 }] }));
-  assert.deepEqual(issues.map((i) => [i.severity, i.field]), [["warning", "savings.US"], ["error", "savings.CA"]]);
+  // Canada's 3.69 is also below the US 5, so the new Canada-below-US warning joins the two this test is about.
+  assert.deepEqual(issues.map((i) => [i.severity, i.field]), [["warning", "savings.US"], ["error", "savings.CA"], ["warning", "savings.CA"]]);
 });
 
 test("copy checks run per variant: missing copy is an error, long copy and long mini titles are soft flags", () => {
@@ -121,4 +122,41 @@ test("batch analysis flags the same SKU in two files, stale launch dates, and a 
   assert.match(result.get(0)!.map((i) => i.message).join("\n"), /2025-04-01 differs/);
   assert.match(result.get(2)!.map((i) => i.message).join("\n"), /Same product name as SKU/);
   assert.equal(result.get(3), undefined, "a distinct request has nothing to flag");
+});
+
+test("copy that still holds template fill-ins is flagged, but ordinary words are not", () => {
+  const issues = validateSkuRequest(request({ variants: [variant({ shortDescription: "Save XX% on every pack.", longDescriptionHtml: "<p>Price: $XX.XX</p><p>Click here to enter text</p>", miniTitle: "TBD", productName: "Coco & Lala XXL Chews" })] }));
+  const flagged = issues.filter((i) => /placeholder/.test(i.message));
+  assert.deepEqual(flagged.map((i) => i.field).sort(), ["longDescription.enUS", "miniTitle.enUS", "shortDescription.enUS"]);
+  assert.match(flagged.find((i) => i.field === "shortDescription.enUS")!.message, /"XX%"/);
+  assert.match(flagged.find((i) => i.field === "longDescription.enUS")!.message, /"XX".*"Click here to enter text"/);
+  assert.ok(flagged.every((i) => i.severity === "warning"));
+  assert.deepEqual(validateSkuRequest(request({ variants: [variant({ productName: "Coco & Lala XXL Chews", shortDescription: "Sizes S to XXL. Mixed, extra and fixed." })] })), [], "XXL and ordinary words are fine");
+  for (const text of ["[insert benefit here]", "Lorem ipsum dolor", "Launch date TBC", "Only $XX"]) {
+    assert.equal(validateSkuRequest(request({ variants: [variant({ shortDescription: text })] })).filter((i) => /placeholder/.test(i.message)).length, 1, text);
+  }
+});
+
+test("Canada savings below the US savings is flagged; equal or higher is fine", () => {
+  const savings = (us: number, ca: number): SkuRequest["savings"] => [{ market: "US", currency: "USD", amount: us }, { market: "CA", currency: "CAD", amount: ca }];
+  const issues = validateSkuRequest(request({ savings: savings(16, 13.01) }));
+  assert.deepEqual(issues.map((i) => [i.severity, i.field]), [["warning", "savings.CA"]]);
+  assert.match(issues[0].message, /Canada savings \(13\.01\) is lower than US savings \(16\)/);
+  assert.deepEqual(validateSkuRequest(request({ savings: savings(10, 10) })), [], "a gift set can be the same in both");
+  assert.deepEqual(validateSkuRequest(request({ savings: savings(3, 3.69) })), []);
+  assert.deepEqual(validateSkuRequest(request({ savings: [{ market: "US", currency: "USD", amount: 16 }], markets: ["US"], variants: [variant({ cultures: ["enUS"] })] })), [], "nothing to compare with");
+});
+
+test("a bundle or pack with no image SKUs is flagged", () => {
+  const named = (productName: string, note = "") => request({ variants: [variant({ productName })], images: { note } });
+  const flag = (r: SkuRequest) => validateSkuRequest(r, { bundleImageSkus: true }).filter((i) => i.field === "images");
+  for (const name of ["Coco & Lala Complete Pet Wellness Bundle", "Coco & Lala Soft Chews 2-Pack", "Coco & Lala 3-in-1 Pet Travel Set"]) {
+    assert.equal(flag(named(name)).length, 1, name);
+  }
+  assert.match(flag(named("Coco & Lala Soft Chews 2-Pack"))[0].message, /looks like a bundle or pack, but the request lists no image SKUs/);
+  assert.equal(flag(named("Coco & Lala Soft Chews 2-Pack", "2x 60292")).length, 0, "image SKUs are listed");
+  assert.equal(flag(named("Coco & Lala Soft Chews")).length, 0, "a single product is its own picture");
+  assert.equal(flag(named("Coco & Lala Pet Bandana")).length, 0);
+  assert.equal(validateSkuRequest(named("Special Pack"), { descriptionsRequired: false, bundleImageSkus: true }).filter((i) => i.field === "images").length, 0, "hidden SKUs are not shown on a page");
+  assert.equal(validateSkuRequest(named("Special Pack")).filter((i) => i.field === "images").length, 0, "only the forms with an image section ask for it (not EU)");
 });

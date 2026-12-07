@@ -93,6 +93,8 @@ export function normalizeText(value: string | null | undefined): string {
     .trim();
 }
 
+/** A stamp's identity: the product service reports the NEW! stamp as "NEW" on a SKU and "NEW! " on a family, so case, a trailing ! and spaces do not count. */
+const stampKey = (name: string) => normalizeText(name).toLowerCase().replace(/!+$/, "").trim();
 const show = (value: string) => (value.length > 90 ? `${value.slice(0, 87)}…` : value);
 const sameAmount = (a: number, b: number) => Math.abs(a - b) < 0.005;
 const match = (message = "Matches the CMS."): CmsStepResult => ({ outcome: "match", message });
@@ -161,8 +163,8 @@ export function verifyCms(expected: CmsExpectation, cms: CmsSnapshot): Record<st
   if (expected.stamps?.length) {
     if (!reference) steps.stamp = anyError ? unchecked(anyError) : missing(notFound);
     else {
-      const have = new Set(reference.stamps.map((s) => normalizeText(s).toLowerCase()));
-      const absent = expected.stamps.filter((s) => !have.has(normalizeText(s).toLowerCase()));
+      const have = new Set(reference.stamps.map(stampKey));
+      const absent = expected.stamps.filter((s) => !have.has(stampKey(s)));
       steps.stamp = absent.length ? (reference.stamps.length ? mismatch(`CMS stamp: ${reference.stamps.join(", ")}. Request: ${expected.stamps.join(", ")}.`) : missing(`No stamp in the CMS yet (request: ${expected.stamps.join(", ")}).`)) : match();
     }
   }

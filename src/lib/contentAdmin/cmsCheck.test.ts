@@ -79,6 +79,9 @@ test("a full SKU is checked for description, savings, stamp, facets and images",
     facets: [{ name: "Brand", values: ["Sei Bella"] }, { name: "Product Type", values: ["Treatment"] }],
   };
   assert.deepEqual(outcomes(verifyCms(wants, cms)), { "copy.enUS": "match", "savings.enUS": "match", stamp: "match", facets: "match", familyImage: "match", productImage: "match", ingredientLabel: "match" });
+  // The service reports the NEW! stamp as "NEW" on a SKU and "NEW! " on a family: both are the same stamp.
+  assert.equal(verifyCms({ ...wants, stamps: ["NEW!"] }, { ...cms, products: { enUS: product({ ...cms.products.enUS!, stamps: ["NEW"] }) } }).stamp.outcome, "match");
+  assert.equal(verifyCms({ ...wants, stamps: ["NEW!"] }, { ...cms, products: { enUS: product({ ...cms.products.enUS!, stamps: ["Limited Time"] }) } }).stamp.outcome, "mismatch");
   // Stamp, facet and image problems.
   cms.products.enUS = product({ ...cms.products.enUS!, stamps: ["NEW"], imageTypes: [], facets: [{ name: "Brand", refiner: "Sei Bella" }] });
   cms.family!.heroImage = false;

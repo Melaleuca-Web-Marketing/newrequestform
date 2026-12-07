@@ -1,6 +1,7 @@
 import { cmsCheckCounts } from "./cmsCheck";
 import { hasSkuConflict, skuIssueTypes } from "./precheck";
 import { stepLabel } from "./stepLabels";
+import { isOverdue, jobTime } from "./translation";
 import type { ContentSku } from "./types";
 
 export interface AttentionItem {
@@ -39,6 +40,13 @@ export function attentionItems(item: ContentSku): AttentionItem[] {
       if (differ) out.push({ level: "red", text: `${differ} ${differ === 1 ? "step differs" : "steps differ"} from the CMS: ${list(steps.filter(([, s]) => s.outcome === "mismatch").map(([k]) => stepLabel(k)))}.` });
       if (pending) out.push({ level: "info", text: `${pending} ${pending === 1 ? "step is" : "steps are"} not built in the CMS yet.` });
     }
+  }
+  // The translations: an error to fix, one ready to insert in the CMS, or one past its due date.
+  for (const job of item.translation ?? []) {
+    const arrived = item.cmsCheck?.steps[`copy.${job.locale.replace("-", "")}`]?.outcome === "match";
+    if (job.state === "error") out.push({ level: "red", text: `Smartling reported an error for the ${job.locale} translation${job.message ? `: ${job.message}` : ""}.` });
+    else if (job.state === "ready" && !arrived) out.push({ level: "amber", text: `The ${job.locale} translation is ready: insert it in the CMS and save.` });
+    else if (isOverdue(job)) out.push({ level: "amber", text: `The ${job.locale} translation was due ${jobTime(job.dueDate)} and has not arrived.` });
   }
   const entered = item.build.familyId.trim();
   if (entered && item.cmsCheck && !item.cmsCheckStale && item.cmsCheck.familyIds.length && !item.cmsCheck.familyIds.includes(Number(entered))) {

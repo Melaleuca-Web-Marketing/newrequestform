@@ -4,6 +4,7 @@ import { EU_VIP_ENTITY } from "@/lib/import/euVipRequest";
 import { marketOfCulture, type SkuRequest } from "@/lib/import/skuModel";
 import { richTextToPlainText } from "@/lib/richText";
 import { heroFileName, type BuildPacket, type PacketRow, type PacketSection } from "./buildPacket";
+import { jobSummary, type TranslationJob } from "./translation";
 
 const noMarks = (text: string) => text.replace(/[®™]/g, "").replace(/\s+/g, " ").trim();
 const langCode = (culture: string) => `${culture.slice(0, 2)}-${culture.slice(2).toUpperCase()}`;
@@ -80,7 +81,7 @@ function offSaleRows(culture: string, request: SkuRequest): PacketRow[] {
   return [row("Item Off-Sale Title", given, { note: "The request does not say Limited Time or ongoing. Confirm: Limited Time uses Title and Message, ongoing uses the Title only.", confirm: true })];
 }
 
-function skuPacket(request: SkuRequest, translation: boolean): BuildPacket {
+function skuPacket(request: SkuRequest, translation: boolean, jobs: TranslationJob[]): BuildPacket {
   const cultures = [...new Set(request.variants.flatMap((v) => v.cultures))];
   const primary = request.variants[0];
   const stamp = request.stamps[0];
@@ -135,7 +136,15 @@ function skuPacket(request: SkuRequest, translation: boolean): BuildPacket {
       id: "translation", title: "Translation", where: "The Smartling panel on the SKU page (CMS Smartling Connector), once the English copy is saved",
       rows: [
         row("Strings to send", "Product Name, Description (Short), Unit of Measure Title", { note: "The panel sends these three from the English page, for both languages in one go. Its job name starts with <date>-SKU<number>-skutranslations; your initials are added." }),
-        ...translatedTo.map((target) => row(`${label(target)} (${langCode(target)})`, "", { step: `copy.${target}`, note: "Arrives in the CMS when the job completes. The step ticks itself once the CMS has the translated title, short description and unit." })),
+        ...translatedTo.flatMap((target) => {
+          const job = jobs.find((j) => j.locale === langCode(target));
+          const note = !job ? "Not submitted yet. It arrives in the CMS when the job completes, and the step ticks itself once the CMS has the translated title, short description and unit."
+            : job.state === "ready" ? "Delivered. Insert it with the Smartling panel on the CMS page and save, or copy the strings below."
+            : job.state === "error" ? job.message ?? "Smartling reported an error: submit it again from the Smartling panel."
+            : "The step ticks itself once the CMS has the translated title, short description and unit.";
+          const ready = job?.state === "ready" ? job.fields.filter((f) => f.translated).map((f) => row(`${f.label} (${langCode(target)})`, f.translated!, {})) : [];
+          return [row(`${label(target)} (${langCode(target)})`, job ? jobSummary(job) : "", { step: `copy.${target}`, note }), ...ready];
+        }),
       ],
     });
   }
@@ -253,11 +262,11 @@ function vipPacket(request: SkuRequest): BuildPacket {
 }
 
 /** The packet for one accepted import, or null for a request it cannot describe. */
-export function buildPacket(entityType: string, parsed: SkuRequest | IncrementalRequest, { translation = true }: { translation?: boolean } = {}): BuildPacket | null {
+export function buildPacket(entityType: string, parsed: SkuRequest | IncrementalRequest, { translation = true, translations = [] }: { translation?: boolean; translations?: TranslationJob[] } = {}): BuildPacket | null {
   if (entityType === EU_VIP_ENTITY) return vipPacket(parsed as SkuRequest);
   if (COUPON_ENTITIES.includes(entityType)) return (parsed as IncrementalRequest).cancelled ? null : hiddenPacket(parsed as IncrementalRequest, true);
   if (INCREMENTAL_ENTITIES.includes(entityType)) return (parsed as IncrementalRequest).cancelled ? null : hiddenPacket(parsed as IncrementalRequest, false);
-  return skuPacket(parsed as SkuRequest, translation);
+  return skuPacket(parsed as SkuRequest, translation, translations);
 }
 
 /** The copy the request gives, per culture, for the SKU sheet's copy cells. */

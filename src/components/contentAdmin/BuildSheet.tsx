@@ -12,6 +12,7 @@ import { hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/l
 import { PrecheckNotes } from "./SkuPrecheckResults";
 import CmsThumbnail from "./CmsThumbnail";
 import CopyCell from "./CopyCell";
+import { jobBadge, jobSummary } from "@/lib/contentAdmin/translation";
 import AttentionBadge, { CmsLegend } from "./AttentionBadge";
 
 export type Region = "NA" | "EU" | "MX" | "ALL";
@@ -155,7 +156,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
     },
     {
       id: "translation", label: "Translation", defaultOpen: false, steps: [],
-      summary: (i) => <span className="text-xs">{TRANSLATION_STATES[i.tracking.translationStatus]}</span>,
+      summary: (i) => <span className="text-xs">{TRANSLATION_STATES[i.tracking.translationStatus]}{!!i.translation?.length && <span className="block text-muted-foreground" title={i.translation.map((j) => `${j.locale}: ${jobSummary(j)}`).join("\n")}>{i.translation.map((j) => `${j.locale} ${jobBadge(j)}`).join(" · ")}</span>}</span>,
       columns: [
         { id: "translationJob", label: "Translation Request #", width: 230, render: (i) => editValue(i, i.build.translationJob, "translation request") },
         ...([["translationSubmitted", "Translation Submission Date"], ["translationDeadline", "Translation Deadline"], ["translationReceived", "Translation Received"]] as const).map(([key, label]): Column => ({ id: key, label, width: 160, render: (i) => editValue(i, i.build[key], label) })),

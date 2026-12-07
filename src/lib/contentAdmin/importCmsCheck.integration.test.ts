@@ -11,6 +11,7 @@ import { euIncrementalDocx, skuTableDocx } from "../import/testDocx";
 import { attentionItems } from "./attention";
 import { cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
 import type { CmsContent, CmsSnapshot } from "./cmsCheck";
+import type { TranslationJob } from "./translation";
 
 /** The row an import would store for a file, as the CMS check sees it. */
 async function rowFor(data: Buffer, fileName: string) {
@@ -62,6 +63,9 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
   const previousUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = `file:${join(dir, "build.db").replace(/\\/g, "/")}`;
   process.env.PRISMA_DB_PROVIDER = "sqlite";
+  // These checks never call the live Smartling connector: its lookup is off, and a test gives the jobs it wants.
+  const previousConnector = process.env.SMARTLING_CONNECTOR_URL;
+  process.env.SMARTLING_CONNECTOR_URL = "";
   await writeFile(join(dir, "build.db"), "");
   execFileSync(process.execPath, [resolve("node_modules/prisma/build/index.js"), "db", "push", "--schema", "prisma/schema.generated.prisma"], { env: process.env, stdio: "pipe" });
   const { default: prisma } = await import("../../../lib/prisma");
@@ -150,10 +154,22 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     assert.equal(full.build.familyId, "4460", "a value already in the cell is not replaced");
     assert.ok(attentionItems(full).some((i) => /Family ID 4460 differs from the CMS.*4461/.test(i.text)));
 
+    // The Smartling connector's jobs fill the Translation columns and move the status to Requested; an unreachable connector leaves what was stored.
+    const job = (locale: string, state: TranslationJob["state"]): TranslationJob => ({
+      requestId: `tr_${locale}`, locale, state, jobName: "20261207-SKU700-skutranslations-JT", jobUid: `uid-${locale}`, submittedAt: "2026-12-07T18:15:17.268Z", dueDate: "2026-12-11T00:00:00Z",
+      completedStrings: 0, totalStrings: 3, fields: [], message: null, checkedAt: "2026-12-07T18:20:00.000Z",
+    });
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4460]), jobs: async () => [job("es-US", "in_progress"), job("fr-CA", "in_progress")] }))!;
+    assert.deepEqual([full.tracking.translationStatus, full.build.translationJob, full.build.translationSubmitted, full.build.translationDeadline], ["REQUESTED", "20261207-SKU700-skutranslations-JT", "2026-12-07", "2026-12-10"]);
+    assert.deepEqual(full.translation?.map((j) => [j.locale, j.state]), [["es-US", "in_progress"], ["fr-CA", "in_progress"]]);
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4460]), jobs: async () => { throw new Error("connector down"); } }))!;
+    assert.equal(full.translation?.length, 2, "what was stored stays");
+    assert.equal(full.tracking.translationStatus, "REQUESTED");
+
     // The translation arrives: once the CMS holds the Spanish and French copy, the status moves to Received with today's date, and never back.
-    assert.deepEqual([full.tracking.translationStatus, full.build.translationReceived], ["NOT_STARTED", ""], "still waiting while the translated copy is not in the CMS");
+    assert.deepEqual([full.tracking.translationStatus, full.build.translationReceived], ["REQUESTED", ""], "requested, and not received while the translated copy is not in the CMS");
     const arrived = { ...built(), sku: "700", familyIds: [4460], content: content({ names: { ...titles, esUS: "Titulo", frCA: "Titre" }, optionNames: { ...titles, esUS: "Titulo", frCA: "Titre" }, short: { esUS: "Corto", frCA: "Court" } }) };
-    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: reading(arrived) }))!;
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: reading(arrived), jobs: async () => [job("es-US", "ready"), job("fr-CA", "ready")] }))!;
     assert.equal(full.tracking.translationStatus, "RECEIVED");
     assert.match(full.build.translationReceived, /^\d{4}-\d{2}-\d{2}$/);
     assert.deepEqual([full.checkoffs["copy.esUS"]?.auto, full.checkoffs["copy.frCA"]?.auto], [true, true], "the Spanish and French steps tick themselves");
@@ -170,6 +186,8 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     assert.equal(eu.cmsCheck, null);
   } finally {
     await prisma.$disconnect();
+    if (previousConnector === undefined) delete process.env.SMARTLING_CONNECTOR_URL;
+    else process.env.SMARTLING_CONNECTOR_URL = previousConnector;
     if (previousUrl === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = previousUrl;
     if (dir.startsWith(tmpdir() + sep)) await rm(dir, { recursive: true, force: true });

@@ -6,6 +6,7 @@ import type { CouponDetails } from "@/lib/import/incrementalRequest";
 import { hasSkuConflict, type SkuPrecheck } from "./precheck";
 import type { CmsCheck } from "./cmsCheck";
 import type { BuildPacket } from "./buildPacket";
+import type { TranslationJob } from "./translation";
 
 export const CMS_STATES = { NOT_STARTED: "Not started", IN_PROGRESS: "Building", READY: "Built" } as const;
 export const TRANSLATION_STATES = { NOT_STARTED: "Not started", REQUESTED: "Requested", RECEIVED: "Received", NOT_REQUIRED: "Not required" } as const;
@@ -70,6 +71,8 @@ export type ContentSku = {
   copy?: Record<string, CopyBlock>;
   /** What to enter in the CMS, in the CMS's order (imported requests). */
   packet?: BuildPacket;
+  /** The US Spanish and CDN French translation jobs, as the Smartling connector last reported them (imported SKUs). */
+  translation?: TranslationJob[];
   sku: string;
   name: string;
   requestId: number;

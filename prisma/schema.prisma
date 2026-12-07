@@ -952,6 +952,8 @@ model ImportTracking {
   precheckJson      String   @default("")
   // The last check of the built content in the CMS against the request (copy, savings, hidden, stamp, facets, images), as JSON; empty until one is run.
   cmsCheckJson      String   @default("")
+  // The translation jobs for the SKU (US Spanish, CDN French) as the Smartling connector reports them, as JSON; empty until a check has read them.
+  translationJson   String   @default("")
   version           Int      @default(0)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt

@@ -12,6 +12,7 @@ import { attentionItems, checksPassed, worstLevel } from "./attention";
 import { buildPacket, copyBlocks } from "./buildPacket.server";
 import { heroFileName, type BuildPacket } from "./buildPacket";
 import { PAGE_ORDER, stepLabel, stepPage } from "./stepLabels";
+import { translationJobsFrom, type TranslationJob } from "./translation";
 import type { CmsCheck } from "./cmsCheck";
 import type { ContentSku } from "./types";
 
@@ -173,4 +174,36 @@ test("a US/CA SKU's packet has a Translation section for Spanish and French, unl
   // Hidden promo SKUs already carry all four languages in their request.
   const coupon = await parsed(await couponFile([{ sku: 100, code: "ABCDEF" }]), "January Coupon Programming.xlsx");
   assert.equal(buildPacket(coupon.entityType, coupon.data)!.sections.some((s) => s.id === "translation"), false);
+});
+
+const jobOf = (over: Record<string, unknown> = {}): TranslationJob => translationJobsFrom([{
+  id: "tr_a", createdAt: "2026-12-07T18:15:16.536Z", status: "submitted_to_smartling", sku: "700", sourceLocale: "en-US", targetLocale: "es-US", jobName: "20261207-SKU700-skutranslations-JT",
+  jobDueDate: "2026-12-11T00:00:00Z", fields: [{ fieldKey: "productName", fieldLabel: "Product Name", sourceText: "Chews", emptySource: false, translatedText: null }],
+  smartling: { translationJobUid: "ubmxrv9ngkmo", sentAt: "2026-12-07T18:15:17.268Z" }, import: { fileStatus: { totalStringCount: 3, completedStringCount: 0 } }, ...over,
+}], "700")[0];
+
+test("the Translation section shows each language's job, and the translated strings to copy once a job is ready", async () => {
+  const { entityType, data } = await parsed(await skuTableDocx({ markets: ["United States", "Canada"], rows: { sku: "700" } }), "700.docx");
+  const rowsOf = (jobs: TranslationJob[]) => buildPacket(entityType, data, { translations: jobs })!.sections.find((s) => s.id === "translation")!.rows.slice(1);
+  const none = rowsOf([]);
+  assert.deepEqual(none.map((r) => [r.field, r.value]), [["US Spanish (es-US)", ""], ["CDN French (fr-CA)", ""]]);
+  assert.match(none[0].note!, /Not submitted yet/);
+  const waiting = rowsOf([jobOf()]);
+  assert.equal(waiting[0].value, "With the translators · 0 of 3 strings · job ubmxrv9ngkmo · due Dec 10, 5:00 PM");
+  assert.equal(waiting[1].value, "", "French has no job yet");
+  const ready = rowsOf([jobOf({ status: "translations_available", fields: [{ fieldKey: "productName", fieldLabel: "Product Name", sourceText: "Chews", emptySource: false, translatedText: "Golosinas" }] })]);
+  assert.deepEqual(ready.map((r) => [r.field, r.value]).slice(0, 2), [["US Spanish (es-US)", "Ready to insert in the CMS · job ubmxrv9ngkmo · due Dec 10, 5:00 PM"], ["Product Name (es-US)", "Golosinas"]]);
+  assert.match(ready[0].note!, /Insert it with the Smartling panel/);
+  assert.equal(ready[0].step, "copy.esUS");
+});
+
+test("a translation that is ready to insert, overdue or in error needs attention; one that is in the CMS or still on time does not", () => {
+  const withJob = (job: TranslationJob, arrived = false) => sku({ translation: [job], cmsCheck: arrived ? { ...check({ "copy.esUS": { outcome: "match", message: "" } }) } : null });
+  const texts = (item: ContentSku) => attentionItems(item).map((i) => [i.level, i.text]);
+  assert.deepEqual(texts(withJob(jobOf({ status: "translations_available" }))), [["amber", "The es-US translation is ready: insert it in the CMS and save."]]);
+  assert.deepEqual(texts(withJob(jobOf({ status: "translations_available" }), true)), [], "it is in the CMS already");
+  assert.deepEqual(texts(withJob(jobOf({ status: "smartling_error", smartling: { message: "Locale not enabled" } }))), [["red", "Smartling reported an error for the es-US translation: Locale not enabled."]]);
+  assert.deepEqual(texts(withJob(jobOf({ jobDueDate: "2020-01-01T00:00:00Z" }))), [["amber", "The es-US translation was due Dec 31, 5:00 PM and has not arrived."]]);
+  assert.deepEqual(texts(withJob(jobOf({ jobDueDate: "2999-01-01T00:00:00Z" }))), [], "still on time");
+  assert.deepEqual(texts(withJob(jobOf({ status: "cancelled" }))), []);
 });

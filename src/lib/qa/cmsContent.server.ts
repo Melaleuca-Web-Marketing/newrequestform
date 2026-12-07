@@ -1,5 +1,6 @@
 import type { CmsContent, CmsFacet, CmsFamily, CmsMarket, CmsMediaItem, CmsSnapshot } from "@/lib/contentAdmin/cmsCheck";
 import { productApiGet } from "./skuSetup.server";
+import { createTtlCache } from "./ttlCache.server";
 
 /**
  * Reads what the content team built in the CMS, through the product service: the SKU's content endpoint (/v1/products/<sku>/content, the
@@ -20,18 +21,9 @@ const APP_CULTURES = Object.fromEntries(Object.entries(API_CULTURES).map(([app, 
 const COUNTRY_MARKET: Record<string, CmsMarket> = { UnitedStates: "enUS", Canada: "enCA", Mexico: "esMX" };
 const FAMILY_COUNTRY: Record<CmsMarket, string> = { enUS: "UnitedStates", enCA: "Canada", esMX: "Mexico" };
 
-const cache = new Map<string, { at: number; value: Promise<unknown> }>();
-export const clearCmsCache = () => cache.clear();
-
-/** Run `load` once per key within the TTL. A failed load is not kept, so the next call tries again. */
-function cached<T>(key: string, fresh: boolean, load: () => Promise<T>): Promise<T> {
-  const hit = cache.get(key);
-  if (hit && !fresh && Date.now() - hit.at < TTL_MS) return hit.value as Promise<T>;
-  const value = load();
-  cache.set(key, { at: Date.now(), value });
-  value.catch(() => { if (cache.get(key)?.value === value) cache.delete(key); });
-  return value;
-}
+const cache = createTtlCache(TTL_MS);
+export const clearCmsCache = cache.clear;
+const cached = cache.get;
 
 type Upstream = Record<string, unknown>;
 const text = (value: unknown) => (typeof value === "string" ? value : "");

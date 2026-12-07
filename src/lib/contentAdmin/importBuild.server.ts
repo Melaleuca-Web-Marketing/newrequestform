@@ -14,6 +14,8 @@ import { runPrecheck } from "./precheck.server";
 import { readCmsCheck, type CmsSnapshot } from "./cmsCheck";
 import { buildCmsCheck, cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
 import { getCmsSnapshot } from "@/lib/qa/cmsContent.server";
+import { getTranslationJobs } from "@/lib/qa/smartling.server";
+import { jobFieldFills, readTranslation, type TranslationJob } from "./translation";
 import { buildPacket, copyBlocks } from "./buildPacket.server";
 import { advancesToReceived, applyAutoCheckoffs, familyIdToFill, translationArrived } from "./autoCheckoff";
 import type { ContentSku, TrackingForm } from "./types";
@@ -96,7 +98,8 @@ export function serializeImportItem(
   const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : isCouponEntity(row.entityType) ? couponPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
   const parsed = JSON.parse(row.parsedJson) as SkuRequest | IncrementalRequest;
-  const packet = buildPacket(row.entityType, parsed, { translation: tracking.translationStatus !== "NOT_REQUIRED" }) ?? undefined;
+  const translation = readTranslation(tracking.translationJson);
+  const packet = buildPacket(row.entityType, parsed, { translation: tracking.translationStatus !== "NOT_REQUIRED", translations: translation }) ?? undefined;
   const copy = part.kind === "sku" ? copyBlocks(parsed as SkuRequest) : undefined;
   const fingerprints = part.fingerprints;
   // A step is current when the data behind it is unchanged since it was checked, even if the request was revised or
@@ -132,6 +135,7 @@ export function serializeImportItem(
     coupon: part.coupon,
     copy,
     packet,
+    translation,
     importInfo: {
       rowId: row.id,
       version: row.version,
@@ -393,7 +397,7 @@ export async function getImportBuildItem(trackingId: number): Promise<ContentSku
   return serializeImportItem(row, tracking, newer ? { version: newer.version, changes } : null, (await originalLinks([row.fileHash])).get(row.fileHash) ?? "");
 }
 
-export type ImportTrackingChanges = Partial<Omit<TrackingForm, "version" | "build" | "sprintMonth" | "sprintOverride">> & { buildDetailsJson?: string; checkoffsJson?: string; precheckJson?: string; cmsCheckJson?: string };
+export type ImportTrackingChanges = Partial<Omit<TrackingForm, "version" | "build" | "sprintMonth" | "sprintOverride">> & { buildDetailsJson?: string; checkoffsJson?: string; precheckJson?: string; cmsCheckJson?: string; translationJson?: string };
 
 /** Save tracking changes if nobody else changed it since `version`. */
 export async function saveImportTracking(trackingId: number, version: number, changes: ImportTrackingChanges) {
@@ -464,7 +468,7 @@ export class CmsCheckNotApplicable extends Error {}
  */
 export async function runImportCmsCheck(
   trackingId: number, version: number, actorEmail: string,
-  { fresh = false, read = getCmsSnapshot }: { fresh?: boolean; read?: (sku: string, markets: string[], options: { fresh?: boolean; family?: boolean }) => Promise<CmsSnapshot> } = {}
+  { fresh = false, read = getCmsSnapshot, jobs = getTranslationJobs }: { fresh?: boolean; read?: (sku: string, markets: string[], options: { fresh?: boolean; family?: boolean }) => Promise<CmsSnapshot>; jobs?: (sku: string, options: { fresh?: boolean }) => Promise<TranslationJob[]> } = {}
 ): Promise<ContentSku | null> {
   const tracking = await prisma.importTracking.findUnique({ where: { id: trackingId } });
   if (!tracking) return null;
@@ -485,11 +489,23 @@ export async function runImportCmsCheck(
   const build = readBuildDetails(tracking.buildDetailsJson);
   const familyId = familyIdToFill(build.familyId, snapshot.familyIds);
   const received = advancesToReceived(tracking.translationStatus, translationArrived(expected.translated, check.steps));
-  const filled = { ...build, ...(familyId ? { familyId } : {}), ...(received && !build.translationReceived ? { translationReceived: new Date().toISOString().slice(0, 10) } : {}) };
+  // The Smartling connector knows what was submitted: its jobs fill the Translation columns and move the status to Requested. A connector that
+  // cannot be reached leaves what was stored.
+  let translation: TranslationJob[] | null = null;
+  if (expected.translated?.length) { try { translation = await jobs(expected.sku, { fresh }); } catch { translation = null; } }
+  const submitted = (translation ?? readTranslation(tracking.translationJson)).some((j) => j.state !== "cancelled" && j.state !== "error");
+  const filled = {
+    ...build,
+    ...(familyId ? { familyId } : {}),
+    ...(translation ? jobFieldFills(translation, build) : {}),
+    ...(received && !build.translationReceived ? { translationReceived: new Date().toISOString().slice(0, 10) } : {}),
+  };
+  const status = received ? "RECEIVED" as const : tracking.translationStatus === "NOT_STARTED" && submitted ? "REQUESTED" as const : null;
   await saveImportTracking(tracking.id, tracking.version, {
     cmsCheckJson: JSON.stringify(check), checkoffsJson: JSON.stringify(checkoffs),
     ...(JSON.stringify(filled) !== JSON.stringify(build) ? { buildDetailsJson: JSON.stringify(filled) } : {}),
-    ...(received ? { translationStatus: "RECEIVED" as const } : {}),
+    ...(status ? { translationStatus: status } : {}),
+    ...(translation ? { translationJson: JSON.stringify(translation) } : {}),
   });
   return getImportBuildItem(tracking.id);
 }

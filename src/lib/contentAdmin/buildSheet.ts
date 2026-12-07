@@ -50,6 +50,8 @@ export type Checkoff = {
   status: "DONE" | "NA"; initials: string; actorEmail: string; at: string; sourceUpdatedAt: string;
   /** For imported requests: a fingerprint of the request data this step depends on when it was checked off. */
   fingerprint?: string;
+  /** Ticked by the CMS check rather than by a person: a person's tick or clear always replaces it. */
+  auto?: boolean;
 };
 export const CheckoffInput = z.object({
   action: z.literal("checkoff"), version: z.number().int().nonnegative(),
@@ -59,7 +61,7 @@ export const CheckoffInput = z.object({
 });
 const CheckoffSchema = z.object({
   status: z.enum(["DONE", "NA"]), initials: z.string(), actorEmail: z.string(),
-  at: z.string().datetime(), sourceUpdatedAt: z.string().datetime(), fingerprint: z.string().optional(),
+  at: z.string().datetime(), sourceUpdatedAt: z.string().datetime(), fingerprint: z.string().optional(), auto: z.boolean().optional(),
 });
 export function readBuildDetails(json?: string | null): BuildDetails {
   try { return BuildDetailsInput.parse(JSON.parse(json || "{}")); }

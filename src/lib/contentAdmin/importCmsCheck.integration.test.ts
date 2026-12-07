@@ -62,7 +62,8 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
   const { default: prisma } = await import("../../../lib/prisma");
   const { stageImportFiles, getBatchRows } = await import("../import/stage.server");
   const { setRowStatus } = await import("../import/review.server");
-  const { getImportBuildItems, runImportCmsCheck, ImportTrackingConflict, CmsCheckNotApplicable } = await import("./importBuild.server");
+  const { getImportBuildItems, runImportCmsCheck, recordImportCheckoff, ImportTrackingConflict, CmsCheckNotApplicable } = await import("./importBuild.server");
+  const { CheckoffInput } = await import("./buildSheet");
   const options = { profile: "AUTO", uploadedBy: "tester@example.com", uploadsDir: join(dir, "uploads"), sprintMonth: "2026-12" };
   const stage = async (data: Buffer, fileName: string) => (await getBatchRows((await stageImportFiles([{ fileName, data }], options)).batchId))!;
   const accept = async (rows: { id: number; updatedAt: string }[]) => { for (const r of rows) await setRowStatus(r.id, { status: "ACCEPTED", expectedUpdatedAt: r.updatedAt }); };
@@ -90,6 +91,13 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     assert.deepEqual([item.cmsCheck?.status, item.cmsCheck?.actorEmail, item.cmsCheckStale, item.tracking.version], ["MATCH", "tester@example.com", false, 1]);
     assert.deepEqual(asked[0], { sku: "100", markets: ["enUS", "enCA"], fresh: false, family: false });
     assert.equal((await current("100")).cmsCheck?.status, "MATCH");
+
+    // The steps the CMS matches are ticked for the author, as "CMS".
+    assert.deepEqual(Object.keys(item.checkoffs).sort(), ["copy.enCA", "copy.enUS", "copy.esUS", "copy.frCA", "couponCode", "hidden", "incrementalSku", "savings.enCA", "savings.enUS"]);
+    assert.ok(Object.values(item.checkoffs).every((c) => c.auto && c.initials === "CMS" && c.status === "DONE"));
+    // A person's tick replaces an automatic one.
+    item = (await recordImportCheckoff(item.id, CheckoffInput.parse({ action: "checkoff", version: item.tracking.version, key: "copy.enUS", status: "DONE", initials: "JT", sourceUpdatedAt: item.sourceUpdatedAt }), "tester@example.com"))!;
+    assert.deepEqual([item.checkoffs["copy.enUS"].initials, item.checkoffs["copy.enUS"].auto], ["JT", undefined]);
     assert.equal((await prisma.importTracking.findUniqueOrThrow({ where: { id: item.id } })).cmsCheckJson.includes('"MATCH"'), true);
 
     // Someone changed the row since this person loaded it: refused, and nothing is read.
@@ -105,6 +113,9 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     assert.equal(item.cmsCheck?.status, "MISMATCH");
     assert.deepEqual([item.cmsCheck?.steps["savings.enCA"].outcome, item.cmsCheck?.steps.hidden.outcome, item.cmsCheck?.steps["copy.enUS"].outcome, item.cmsCheck?.steps.couponCode.outcome], ["mismatch", "mismatch", "match", "match"]);
     assert.equal(item.cmsCheck?.steps["savings.enUS"].outcome, "match");
+    // The steps the CMS no longer backs lose their automatic tick; the person's tick and the steps that still match stay.
+    assert.deepEqual(Object.keys(item.checkoffs).sort(), ["copy.enCA", "copy.enUS", "copy.esUS", "copy.frCA", "couponCode", "incrementalSku", "savings.enUS"]);
+    assert.equal(item.checkoffs["copy.enUS"].initials, "JT");
 
     // A CMS difference warns but never decides whether the row is done: that stays with the checklist and the SKU API.
     const { isBuildComplete } = await import("./types");

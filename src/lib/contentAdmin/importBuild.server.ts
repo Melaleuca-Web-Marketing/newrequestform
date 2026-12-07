@@ -15,6 +15,7 @@ import { readCmsCheck, type CmsSnapshot } from "./cmsCheck";
 import { buildCmsCheck, cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
 import { getCmsSnapshot } from "@/lib/qa/cmsContent.server";
 import { buildPacket, copyBlocks } from "./buildPacket.server";
+import { applyAutoCheckoffs } from "./autoCheckoff";
 import type { ContentSku, TrackingForm } from "./types";
 
 /**
@@ -476,6 +477,9 @@ export async function runImportCmsCheck(
   const expected = importCmsExpectation(row);
   if (!expected) throw new CmsCheckNotApplicable();
   const snapshot = await read(expected.sku, cmsMarkets(expected), { fresh, family: Boolean(expected.images) });
-  await saveImportTracking(tracking.id, tracking.version, { cmsCheckJson: JSON.stringify(buildCmsCheck(expected, snapshot, actorEmail)) });
+  const check = buildCmsCheck(expected, snapshot, actorEmail);
+  // The steps the CMS matches are ticked for the author (and a tick the CMS no longer backs is taken back); a person's own ticks are never touched.
+  const { checkoffs } = applyAutoCheckoffs(readCheckoffs(tracking.checkoffsJson), check.steps, fingerprintsFor(row), row.updatedAt.toISOString(), actorEmail);
+  await saveImportTracking(tracking.id, tracking.version, { cmsCheckJson: JSON.stringify(check), checkoffsJson: JSON.stringify(checkoffs) });
   return getImportBuildItem(tracking.id);
 }

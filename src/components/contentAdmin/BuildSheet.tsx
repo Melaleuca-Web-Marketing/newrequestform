@@ -46,7 +46,8 @@ export function Step({ item, step, label, disabled, initials, onCheckoff }: {
   const [open, setOpen] = useState(false);
   const checked = item.checkoffs[step];
   const stale = Boolean(checked && checked.sourceUpdatedAt !== item.sourceUpdatedAt);
-  const description = checked ? `${checked.status === "DONE" ? "Completed" : "Not applicable"} by ${checked.initials} (${checked.actorEmail}) on ${new Date(checked.at).toLocaleString()}${stale ? ". Source content changed; review this step." : ""}` : "Not checked off";
+  const description = checked?.auto ? `Verified against the CMS on ${new Date(checked.at).toLocaleString()} (check run by ${checked.actorEmail}). Click to change it${stale ? ". The request changed; run the CMS check again." : ""}`
+    : checked ? `${checked.status === "DONE" ? "Completed" : "Not applicable"} by ${checked.initials} (${checked.actorEmail}) on ${new Date(checked.at).toLocaleString()}${stale ? ". Source content changed; review this step." : ""}` : "Not checked off";
   const [status, setStatus] = useState<CheckoffAction["status"]>("DONE");
   const [error, setError] = useState("");
   async function change(e: React.FormEvent) {
@@ -62,7 +63,7 @@ export function Step({ item, step, label, disabled, initials, onCheckoff }: {
   </form>;
   const cms = !item.cmsCheckStale ? item.cmsCheck?.steps[step] : undefined;
   return <span className="inline-flex items-center gap-1"><button type="button" disabled={disabled} title={description} aria-label={"Update " + label + " for SKU " + item.sku} onClick={() => { setStatus(checked ? checked.status : "DONE"); setError(""); setOpen(true); }}
-    className={"min-h-8 min-w-16 rounded border px-2 text-xs transition-colors disabled:opacity-50 " + (stale ? "border-amber-400 bg-amber-50 text-amber-900" : checked?.status === "DONE" ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : "border-transparent hover:border-input hover:bg-muted")}>
+    className={"min-h-8 min-w-16 rounded border px-2 text-xs transition-colors disabled:opacity-50 " + (stale ? "border-amber-400 bg-amber-50 text-amber-900" : checked?.auto ? "border-sky-200 bg-sky-50 text-sky-800 dark:bg-sky-950 dark:text-sky-200" : checked?.status === "DONE" ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : "border-transparent hover:border-input hover:bg-muted")}>
     {checked ? checked.status === "NA" ? "N/A · " + checked.initials : checked.initials : <span className="text-muted-foreground">Pending</span>}{stale && <span className="block">Recheck</span>}
   </button>{cms && <CmsMark result={cms} />}</span>;
 }

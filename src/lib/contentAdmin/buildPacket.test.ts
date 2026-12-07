@@ -48,6 +48,23 @@ test("a full SKU's packet follows the CMS order, and says what the request does 
   assert.equal(rows(buildPacket(without.entityType, without.data)!, "lang-enUS").some((r) => r.field === "Pack Savings"), false, "no savings in the request, so no Pack Savings row");
 });
 
+test("build names keep trademark symbols and flag conflicting source fields", async () => {
+  const title = "Test™ Chews®";
+  const { entityType, data } = await parsed(await skuTableDocx({ markets: ["United States", "Canada"], rows: { sku: "700", name: title } }), "700.docx");
+  const request = data as SkuRequest;
+  const packet = buildPacket(entityType, request)!;
+  assert.equal(value(packet, "family", "Family Name"), title);
+  assert.equal(value(packet, "lang-enUS", "Product Name"), title);
+  assert.equal(value(packet, "lang-enCA", "Product Option Name"), title);
+  const conflict = buildPacket(entityType, { ...request, title: "Test Chews" })!;
+  for (const [section, field] of [["family", "Family Name"], ["lang-enUS", "Product Name"]]) {
+    const row = rows(conflict, section).find((r) => r.field === field)!;
+    assert.equal(row.value, title);
+    assert.equal(row.confirm, true);
+    assert.match(row.note ?? "", /Confirm the trademark symbols/);
+  }
+});
+
 test("a Coupon's packet is hidden, named cp-, and carries the code in Tips & Tricks", async () => {
   const { entityType, data } = await parsed(await couponFile([{ sku: 100, code: "ABCDEF" }]), "January Coupon Programming.xlsx");
   const packet = buildPacket(entityType, data)!;

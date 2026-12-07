@@ -15,10 +15,10 @@ export default function CmsCheckResults({ item }: { item: ContentSku }) {
     {!!item.cmsCheck?.images.length && <CmsThumbnail images={item.cmsCheck.images} size={140} label={`SKU ${item.sku}`} />}
     <p className="text-sm font-medium">{cmsCheckLabel(item)}</p>
     {item.cmsCheck && <p className="text-xs text-muted-foreground">Checked {new Date(item.cmsCheck.checkedAt).toLocaleString()} by {item.cmsCheck.actorEmail}</p>}
-    {item.cmsCheckStale && <p className="text-sm text-amber-800 dark:text-amber-300">The request changed since this check. Check again.</p>}
+    {item.cmsCheckStale && <p className="text-sm text-amber-800 dark:text-amber-300">Expected CMS values changed. Check again.</p>}
     <details className="text-xs text-muted-foreground">
       <summary className="cursor-pointer">What this checks</summary>
-      <p className="mt-1">Copy, savings, stamp, facets, images and the Hidden setting, read from the CMS and compared with the request. It does not check dates, the BOM, categories or the coupon code. Reads are cached for a few minutes; the button reads fresh.</p>
+      <p className="mt-1">Copy, savings, stamp, facets, images and the Hidden setting, read from the CMS and compared with the build values. It does not check dates, the BOM, categories or the coupon code. Reads are cached for a few minutes; the button reads fresh.</p>
     </details>
     {groups.map(([page, list]) => <section key={page} aria-label={page} className="space-y-1">
       <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{page}</h4>

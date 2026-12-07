@@ -33,10 +33,11 @@ export function attentionItems(item: ContentSku): AttentionItem[] {
   }
 
   if (item.cmsCheck) {
-    if (item.cmsCheckStale) out.push({ level: "amber", text: "The request changed since the CMS check. Check again." });
+    if (item.cmsCheckStale) out.push({ level: "amber", text: "Expected CMS values changed. Check again." });
     else {
-      const { differ, pending } = cmsCheckCounts(item);
+      const { differ, pending, unchecked } = cmsCheckCounts(item);
       const steps = Object.entries(item.cmsCheck.steps);
+      if (unchecked) out.push({ level: "amber", text: `The CMS check could not verify ${unchecked} ${unchecked === 1 ? "step" : "steps"}.` });
       if (differ) out.push({ level: "red", text: `${differ} ${differ === 1 ? "step differs" : "steps differ"} from the CMS: ${list(steps.filter(([, s]) => s.outcome === "mismatch").map(([k]) => stepLabel(k)))}.` });
       if (pending) out.push({ level: "info", text: `${pending} ${pending === 1 ? "step is" : "steps are"} not built in the CMS yet.` });
     }

@@ -69,9 +69,15 @@ export function Step({ item, step, label, disabled, initials, onCheckoff }: {
   </button>{cms && <CmsMark result={cms} />}</span>;
 }
 
-/** What the CMS check found for one step: a tick when the CMS matches the request, a warning when it differs, a dot when it is not built there yet. */
+const CMS_MARKS = {
+  match: ["✓", "text-emerald-700 dark:text-emerald-300", "CMS matches"],
+  mismatch: ["⚠", "text-red-700 dark:text-red-300", "CMS differs"],
+  missing: ["…", "text-amber-700 dark:text-amber-300", "Not in the CMS yet"],
+  unchecked: ["?", "text-muted-foreground", "Not checked"],
+} as const;
+
 function CmsMark({ result }: { result: { outcome: "match" | "mismatch" | "missing" | "unchecked"; message: string } }) {
-  const [symbol, tone, word] = result.outcome === "match" ? ["✓", "text-emerald-700 dark:text-emerald-300", "CMS matches"] : result.outcome === "mismatch" ? ["⚠", "text-red-700 dark:text-red-300", "CMS differs"] : ["…", "text-amber-700 dark:text-amber-300", "Not in the CMS yet"];
+  const [symbol, tone, word] = CMS_MARKS[result.outcome];
   return <span className={"cursor-help text-xs font-semibold " + tone} title={word + ": " + result.message} aria-label={word + ": " + result.message}>{symbol}</span>;
 }
 
@@ -99,7 +105,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
   const step = (item: ContentSku, key: string, label: string) => <Step item={item} step={key} label={label} disabled={disabled} initials={initials} onCheckoff={onCheckoff} />;
   const cellFields: Record<string, CellField[]> = {
     "SKU validation issue": ["issueStatus"], "issue type": ["issueTypes"], "ADO user story": ["adoStory"], notes: ["notes"],
-    "family ID": ["familyId"], "configurable options": ["configurable", "fskus"], "default category": ["defaultCategory"],
+    "stamp override": ["stampOverride"], "family ID": ["familyId"], "configurable options": ["configurable", "fskus"], "default category": ["defaultCategory"],
     "category list": ["categoryList"], "long description approach": ["descriptionMode", "pdpStory"], "translation request": ["translationJob"],
     "Translation Submission Date": ["translationSubmitted"], "Translation Deadline": ["translationDeadline"], "Translation Received": ["translationReceived"], "Sitecore URL path": ["urlPath"],
   };
@@ -134,7 +140,9 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
     {
       id: "setup", label: "Setup", defaultOpen: false, steps: ["stamp", "facets", "configurable", "defaultCategory", "categoryList", "sortOrder"],
       columns: [
-        simple("stamp", "Stamp", (i) => stampLabel(i.source.stamp)),
+        simple("stamp", "Stamp", (i) => i.origin === "import"
+          ? editValue(i, i.build.stampOverride ? <>{i.build.stampOverride} <span className="text-muted-foreground">(override)</span></> : stampLabel(i.source.stamp), "stamp override")
+          : stampLabel(i.source.stamp)),
         { id: "familyId", label: "Family ID", render: (i) => editValue(i, i.build.familyId, "family ID") },
         simple("facets", "Facets / Refiners"),
         simple("configurable", "Configurable", (i) => editValue(i, i.build.configurable === "YES" ? i.build.fskus || "Yes · FSKUs pending" : i.build.configurable === "NO" ? "No" : "Unknown", "configurable options"), 180),

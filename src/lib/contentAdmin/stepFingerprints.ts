@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import { MARKET_INFO, type Culture, type MarketCode, type SkuRequest } from "@/lib/import/skuModel";
+import { effectiveStamps } from "./buildSheet";
 
 const hash = (value: unknown) => createHash("sha1").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 
@@ -33,7 +34,7 @@ export function incrementalFingerprints(request: IncrementalRequest): Record<str
  * changes the data behind a step the fingerprint differs and only that step needs another look. Steps that depend on
  * data the request does not have (for example copy.frCA on a US-only request) simply have no fingerprint.
  */
-export function stepFingerprints(request: SkuRequest): Record<string, string> {
+export function stepFingerprints(request: SkuRequest, stampOverride = ""): Record<string, string> {
   const out: Record<string, string> = {};
 
   for (const variant of request.variants) {
@@ -50,8 +51,8 @@ export function stepFingerprints(request: SkuRequest): Record<string, string> {
     if (out[`copy.${source}`] && !out[`copy.${translated}`]) out[`copy.${translated}`] = hash(["translated from", out[`copy.${source}`]]);
   }
 
-  out.stamp = hash(request.stamps);
-  out.sortOrder = hash(request.stamps);
+  out.stamp = hash(effectiveStamps(request.stamps, stampOverride));
+  out.sortOrder = out.stamp;
   out.productImage = hash(request.images.note);
   out.familyImage = hash(request.images.note);
   out.ingredientLabel = hash(request.images.labelNote ?? "");

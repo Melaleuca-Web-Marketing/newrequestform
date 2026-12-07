@@ -79,6 +79,7 @@ export interface CmsExpectation {
   /** Per savings step key: the language to read it from and the amount the request gives. */
   savings: Record<string, { from: string; amount: number | null }>;
   stamps?: string[];
+  stampMarkets?: string[];
   facets?: { name: string; values: string[] }[];
   /** The SKU must be hidden in each market (Incrementals and Coupons). */
   hidden?: boolean;
@@ -110,15 +111,15 @@ export function readCmsCheck(json?: string | null): CmsCheck | null {
   try { return CmsCheckSchema.parse(JSON.parse(json || "null")); } catch { return null; }
 }
 
-/** Text as people compare it: quotes, dashes, spaces, invisible characters and the trademark marks the CMS and a Word file often disagree on do not count. */
-export function normalizeText(value: string | null | undefined): string {
-  return (value ?? "")
+/** Normalize layout and punctuation differences. Keep trademark symbols when comparing product names. */
+export function normalizeText(value: string | null | undefined, preserveTrademark = false): string {
+  const text = value ?? "";
+  return (preserveTrademark ? text : text.replace(/[®™℠]/g, ""))
     .normalize("NFC")
     .replace(/[​-‍﻿⁠]/g, "")
     .replace(/[‘’‚′]/g, "'")
     .replace(/[“”„″]/g, '"')
     .replace(/[‐-―]/g, "-")
-    .replace(/[®™℠]/g, "")
     .replace(/[   ]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -185,9 +186,9 @@ export function verifyCms(expected: CmsExpectation, cms: CmsSnapshot): Record<st
     // A SKU record can exist in the CMS with nothing written on it yet: that is not built yet, not a difference.
     if (!normalizeText(name)) { steps[key] = missing("No title in the CMS yet."); continue; }
     const problems: string[] = [];
-    if (normalizeText(name) !== normalizeText(want.title)) problems.push(`Title: CMS "${show(name)}", request "${show(want.title)}".`);
+    if (normalizeText(name, true) !== normalizeText(want.title, true)) problems.push(`Title: CMS "${show(name)}", request "${show(want.title)}".`);
     const option = content.optionNames[culture] ?? "";
-    if (normalizeText(option) !== normalizeText(name)) problems.push(`Product Option Name "${show(option)}" should equal the Product Name.`);
+    if (normalizeText(option, true) !== normalizeText(name, true)) problems.push(`Product Option Name "${show(option)}" should equal the Product Name.`);
     if (want.description !== undefined) {
       const short = content.short[culture] ?? "";
       if (!normalizeText(short)) problems.push("Short description: not in the CMS yet.");
@@ -205,7 +206,7 @@ export function verifyCms(expected: CmsExpectation, cms: CmsSnapshot): Record<st
     const waiting: string[] = [];
     if (!normalizeText(content.short[culture])) waiting.push("short description");
     if (normalizeText(content.unitTitles[TRANSLATION_SOURCE[culture] ?? "enUS"]) && !normalizeText(content.unitTitles[culture])) waiting.push("Unit of Measure Title");
-    const different = normalizeText(content.optionNames[culture]) !== normalizeText(name) ? `Product Option Name "${show(content.optionNames[culture] ?? "")}" should equal the Product Name.` : "";
+    const different = normalizeText(content.optionNames[culture], true) !== normalizeText(name, true) ? `Product Option Name "${show(content.optionNames[culture] ?? "")}" should equal the Product Name.` : "";
     steps[key] = different ? mismatch([different, waiting.length ? `Still waiting for: ${waiting.join(", ")}.` : ""].filter(Boolean).join(" "))
       : waiting.length ? missing(`Waiting for the translation: ${waiting.join(" and ")} not in the CMS yet.`)
       : match("The translated copy is in the CMS. Its wording comes from the translation, so it is not compared with the request.");
@@ -236,10 +237,21 @@ export function verifyCms(expected: CmsExpectation, cms: CmsSnapshot): Record<st
   if (expected.stamps?.length) {
     if (!content) steps.stamp = nothing();
     else {
-      const have = content.stamps[(expected.markets[0] ?? "enUS") as CmsMarket] ?? [];
-      const keys = new Set(have.map(stampKey));
-      const absent = expected.stamps.filter((s) => !keys.has(stampKey(s)));
-      steps.stamp = absent.length ? (have.length ? mismatch(`CMS stamp: ${have.join(", ")}. Request: ${expected.stamps.join(", ")}.`) : missing(`No stamp in the CMS yet (request: ${expected.stamps.join(", ")}).`)) : match();
+      const wanted = expected.stamps;
+      const differences: string[] = [];
+      const unbuilt: string[] = [];
+      for (const market of expected.stampMarkets ?? [expected.markets[0] ?? "enUS"]) {
+        const have = content.stamps[market as CmsMarket] ?? [];
+        const keys = new Set(have.map(stampKey));
+        const name = MARKET_NAME[market] ?? market;
+        if (!have.length) unbuilt.push(name);
+        else if (wanted.some((stamp) => !keys.has(stampKey(stamp))) || (expected.stampMarkets && have.length !== wanted.length)) {
+          differences.push(`${name}: ${have.join(", ")}`);
+        }
+      }
+      const missingMarkets = unbuilt.length ? `No stamp in the CMS for ${unbuilt.join(", ")}.` : "";
+      steps.stamp = differences.length ? mismatch(`Expected ${wanted.join(", ")}. CMS stamp: ${differences.join("; ")}. ${missingMarkets}`.trim())
+        : missingMarkets ? missing(`Expected ${wanted.join(", ")}. ${missingMarkets}`) : match();
     }
   }
 
@@ -282,12 +294,18 @@ export function cmsStatus(steps: Record<string, CmsStepResult>): CmsCheck["statu
 type CmsItem = { cmsCheck: CmsCheck | null; cmsCheckStale: boolean };
 export function cmsCheckCounts(item: CmsItem) {
   const results = Object.values(item.cmsCheck?.steps ?? {});
-  return { differ: results.filter((s) => s.outcome === "mismatch").length, pending: results.filter((s) => s.outcome === "missing" || s.outcome === "unchecked").length, total: results.length };
+  return {
+    differ: results.filter((s) => s.outcome === "mismatch").length,
+    pending: results.filter((s) => s.outcome === "missing").length,
+    unchecked: results.filter((s) => s.outcome === "unchecked").length,
+    total: results.length,
+  };
 }
 export function cmsCheckLabel(item: CmsItem) {
   if (!item.cmsCheck) return "Not checked against the CMS";
   if (item.cmsCheckStale) return "CMS check out of date";
-  const { differ, pending } = cmsCheckCounts(item);
+  const { differ, pending, unchecked } = cmsCheckCounts(item);
+  if (unchecked) return `CMS check incomplete (${unchecked} ${unchecked === 1 ? "step" : "steps"} not checked)`;
   return differ ? `${differ} ${differ === 1 ? "step differs" : "steps differ"} from the CMS` : pending ? `${pending} ${pending === 1 ? "step" : "steps"} not built in the CMS yet` : "Matches the CMS";
 }
 

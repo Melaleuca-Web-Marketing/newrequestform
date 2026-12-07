@@ -71,7 +71,7 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
   const { default: prisma } = await import("../../../lib/prisma");
   const { stageImportFiles, getBatchRows } = await import("../import/stage.server");
   const { setRowStatus } = await import("../import/review.server");
-  const { getImportBuildItems, runImportCmsCheck, recordImportCheckoff, ImportTrackingConflict, CmsCheckNotApplicable } = await import("./importBuild.server");
+  const { getImportBuildItems, runImportCmsCheck, recordImportCheckoff, saveImportTracking, ImportTrackingConflict, CmsCheckNotApplicable } = await import("./importBuild.server");
   const { CheckoffInput } = await import("./buildSheet");
   const options = { profile: "AUTO", uploadedBy: "tester@example.com", uploadsDir: join(dir, "uploads"), sprintMonth: "2026-12" };
   const stage = async (data: Buffer, fileName: string) => (await getBatchRows((await stageImportFiles([{ fileName, data }], options)).batchId))!;
@@ -153,6 +153,27 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4461]) }))!;
     assert.equal(full.build.familyId, "4460", "a value already in the cell is not replaced");
     assert.ok(attentionItems(full).some((i) => /Family ID 4460 differs from the CMS.*4461/.test(i.text)));
+
+    // A stamp override works even when the imported request omits the stamp.
+    assert.equal(full.source.stamp, "");
+    assert.equal(full.cmsCheck?.steps.stamp, undefined);
+    full = (await recordImportCheckoff(full.id, CheckoffInput.parse({ action: "checkoff", version: full.tracking.version, key: "stamp", status: "DONE", initials: "JT", sourceUpdatedAt: full.sourceUpdatedAt }), "tester@example.com"))!;
+    await saveImportTracking(full.id, full.tracking.version, { buildDetailsJson: JSON.stringify({ ...full.build, stampOverride: "NEW!" }) });
+    full = await current("700");
+    assert.deepEqual([full.source.stamp, full.build.stampOverride, full.cmsCheckStale, full.checkoffs.stamp], ["", "NEW!", true, undefined]);
+    assert.equal(full.packet?.sections.flatMap((section) => section.rows).find((row) => row.step === "stamp")?.value, "NEW!");
+    assert.match(full.contentBundle, /Stamps \(override\): NEW!/);
+    const withStamps = (stamps: CmsContent["stamps"]) => reading({ ...built({ stamps }), sku: "700", familyIds: [4460] });
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: withStamps({ enUS: ["NEW!"] }) }))!;
+    assert.equal(full.cmsCheck?.steps.stamp.outcome, "missing");
+    assert.match(full.cmsCheck?.steps.stamp.message ?? "", /Canada/);
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: withStamps({ enUS: ["NEW"], enCA: ["NEW!"] }) }))!;
+    assert.deepEqual([full.cmsCheck?.steps.stamp.outcome, full.checkoffs.stamp?.auto, full.cmsCheckStale], ["match", true, false]);
+    await saveImportTracking(full.id, full.tracking.version, { buildDetailsJson: JSON.stringify({ ...full.build, stampOverride: "" }) });
+    full = await current("700");
+    assert.deepEqual([full.build.stampOverride, full.cmsCheckStale, full.checkoffs.stamp], ["", true, undefined]);
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4460]) }))!;
+    assert.equal(full.cmsCheck?.steps.stamp, undefined);
 
     // The Smartling connector's jobs fill the Translation columns and move the status to Requested; an unreachable connector leaves what was stored.
     const job = (locale: string, state: TranslationJob["state"]): TranslationJob => ({

@@ -32,6 +32,7 @@ export const BuildDetailsInput = z.object({
   issueStatus: z.enum(["UNCHECKED", "PASSED", "CONFLICT"]).default("UNCHECKED"),
   issueTypes: z.array(z.enum(ISSUE_TYPES)).max(5).default([]),
   adoStory: z.string().trim().max(500).default(""),
+  stampOverride: z.string().trim().max(100).regex(/^[^\r\n]*$/, "Enter a single CMS stamp.").default(""),
   familyId: z.string().trim().max(50).regex(/^\d*$/, "Use a numeric family ID.").default(""),
   configurable: z.enum(["UNKNOWN", "YES", "NO"]).default("UNKNOWN"),
   fskus: z.string().trim().max(2000).default(""),
@@ -46,6 +47,8 @@ export const BuildDetailsInput = z.object({
   urlPath: z.string().trim().max(2000).refine((v) => !v || (/^\/(?!\/)/.test(v) && !/[\r\n]/.test(v)), "Enter a Sitecore path beginning with a single /.").default(""),
 });
 export type BuildDetails = z.infer<typeof BuildDetailsInput>;
+
+export const effectiveStamps = (requested: string[], override: string) => override ? [override] : requested;
 export type Checkoff = {
   status: "DONE" | "NA"; initials: string; actorEmail: string; at: string; sourceUpdatedAt: string;
   /** For imported requests: a fingerprint of the request data this step depends on when it was checked off. */

@@ -45,8 +45,8 @@ SKU page sections: **Country-Wide Product Information**, **Localized Product Inf
 | Facets / Refiners | SKU page, Facets & Refiners | Section 6 |
 | Recommended Products (comma list) | SKU page, Recommended Products | EU forms list them. Hidden SKUs (Incrementals, Coupons) have none (observed 69462, 78975) |
 | Saving amount | SKU page, localized, **Pack Savings** | The **Preferred Customer** amount, in local currency (rules in section 3) |
-| Unit of Measure title and value | SKU page, localized | Observed 78940: "products" / 2; 78975: "product" / 1 |
-| Product Name / Product Title | **Product Name and Product Option Name** (same value) | |
+| Unit of Measure title and value | SKU page, localized | Use the market-specific value and the CMS title conventions in section 3. |
+| Product Name / Product Title | **Product Name and Product Option Name** (same value) | Keep requested trademark symbols. |
 | Mini Title | **Not used** in any market (confirmed). The CMS has a Product Mini Title field; leave it blank |
 | Option Name | Not used for the product option name (EU, see rules) | |
 | Short description (detail description in EU forms: the second line of the cell; the first line repeats the product name) | **Description (Short)** and **Detail Description** (same text), and the Family Description | Observed 78940, 78975: both fields hold the same text |
@@ -63,7 +63,7 @@ Ignore form notes about "Download Content Page Name" and "Off-Sale dates 2 month
 
 Rules marked **(EU, confirmed)** were confirmed by the project lead for the Black Week build. Rules marked **(NA, observed)** come from real SKUs and are awaiting confirmation.
 
-- **Product Name = Product Option Name.** The full localized product name from the request. (NA, observed on 78940, 78975, 69462.)
+- **Product Name = Product Option Name.** Enter the full localized product name from the request, including trademark symbols such as ™ and ®. If the request heading and a localized name disagree only on trademark symbols, confirm the intended spelling before saving.
 - **Analytics Tracking Name:** a legacy field, unused by the site. Always the **English (US) product title**, identical in every market. Never translate it. (EU, confirmed.) (NA, observed: 78975 Canada's Analytics Tracking Name is the US title "Save $2.50…" while its Product Name is "Save $4.50…".)
 - **Core Metrics Product Category ID:** no longer used. Leave it alone.
 - **Pack Savings:** an exact savings amount in the **local currency** (UK 2.99 means GBP 2.99; Canada 4.5 means CAD 4.50), entered as a number. Use the **Preferred Customer** amount. Leave **Pack Savings Percent empty**. Never enter a percentage: **Pack Savings Percent is not used in any market** (confirmed). Canada's amount is normally higher than the US amount (observed 78975: US 2.5, Canada 4.5). **Pack Savings is entered per market, only where the request gives one** (confirmed): the US has its own amount, Canada its own, Mexico its own; in Europe the UK, the EU group and Poland each have their own.
@@ -78,6 +78,7 @@ Rules marked **(EU, confirmed)** were confirmed by the project lead for the Blac
   - **Invisible characters:** the Message on 44113 (en-US and en-CA) starts with a zero-width space. When you compare or copy text, ignore invisible characters, and copy from the request, not from the CMS.
 - **Recommended product order:** does not matter. Do not reorder; sort-number edits do not save reliably. If the list already matches the request, leave it alone. A related SKU must exist in that market or it cannot be added.
 - **Unit of Measure value:** from the request (packs are usually 2). Existing SKUs often carry a wrong old value; overwrite it.
+- **Unit of Measure Title:** enter fluid ounces as `fl oz` and millilitres as `ml` in CMS, even if the request uses `FL OZ` or `mL`. For example, SKU 60293 uses `16 fl oz` in en-US and `473 ml` in en-CA. When the unit counts products, use lowercase `product` for one and `products` for multiple. SKU 63086 uses `2 products` in both English markets.
 - **Stamp: exactly one per SKU** (confirmed), **including hidden SKUs** (Coupons, Incrementals and VIP all carry one). Stamps are entered in **English** in the CMS and are shown to the customer in their language automatically (observed: COUPON shows as "Cupón" in es-US, SPECIAL OFFER as "Offre spéciale" in fr-CA, LIMITED TIME as "Por tiempo limitado" in es-US and "Durée limitée" in fr-CA on 44113). On existing SKUs and families, **remove the old stamp** (usually Limited Time) and add the new one. Usage (confirmed): Incremental = SPECIAL OFFER, Coupon = COUPON, Limited Time = LIMITED TIME, VIP = VIP. **Limited Shelf Life** and **While Supplies Last** are added only on request from the Brand team. **New products use the NEW! stamp** (confirmed). The North America stamp list has two similar entries, "New" and "NEW!": **always use NEW!, never "New"**. The **NEW! stamp is removed manually after 90 days** on the web (counted from the Web start date, per country). The stamp list is in section 16.
 - **Flags** (Hidden, Standalone, Is Coupon, Marketplace, Force Product Detail Page, Pack Savings Display, Customer Savings Pack, Hide sku for unauthenticated users): leave all off unless the request says otherwise. **Hidden is only turned on for Incremental, Coupon and VIP SKUs, and for launch SKUs that are held back until launch (see "Launch SKUs" in section 13).** Observed: 78975 (coupon) has Hidden ON and **Is Coupon OFF**; 69462 (Incremental) has Hidden ON. **Is Coupon is not used in any market** (confirmed); leave it off.
 - **Off-sale dates by SKU type:** Limited Time and Ongoing SKUs use them; Incremental and Coupon SKUs do not (leave blank). For a brand-new Ongoing Open Stock SKU, leave them blank at build and add them after the SKU goes live (start = that day, expiry = a date far in the future).
@@ -88,7 +89,7 @@ Rules marked **(EU, confirmed)** were confirmed by the project lead for the Blac
 
 Order of work for a SKU: **Family first** (when it is new), then the SKU page. When the SKU is saved inside "SKUs in Family", it links to the family automatically. A SKU can belong to only **one** family: remove it from the old family first (and save that family) before adding it to a new one.
 
-**Family naming:** use the **Product Name** (without ™ or ®) for a new family's name. The special formats apply only to Incremental and Coupon SKUs: Coupon = `cp-<SKU>-<Coupon Name>`, Incremental (checkout promo) = `cop-<SKU>-<Promo Name>`, with trademark symbols left out. The internal name in the family list and page header does not change when you save and may go stale (observed: family 2881 is still named "cop-69462-Save $21.00 …" while the SKU's title says $15.50); the prefix is what matters. The localized **Family Name** that customers see is the SKU's Product Name. **VIP SKUs:** the family's internal name is the SKU's product title, and the family goes **only in the VIP category** (its Default Category and Default Category URL too). `TODO: confirm` the VIP category name and ID.
+**Family naming:** use the **Product Name**, including its requested trademark symbols, for a new family's internal name. The special formats apply only to Incremental and Coupon SKUs: Coupon = `cp-<SKU>-<Coupon Name>`, Incremental (checkout promo) = `cop-<SKU>-<Promo Name>`, including requested trademark symbols in the name portion. The family list and page header show the internal name entered at creation. Set each localized **Family Name** to the corresponding SKU Product Name, including its trademark symbols. **VIP SKUs:** the family's internal name is the SKU's product title, and the family goes **only in the VIP category** (its Default Category and Default Category URL too). `TODO: confirm` the VIP category name and ID.
 
 **Family page fields** (observed on family 4403, NA): Family Categories (country-wide), Default Category, Default Category URL, Brand, Family URL, SKUs in Family, Break Family into Products for Search Results, New Customer Free, Free Product Category, Free Product Ranking, Shelf Style, Redirect FamilyId, Family Options (facets), then localized: Family Name, Family Description, Product Card Shop Override Message, Family Images, Product Stamps, Included Products.
 
@@ -107,7 +108,7 @@ Order of work for a SKU: **Family first** (when it is new), then the SKU page. W
 
 *Observed NA example, family 4403 (a Limited Time gift set):* categories 86 Extra Savings, 369 Beauty, 437 Featured This Month and 439 Monthly Specials; Default Category and Default Category URL both 369 Beauty; one SKU in the family (78940); Default Shelf; a hero image; stamp LIMITED TIME. `TODO: confirm` which categories NA requests list and how a request's category list maps to these.
 
-**After Copy Family, overwrite the localized Family Name** in every non-base market: the copy keeps the base-market name. The page header shows the internal name and does not change; the Family Name field is what matters. Verify each market after saving.
+**After Copy Family, overwrite the localized Family Name** in every non-base market: the copy keeps the base-market name. Verify the localized Family Name in each market after saving. The page header continues to show the internal name.
 
 **Copy Family** (button at the top of the family page) copies a family to another market. It needs a change to be saved before it persists. Alternatively edit each market's family individually; categories, names and descriptions are stored per country/culture and each market needs its own save. (NA: a family is shared by the US and Canada — the product service returns the same family for `UnitedStates` and `Canada`. **Mexico uses the same family ID** when the same SKU is built for the US, Canada and Mexico (confirmed). Categories, names and descriptions are stored per country, so Mexico's page needs its own entries and its own save; until then the product service returns nothing for `Mexico` on that family, as observed for family 4403. Category IDs are shared across countries where the category exists in both, with localized names: observed ID 86 is "Extra Savings" in the US and "Ahorros adicionales" in Mexico, but other categories exist in only one country.)
 
@@ -183,7 +184,7 @@ Most SKUs already exist with last campaign's data. Do not rebuild; **overwrite w
 ## 11. Known quirks and open questions
 
 - Some SKUs carry a **translation job** (a name like `YYYYMMDD-SKU78975-skutranslations` and a due date). Translations may overwrite your edits when they load; re-check after the due date.
-- The family page header shows the family's **internal name**, which does not change when you save and does not need renaming. What matters is the localized **Family Name** field.
+- The family page header shows the **internal name** entered at creation. Edit the localized **Family Name** in the localized fields for each market.
 - Channel and kit-type **Details dates** (Web/CallCenter availability, kit type) are managed outside this CMS page. A readiness check may flag these; they are fixed in that other system.
 - Legacy fields (legacy Detail Description, legacy product name, legacy Unit of Measure) are separate from the new-site fields. This guide covers the new-site fields, except **Tips & Tricks**, the legacy field used for coupon codes, and **Analytics Tracking Name**.
 - Form categories such as "Supplements > All Products" are often not added when the family already carries equivalent categories; confirm with the requester.
@@ -200,8 +201,8 @@ Most SKUs already exist with last campaign's data. Do not rebuild; **overwrite w
 
 | Type | Hidden | Off-sale dates | Family naming | Pack Savings | Item Off-Sale Title | Stamp | Facets |
 |------|--------|----------------|---------------|--------------|---------------------|-------|--------|
-| Open Stock (ongoing) | Off, unless going live at a special event | Blank at build; add after go-live | Product name, no ™/® | Only if it is a savings bundle | Title only: localized "Temporarily Unavailable", no Message | Per the request | At least Product Type, Category, Brand |
-| Limited Time | Off | Used | Product name, no ™/® | Per request (observed 78940: 10) | Title and Message (observed 44113, 78940: "Sold Out" / "This product was a Limited Time item.") | LIMITED TIME (observed) | Product Type, Category, Brand + campaign facet |
+| Open Stock (ongoing) | Off, unless going live at a special event | Blank at build; add after go-live | Product name, including requested trademarks | Only if it is a savings bundle | Title only: localized "Temporarily Unavailable", no Message | Per the request | At least Product Type, Category, Brand |
+| Limited Time | Off | Used | Product name, including requested trademarks | Per request (observed 78940: 10) | Title and Message (observed 44113, 78940: "Sold Out" / "This product was a Limited Time item.") | LIMITED TIME (observed) | Product Type, Category, Brand + campaign facet |
 | Incremental (checkout promo) | **On** | Not used | `cop-<SKU>-<Promo Name>` | Blank (the amount is in the title) | Blank | SPECIAL OFFER (observed 69462) | None |
 | Coupon | **On** (Is Coupon not used) | Not used | `cp-<SKU>-<Coupon Name>` | Filled in per market (observed 78975: US 2.5, CA 4.5) | Blank | COUPON (observed 78975) | None |
 | VIP (EU) | **On** (no detail page) | `TODO: confirm` | The SKU's product title as the family's internal name | Per market (UK, the EU group and Poland each have their own) | `TODO: confirm` | VIP | `TODO: confirm` |
@@ -210,7 +211,7 @@ A SKU going live at a special event (launch, convention) is also Hidden until go
 
 **Incrementals and Coupons, field by field** (observed on 69462 and 78975; hidden promo SKUs):
 - Hidden ON. All other flags off (including Is Coupon).
-- Unit of Measure title and value as requested (observed: "products" / 2 and "product" / 1).
+- Unit of Measure value from the request and title per section 3 (observed: `2 products` and `1 product`).
 - Analytics Tracking Name = the US English title in every market. Product Name = Product Option Name = the localized title, which usually states the saving ("Save $4.50 on …"; Canada's amount differs from the US one).
 - Description (Short) and Detail Description both hold the product's description text. The request's short description is "never shown", but the CMS record has one.
 - Description (Long), Item Off-Sale Title and Message, Keywords, recommended products, accessories: empty.

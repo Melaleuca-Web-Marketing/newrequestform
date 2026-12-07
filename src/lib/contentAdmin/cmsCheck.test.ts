@@ -21,7 +21,7 @@ const coupon = (over: Partial<CmsContent> = {}) => content({
 });
 const couponWants: CmsExpectation = {
   sku: "78975", kind: "coupon", hidden: true, markets: ["enUS", "enCA"], couponCode: "SEIBLT",
-  copy: { enUS: { title: "Save $2.50 on Sei Bella Lip Treatment" }, esUS: { title: "Ahorre $2.50 en el tratamiento labial Sei Bella" }, enCA: { title: "Save $4.50 on Sei Bella Lip Treatment" }, frCA: { title: "Économisez $4.50 sur Traitement pour les lèvres Sei Bella" } },
+  copy: { enUS: { title: "Save $2.50 on Sei Bella Lip Treatment" }, esUS: { title: "Ahorre $2.50 en el tratamiento labial Sei Bella®" }, enCA: { title: "Save $4.50 on Sei Bella Lip Treatment" }, frCA: { title: "Économisez $4.50 sur Traitement pour les lèvres Sei Bella®" } },
   savings: { "savings.enUS": { from: "enUS", amount: 2.5 }, "savings.enCA": { from: "enCA", amount: 4.5 } },
 };
 
@@ -143,14 +143,22 @@ test("languages built from the translation are checked for being there, not for 
   assert.equal(verifyCms(wants, snapshot(null))["copy.esUS"].outcome, "missing");
 });
 
-test("text is compared the way people read it: invisible characters, quotes, dashes and trademarks do not count", () => {
+test("typographical differences are normalized and product name trademarks are checked", () => {
   assert.equal(normalizeText("Sei Bella® “Serum”  —  now"), normalizeText('Sei Bella "Serum" - now'));
   assert.equal(normalizeText("It’s here"), "It's here");
   assert.equal(normalizeText("​This product was a Limited Time item."), "This product was a Limited Time item.", "a zero-width space at the start of a CMS message is ignored");
   assert.notEqual(normalizeText("Save $2.50"), normalizeText("Save $2.55"));
-  const steps = verifyCms({ ...skuWants, images: false, label: false, stamps: undefined, copy: { enUS: { title: "Coco & Lala™ Gut Health Soft Chews", description: SHORT.replace("function,", "function—") } } },
-    snapshot(launched({ short: { enUS: SHORT.replace("function,", "function-") } })));
-  assert.equal(steps["copy.enUS"].outcome, "match");
+  const title = "Coco & Lala™ Gut Health Soft Chews";
+  const expected = { ...skuWants, images: false, label: false, stamps: undefined, copy: { enUS: { title, description: SHORT.replace("function,", "function—") } } };
+  const short = { enUS: SHORT.replace("function,", "function-") };
+  const missingMark = verifyCms(expected, snapshot(launched({ short })))["copy.enUS"];
+  assert.equal(missingMark.outcome, "mismatch");
+  assert.match(missingMark.message, /Title:.*Lala™/);
+  const names = { enUS: title };
+  const differentOption = verifyCms(expected, snapshot(launched({ names, optionNames: { enUS: title.replace("™", "®") }, short })))["copy.enUS"];
+  assert.equal(differentOption.outcome, "mismatch");
+  assert.match(differentOption.message, /Product Option Name/);
+  assert.equal(verifyCms(expected, snapshot(launched({ names, optionNames: names, short })))["copy.enUS"].outcome, "match");
 });
 
 test("Pack Savings goes in Pack Savings: a filled percent is a difference, and savings with nothing in the CMS yet are not built", () => {
@@ -190,7 +198,9 @@ test("labels and eligibility", () => {
   assert.equal(cmsCheckLabel({ cmsCheck: null, cmsCheckStale: false }), "Not checked against the CMS");
   assert.equal(cmsCheckLabel({ cmsCheck: check, cmsCheckStale: false }), "Matches the CMS");
   assert.equal(cmsCheckLabel({ cmsCheck: check, cmsCheckStale: true }), "CMS check out of date");
-  assert.deepEqual(cmsCheckCounts({ cmsCheck: { ...check, steps: { a: { outcome: "mismatch", message: "" }, b: { outcome: "missing", message: "" }, c: { outcome: "match", message: "" } } }, cmsCheckStale: false }), { differ: 1, pending: 1, total: 3 });
+  const mixed = { cmsCheck: { ...check, steps: { a: { outcome: "mismatch", message: "" }, b: { outcome: "missing", message: "" }, c: { outcome: "unchecked", message: "Connection failed" } } }, cmsCheckStale: false } as const;
+  assert.deepEqual(cmsCheckCounts(mixed), { differ: 1, pending: 1, unchecked: 1, total: 3 });
+  assert.equal(cmsCheckLabel(mixed), "CMS check incomplete (1 step not checked)");
   const row = { origin: "import", kind: "coupon", cancelled: false, sku: "78975", markets: ["enUS"] };
   assert.equal(canCmsCheck(row), true);
   assert.equal(canCmsCheck({ ...row, cancelled: true }), false);

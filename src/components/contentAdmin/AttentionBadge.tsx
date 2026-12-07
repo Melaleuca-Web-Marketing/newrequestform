@@ -34,8 +34,8 @@ export function AttentionSummary({ items }: { items: AttentionItem[] }) {
   </ul>;
 }
 
-/** A one-line key for the ✓ ⚠ … marks next to each step, shown only once a CMS check has been run. */
+/** The key for the CMS check marks next to each step. */
 export function CmsLegend({ items }: { items: ContentSku[] }) {
   if (!items.some((i) => i.cmsCheck)) return null;
-  return <p className="mt-1 text-xs text-muted-foreground"><span className="font-semibold text-emerald-700 dark:text-emerald-300">✓</span> matches the CMS · <span className="font-semibold text-red-700 dark:text-red-300">⚠</span> differs from the request · <span className="font-semibold text-amber-700 dark:text-amber-300">…</span> not built in the CMS yet. Hover a mark for the detail.</p>;
+  return <p className="mt-1 text-xs text-muted-foreground"><span className="font-semibold text-emerald-700 dark:text-emerald-300">✓</span> matches the CMS · <span className="font-semibold text-red-700 dark:text-red-300">⚠</span> differs from the request · <span className="font-semibold text-amber-700 dark:text-amber-300">…</span> not built in the CMS yet · <span className="font-semibold">?</span> not checked. Hover a mark for the detail.</p>;
 }

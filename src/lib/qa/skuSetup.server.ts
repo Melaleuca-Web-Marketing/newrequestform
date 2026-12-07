@@ -1,3 +1,4 @@
+import * as tls from "node:tls";
 import { Agent } from "undici";
 import type { QaSkuSetupCountrySummary, QaSkuSetupPricingRow, QaSkuSetupResult, QaSkuSetupWebAvailabilityRow, QaSkuSetupPointsRow } from "./types";
 
@@ -13,6 +14,13 @@ const PRODUCT_API_ALLOW_INSECURE_TLS =
 const productApiDispatcher = PRODUCT_API_ALLOW_INSECURE_TLS
   ? new Agent({ connect: { rejectUnauthorized: false } })
   : undefined;
+const { getCACertificates } = tls as typeof tls & {
+  getCACertificates?: (type: "default" | "system") => string[];
+};
+// Windows may trust a corporate CA that is absent from Node's default bundle.
+const cmsDispatcher = process.platform === "win32" && getCACertificates
+  ? new Agent({ connect: { ca: [...getCACertificates("default"), ...getCACertificates("system")] } })
+  : productApiDispatcher;
 
 const CULTURE_COUNTRIES: Record<string, { country: string; label: string }> = {
   enUS: { country: "UnitedStates", label: "United States" },
@@ -78,11 +86,12 @@ export async function productApiGet(path: string, { base = PRODUCT_API_BASE_URL,
       headers,
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
-      dispatcher: productApiDispatcher,
+      dispatcher: cmsDispatcher,
     } as RequestInit & { dispatcher?: Agent });
   } catch (error) {
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : "";
     const detail = error instanceof Error ? error.message : "Unknown fetch error";
-    throw new Error(`ProductService request failed before response: ${detail}. Check the product API base URL, VPN/network access, and internal TLS settings.`);
+    throw new Error(`ProductService request failed before response: ${cause || detail}. Check the product API base URL, VPN/network access, and internal TLS settings.`, { cause: error });
   }
 }
 

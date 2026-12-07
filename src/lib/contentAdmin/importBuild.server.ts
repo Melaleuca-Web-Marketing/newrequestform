@@ -3,7 +3,7 @@ import prisma from "../../../lib/prisma";
 import type { QaFinding, QaResult } from "@/lib/qa/types";
 import { richTextToPlainText } from "@/lib/richText";
 import type { ParseIssue, SkuRequest } from "@/lib/import/skuModel";
-import { applyCheckoff, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
+import { applyCheckoff, effectiveStamps, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
 import { COUPON_ENTITIES, INCREMENTAL_ENTITIES, isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import { EU_VIP_ENTITY, isVipEntity } from "@/lib/import/euVipRequest";
 import { originalLinks } from "@/lib/import/original.server";
@@ -44,7 +44,7 @@ const keyOf = (r: { entityType: string; entityKey: string; sprintMonth: string }
 type AcceptedRow = Prisma.ImportRowGetPayload<{ include: { batch: { select: { uploadedBy: true } } } }>;
 type Tracking = Prisma.ImportTrackingGetPayload<object>;
 
-function contentBundle(row: AcceptedRow, request: SkuRequest): string {
+function contentBundle(row: AcceptedRow, request: SkuRequest, stampOverride: string): string {
   return [
     `SKU: ${request.sku || "Not assigned yet"}`,
     `Request: ${row.sourceFile} (version ${row.version})`,
@@ -64,7 +64,7 @@ function contentBundle(row: AcceptedRow, request: SkuRequest): string {
     ...request.savings.map((s) => `Savings ${s.market}: ${s.amount ?? s.text ?? ""} ${s.currency}${s.reference != null ? ` (reference ${s.reference})` : ""}`),
     `Recommended SKUs: ${request.recommended.join(", ")}`,
     `Accessories: ${request.accessories.join(", ")}`,
-    `Stamps: ${request.stamps.join(", ")}`,
+    `Stamps${stampOverride ? " (override)" : ""}: ${effectiveStamps(request.stamps, stampOverride).join(", ")}`,
     `Images: ${request.images.note}`,
     `Label: ${request.images.labelNote ?? ""}`,
     request.keywords?.length ? `Key words: ${request.keywords.join(", ")}` : "",
@@ -94,12 +94,14 @@ export function serializeImportItem(
   const precheck = readPrecheck(tracking.precheckJson);
   const precheckInput = importPrecheckInput(row);
   const cmsCheck = readCmsCheck(tracking.cmsCheckJson);
-  const cmsExpected = importCmsExpectation(row, { translation: tracking.translationStatus !== "NOT_REQUIRED" });
-  const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : isCouponEntity(row.entityType) ? couponPart(row) : skuPart(row);
+  const build = readBuildDetails(tracking.buildDetailsJson);
+  const { stampOverride } = build;
+  const cmsExpected = importCmsExpectation(row, { translation: tracking.translationStatus !== "NOT_REQUIRED", stampOverride });
+  const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : isCouponEntity(row.entityType) ? couponPart(row) : skuPart(row, stampOverride);
   const sourceUpdatedAt = row.updatedAt.toISOString();
   const parsed = JSON.parse(row.parsedJson) as SkuRequest | IncrementalRequest;
   const translation = readTranslation(tracking.translationJson);
-  const packet = buildPacket(row.entityType, parsed, { translation: tracking.translationStatus !== "NOT_REQUIRED", translations: translation }) ?? undefined;
+  const packet = buildPacket(row.entityType, parsed, { translation: tracking.translationStatus !== "NOT_REQUIRED", translations: translation, stampOverride }) ?? undefined;
   const copy = part.kind === "sku" ? copyBlocks(parsed as SkuRequest) : undefined;
   const fingerprints = part.fingerprints;
   // A step is current when the data behind it is unchanged since it was checked, even if the request was revised or
@@ -107,7 +109,6 @@ export function serializeImportItem(
   const checkoffs = Object.fromEntries(
     Object.entries(readCheckoffs(tracking.checkoffsJson)).map(([key, c]) => [key, c.fingerprint !== undefined && c.fingerprint === fingerprints[key] ? { ...c, sourceUpdatedAt } : c])
   );
-  const build = readBuildDetails(tracking.buildDetailsJson);
   const trackingForm: TrackingForm = {
     version: tracking.version,
     sprintMonth: null,
@@ -194,7 +195,7 @@ interface Part {
   fingerprints: Record<string, string>;
 }
 
-function skuPart(row: AcceptedRow): Part {
+function skuPart(row: AcceptedRow, stampOverride: string): Part {
   const request = JSON.parse(row.parsedJson) as SkuRequest;
   const savings: Record<string, string> = {};
   for (const s of request.savings) for (const culture of savingsCultures(request, s.market)) savings[culture] = s.amount === null ? "" : String(s.amount);
@@ -206,9 +207,9 @@ function skuPart(row: AcceptedRow): Part {
     name: request.variants[0]?.productName || request.title || "Untitled request",
     goLiveDate: request.launchDate,
     markets: [...new Set(request.variants.flatMap((v) => v.cultures))],
-    contentBundle: contentBundle(row, request),
+    contentBundle: contentBundle(row, request, stampOverride),
     source: { adoStory: "", adoUrl: "", stamp: request.stamps[0] ?? "", savings, isPdpRequested: false, pdpStory: "" },
-    fingerprints: stepFingerprints(request),
+    fingerprints: stepFingerprints(request, stampOverride),
   };
 }
 
@@ -401,16 +402,34 @@ export type ImportTrackingChanges = Partial<Omit<TrackingForm, "version" | "buil
 
 /** Save tracking changes if nobody else changed it since `version`. */
 export async function saveImportTracking(trackingId: number, version: number, changes: ImportTrackingChanges) {
-  const saved = await prisma.importTracking.updateMany({ where: { id: trackingId, version }, data: { ...changes, version: { increment: 1 } } });
+  const data = { ...changes };
+  if (data.buildDetailsJson !== undefined && data.checkoffsJson === undefined) {
+    const current = await prisma.importTracking.findUnique({
+      where: { id: trackingId, version },
+      select: { entityType: true, buildDetailsJson: true, checkoffsJson: true },
+    });
+    if (!current) throw new ImportTrackingConflict();
+    const nextOverride = readBuildDetails(data.buildDetailsJson).stampOverride;
+    if (current.entityType === "SKU" && nextOverride !== readBuildDetails(current.buildDetailsJson).stampOverride) {
+      // Both stamp and category sort order depend on the stamp selected for the build.
+      const checkoffs = readCheckoffs(current.checkoffsJson);
+      if (checkoffs.stamp || checkoffs.sortOrder) {
+        delete checkoffs.stamp;
+        delete checkoffs.sortOrder;
+        data.checkoffsJson = JSON.stringify(checkoffs);
+      }
+    }
+  }
+  const saved = await prisma.importTracking.updateMany({ where: { id: trackingId, version }, data: { ...data, version: { increment: 1 } } });
   if (!saved.count) throw new ImportTrackingConflict();
 }
 
 /** The data fingerprint of each step for a stored request, whichever kind it is. */
-const fingerprintsFor = (row: { entityType: string; parsedJson: string }) =>
+const fingerprintsFor = (row: { entityType: string; parsedJson: string }, stampOverride: string) =>
   isIncrementalEntity(row.entityType) ? incrementalFingerprints(JSON.parse(row.parsedJson) as IncrementalRequest)
     : isVipEntity(row.entityType) ? vipFingerprints(JSON.parse(row.parsedJson) as SkuRequest)
     : isCouponEntity(row.entityType) ? couponFingerprints(JSON.parse(row.parsedJson) as IncrementalRequest)
-    : stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest);
+    : stepFingerprints(JSON.parse(row.parsedJson) as SkuRequest, stampOverride);
 
 /** The request changed (re-accepted or replaced) after the person loaded the sheet. */
 export class ImportSourceChanged extends Error {}
@@ -431,7 +450,7 @@ export async function recordImportCheckoff(trackingId: number, input: CheckoffAc
   if (input.sourceUpdatedAt !== sourceUpdatedAt) throw new ImportSourceChanged();
   if (input.version !== tracking.version) throw new ImportTrackingConflict();
   const checkoffs = applyCheckoff(readCheckoffs(tracking.checkoffsJson), input, actorEmail, sourceUpdatedAt);
-  if (checkoffs[input.key]) checkoffs[input.key] = { ...checkoffs[input.key], fingerprint: fingerprintsFor(row)[input.key] };
+  if (checkoffs[input.key]) checkoffs[input.key] = { ...checkoffs[input.key], fingerprint: fingerprintsFor(row, readBuildDetails(tracking.buildDetailsJson).stampOverride)[input.key] };
   await saveImportTracking(tracking.id, tracking.version, { checkoffsJson: JSON.stringify(checkoffs) });
   return getImportBuildItem(tracking.id);
 }
@@ -478,15 +497,15 @@ export async function runImportCmsCheck(
   });
   if (!row) return null;
   if (version !== tracking.version) throw new ImportTrackingConflict();
-  const expected = importCmsExpectation(row, { translation: tracking.translationStatus !== "NOT_REQUIRED" });
+  const build = readBuildDetails(tracking.buildDetailsJson);
+  const expected = importCmsExpectation(row, { translation: tracking.translationStatus !== "NOT_REQUIRED", stampOverride: build.stampOverride });
   if (!expected) throw new CmsCheckNotApplicable();
   const snapshot = await read(expected.sku, cmsMarkets(expected), { fresh, family: Boolean(expected.images) });
   const check = buildCmsCheck(expected, snapshot, actorEmail);
   // The steps the CMS matches are ticked for the author (and a tick the CMS no longer backs is taken back); a person's own ticks are never touched.
-  const { checkoffs } = applyAutoCheckoffs(readCheckoffs(tracking.checkoffsJson), check.steps, fingerprintsFor(row), row.updatedAt.toISOString(), actorEmail);
+  const { checkoffs } = applyAutoCheckoffs(readCheckoffs(tracking.checkoffsJson), check.steps, fingerprintsFor(row, build.stampOverride), row.updatedAt.toISOString(), actorEmail);
   // What the CMS shows also settles two cells: the family the SKU is in (when the Family ID cell is empty), and whether the translation has
   // arrived (the translation status moves to Received, with today's date, once the CMS holds every translated language).
-  const build = readBuildDetails(tracking.buildDetailsJson);
   const familyId = familyIdToFill(build.familyId, snapshot.familyIds);
   const received = advancesToReceived(tracking.translationStatus, translationArrived(expected.translated, check.steps));
   // The Smartling connector knows what was submitted: its jobs fill the Translation columns and move the status to Requested. A connector that

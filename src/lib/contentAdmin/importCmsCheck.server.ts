@@ -3,6 +3,7 @@ import { isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalR
 import type { SkuRequest } from "@/lib/import/skuModel";
 import { cmsStatus, marketCultureOf, previewImages, verifyCms, type CmsCheck, type CmsExpectation, type CmsSnapshot } from "./cmsCheck";
 import { COUPON_SAVINGS_CULTURE, savingsCultures } from "./stepFingerprints";
+import { effectiveStamps } from "./buildSheet";
 
 /** The cultures the CMS check can read: the markets the product service covers (US, Canada, Mexico). */
 const COVERED = ["enUS", "esUS", "enCA", "frCA", "esMX"];
@@ -13,7 +14,7 @@ const marketsOf = (cultures: string[]) => [...new Set(cultures.map(marketCulture
  * What an imported request says the CMS should hold (`translation`: the SKU is also built in the translated languages), or null when there is nothing to check: a cancelled request, a request only in
  * markets the service does not cover (EU, UK, Poland, which includes VIP SKUs), or one with no SKU number yet.
  */
-export function importCmsExpectation(row: { entityType: string; parsedJson: string }, { translation = true }: { translation?: boolean } = {}): CmsExpectation | null {
+export function importCmsExpectation(row: { entityType: string; parsedJson: string }, { translation = true, stampOverride = "" }: { translation?: boolean; stampOverride?: string } = {}): CmsExpectation | null {
   const parsed = JSON.parse(row.parsedJson) as SkuRequest | IncrementalRequest;
   if (!/^\d+$/.test(parsed.sku)) return null;
 
@@ -31,11 +32,13 @@ export function importCmsExpectation(row: { entityType: string; parsedJson: stri
   }
 
   const request = parsed as SkuRequest;
+  const stamps = effectiveStamps(request.stamps, stampOverride);
   const copy: CmsExpectation["copy"] = {};
   for (const variant of request.variants) {
     for (const culture of variant.cultures.filter((c) => COVERED.includes(c))) copy[culture] = { title: variant.productName, description: variant.shortDescription };
   }
   if (!Object.keys(copy).length) return null;
+  const markets = marketsOf(Object.keys(copy));
   const savings: CmsExpectation["savings"] = {};
   for (const s of request.savings) {
     if (!MARKET_FROM[s.market]) continue;
@@ -44,12 +47,13 @@ export function importCmsExpectation(row: { entityType: string; parsedJson: stri
   return {
     sku: request.sku,
     kind: "sku",
-    markets: marketsOf(Object.keys(copy)),
+    markets,
     copy,
     // US Spanish and CDN French are built from the translation (unless the SKU's translation is marked Not required).
     ...(translation ? { translated: ([["enUS", "esUS"], ["enCA", "frCA"]] as const).filter(([source, target]) => copy[source] && !copy[target]).map(([, target]) => target) } : {}),
     savings,
-    ...(request.stamps.length ? { stamps: request.stamps } : {}),
+    ...(stamps.length ? { stamps } : {}),
+    ...(stampOverride ? { stampMarkets: markets } : {}),
     ...(request.facets.length ? { facets: request.facets.map((f) => ({ name: f.name, values: f.values })) } : {}),
     images: true,
     ...(request.images.labelNote?.trim() ? { label: true } : {}),

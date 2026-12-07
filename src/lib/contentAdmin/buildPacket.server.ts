@@ -6,7 +6,12 @@ import { richTextToPlainText } from "@/lib/richText";
 import { heroFileName, type BuildPacket, type PacketRow, type PacketSection } from "./buildPacket";
 import { jobSummary, type TranslationJob } from "./translation";
 
-const noMarks = (text: string) => text.replace(/[®™]/g, "").replace(/\s+/g, " ").trim();
+const withoutTrademark = (text: string) => text.replace(/[®™℠]/g, "").replace(/\s+/g, " ").trim();
+const trademarkConflict = (heading: string, localized: string) =>
+  heading !== localized && /[®™℠]/.test(heading + localized) && withoutTrademark(heading) === withoutTrademark(localized);
+const trademarkNote = (heading: string, localized: string) => trademarkConflict(heading, localized)
+  ? `The request heading says "${heading}" and the localized field says "${localized}". Confirm the trademark symbols before saving.`
+  : undefined;
 const langCode = (culture: string) => `${culture.slice(0, 2)}-${culture.slice(2).toUpperCase()}`;
 const COUNTRY: Record<string, string> = {
   enUS: "United States", esUS: "United States", enCA: "Canada", frCA: "Canada", esMX: "Mexico",
@@ -44,13 +49,13 @@ function mediaSection(sku: string, imageNote: string, stampRows: PacketRow[], cu
 
 function languageRows(culture: string, data: {
   name: string; short: string; long?: string; unit?: { title: string; value: string } | null; analytics: string; savings?: { amount: number | null; step: boolean } | null;
-  offSale?: PacketRow[]; coupon?: string; shortNote?: string;
+  offSale?: PacketRow[]; coupon?: string; shortNote?: string; productNameNote?: string;
 }): PacketRow[] {
   const step = `copy.${culture}`;
   const out: PacketRow[] = [];
   if (data.unit) out.push(row("Unit of Measure Title", data.unit.title), row("Unit of Measure Value", data.unit.value));
   out.push(row("Analytics Tracking Name", data.analytics, { note: "Legacy field, not customer facing. Always the English (US) title, never translated." }));
-  out.push(row("Product Name", data.name, { step }));
+  out.push(row("Product Name", data.name, { step, ...(data.productNameNote ? { confirm: true, note: data.productNameNote } : {}) }));
   out.push(row("Product Option Name", data.name, { step, note: "Same value as Product Name." }));
   out.push(row("Description (Short)", data.short, { step, note: data.shortNote }));
   out.push(row("Detail Description", data.short, { step, note: "Same text as Description (Short)." }));
@@ -81,10 +86,12 @@ function offSaleRows(culture: string, request: SkuRequest): PacketRow[] {
   return [row("Item Off-Sale Title", given, { note: "The request does not say Limited Time or ongoing. Confirm: Limited Time uses Title and Message, ongoing uses the Title only.", confirm: true })];
 }
 
-function skuPacket(request: SkuRequest, translation: boolean, jobs: TranslationJob[]): BuildPacket {
+function skuPacket(request: SkuRequest, translation: boolean, jobs: TranslationJob[], stampOverride: string): BuildPacket {
   const cultures = [...new Set(request.variants.flatMap((v) => v.cultures))];
   const primary = request.variants[0];
-  const stamp = request.stamps[0];
+  const familyName = primary?.productName ?? "";
+  const familyNameNote = trademarkNote(request.title, familyName);
+  const stamp = stampOverride || request.stamps[0];
   const categories = request.categories.map((c) => c.path.join(" > ")).join("; ") || request.categoriesRaw;
   const sections: PacketSection[] = [
     infoSection([
@@ -95,7 +102,7 @@ function skuPacket(request: SkuRequest, translation: boolean, jobs: TranslationJ
     ]),
     {
       id: "family", title: "Product Family", where: "Product Families page: build the family first if it is new", rows: [
-        row("Family Name", noMarks(primary?.productName ?? ""), { note: "The product name without ™ or ®." }),
+        row("Family Name", familyName, { confirm: Boolean(familyNameNote), note: familyNameNote ?? "Use the full product name for the internal name. Use each market’s product name for its localized Family Name." }),
         row("Family Description", primary?.shortDescription ?? "", { note: "Same text as the SKU's Description (Short)." }),
         row("SKUs in Family", request.sku),
         row("Family Categories", categories, { confirm: !categories, note: categories ? "Map these to the CMS categories; keep any the family already has and add the campaign category." : "The request lists no categories: confirm with the requester." }),
@@ -122,7 +129,7 @@ function skuPacket(request: SkuRequest, translation: boolean, jobs: TranslationJ
         id: `lang-${culture}`, title: `SKU page · ${label(culture)} (${langCode(culture)})`,
         where: `Localized Product Information → ${COUNTRY[culture]} → language ${langCode(culture)}${culture === "enCA" || culture === "frCA" ? ". Canada may have its own short description if the request calls for it, and uses Canadian spelling (favourite, colour)." : ""}`,
         rows: languageRows(culture, {
-          name: variant.productName, short: variant.shortDescription, long: richTextToPlainText(variant.longDescriptionHtml) || undefined, unit,
+          name: variant.productName, productNameNote: trademarkNote(request.title, variant.productName), short: variant.shortDescription, long: richTextToPlainText(variant.longDescriptionHtml) || undefined, unit,
           analytics: request.variants.find((v) => v.cultures.includes("enUS"))?.productName ?? variant.productName,
           savings: savings ? { amount: savings.amount, step: true } : null, offSale: offSaleRows(culture, request),
         }),
@@ -154,12 +161,12 @@ function skuPacket(request: SkuRequest, translation: boolean, jobs: TranslationJ
       : [row("Facets and refiners", "", { step: "facets", confirm: true, note: "None in the request. Set up Product Type, Category and Brand (for a bundle, copy them from the component SKUs). Configurable options are also set here, as a manual build." })],
   });
   sections.push(mediaSection(request.sku, request.images.note, [
-    row("Stamp", stamp ?? "", { step: "stamp", confirm: !stamp, note: stamp ? "Exactly one stamp, in English. Remove any old one." : "The request lists no stamp. A new product uses NEW! (not \"New\"); confirm with the requester. Exactly one stamp, in English." }),
+    row("Stamp", stamp ?? "", { step: "stamp", confirm: !stamp, note: stampOverride ? "Stamp override. Use this stamp in each requested market." : stamp ? "Exactly one stamp, in English. Remove any old one." : "The request lists no stamp. A new product uses NEW! (not \"New\"); confirm with the requester. Exactly one stamp, in English." }),
   ], cultures));
   return {
     typeLabel: "Full SKU",
     rules: [
-      "Product Name = Product Option Name = the title in the request.",
+      "Use the full requested name, including trademark symbols, for Product Name, Product Option Name, and both family names.",
       "Pack Savings is the market's own amount, in local currency. Never fill Pack Savings Percent.",
       "Hidden stays off. Exactly one stamp (NEW! for a new product).",
       "Categories and default category are set on the Product Family, not the SKU page.",
@@ -183,7 +190,7 @@ function hiddenPacket(request: IncrementalRequest, coupon: boolean): BuildPacket
     ]),
     {
       id: "family", title: "Product Family", where: "Product Families page", rows: [
-        row("Family Name", `${prefix}-${request.sku}-${noMarks(title)}`, { note: `Internal name for a ${coupon ? "coupon" : "checkout promo"}: ${prefix}-<SKU>-<name>, without ™ or ®. The localized Family Name is the SKU's Product Name.` }),
+        row("Family Name", `${prefix}-${request.sku}-${title}`, { note: `Internal name for a ${coupon ? "coupon" : "checkout promo"}: ${prefix}-<SKU>-<name>. Keep requested trademark symbols in both family names.` }),
         row("SKUs in Family", request.sku),
         row("Family Images (hero)", heroFileName(request.sku), { step: "familyImage", note: "Hidden SKUs still have a hero image on the family (from Design)." }),
         row("Family Categories", "", { note: "None observed on a coupon family (4365). Leave as is." }),
@@ -235,7 +242,7 @@ function vipPacket(request: SkuRequest): BuildPacket {
     infoSection([row("Software System", "Europe"), row("Countries", [...new Set(cultures.map((c) => COUNTRY[c]))].join(", ")), row("Go-live", request.launchDate ?? "Not supplied"), row("SKU type", "EU VIP SKU (hidden)")]),
     {
       id: "family", title: "Product Family", where: "Product Families page", rows: [
-        row("Family Name", noMarks(english?.productName ?? ""), { note: "The SKU's product title is the family's internal name." }),
+        row("Family Name", english?.productName ?? "", { note: "Keep the full product name, including its trademark symbols, in both family names." }),
         row("SKUs in Family", request.sku),
         row("Family Categories", "VIP", { confirm: true, note: "Only the VIP category, also as the Default Category and URL. Confirm the category's name and ID." }),
         row("Family Images (hero)", heroFileName(request.sku, "engb"), { step: "productImage", note: request.images.note ? `The request's image note: "${request.images.note}"` : undefined }),
@@ -262,11 +269,11 @@ function vipPacket(request: SkuRequest): BuildPacket {
 }
 
 /** The packet for one accepted import, or null for a request it cannot describe. */
-export function buildPacket(entityType: string, parsed: SkuRequest | IncrementalRequest, { translation = true, translations = [] }: { translation?: boolean; translations?: TranslationJob[] } = {}): BuildPacket | null {
+export function buildPacket(entityType: string, parsed: SkuRequest | IncrementalRequest, { translation = true, translations = [], stampOverride = "" }: { translation?: boolean; translations?: TranslationJob[]; stampOverride?: string } = {}): BuildPacket | null {
   if (entityType === EU_VIP_ENTITY) return vipPacket(parsed as SkuRequest);
   if (COUPON_ENTITIES.includes(entityType)) return (parsed as IncrementalRequest).cancelled ? null : hiddenPacket(parsed as IncrementalRequest, true);
   if (INCREMENTAL_ENTITIES.includes(entityType)) return (parsed as IncrementalRequest).cancelled ? null : hiddenPacket(parsed as IncrementalRequest, false);
-  return skuPacket(parsed as SkuRequest, translation, translations);
+  return skuPacket(parsed as SkuRequest, translation, translations, stampOverride);
 }
 
 /** The copy the request gives, per culture, for the SKU sheet's copy cells. */

@@ -131,9 +131,12 @@ export function requiredSteps(item: ContentSku): string[] {
   if (item.kind === "vip") return vipRequiredSteps(item);
   if (item.kind === "coupon") return couponRequiredSteps(item);
   const locales = new Set(item.markets);
-  // Form SKUs always get US Spanish and CDN French copy; an imported request lists exactly the languages it has.
-  if (item.origin === "form" && locales.has("enUS")) locales.add("esUS");
-  if (item.origin === "form" && locales.has("enCA")) locales.add("frCA");
+  // A US or Canadian SKU is also built in US Spanish and CDN French, which come from the translation job rather than the request, unless
+  // the SKU's translation is marked Not required. (A request only lists the languages it writes.)
+  if (item.tracking.translationStatus !== "NOT_REQUIRED") {
+    if (locales.has("enUS")) locales.add("esUS");
+    if (locales.has("enCA")) locales.add("frCA");
+  }
   return [...Object.keys(BUILD_STEPS).filter((k) => k !== "liveSku"), ...[...locales].map((l) => `copy.${l}`), ...Object.keys(item.source.savings).map((l) => `savings.${l}`)];
 }
 

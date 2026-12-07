@@ -80,7 +80,7 @@ function offSaleRows(culture: string, request: SkuRequest): PacketRow[] {
   return [row("Item Off-Sale Title", given, { note: "The request does not say Limited Time or ongoing. Confirm: Limited Time uses Title and Message, ongoing uses the Title only.", confirm: true })];
 }
 
-function skuPacket(request: SkuRequest): BuildPacket {
+function skuPacket(request: SkuRequest, translation: boolean): BuildPacket {
   const cultures = [...new Set(request.variants.flatMap((v) => v.cultures))];
   const primary = request.variants[0];
   const stamp = request.stamps[0];
@@ -127,6 +127,17 @@ function skuPacket(request: SkuRequest): BuildPacket {
         }),
       });
     }
+  }
+  // US Spanish and CDN French come from the translation job, not from the request.
+  const translatedTo = ([["enUS", "esUS"], ["enCA", "frCA"]] as const).filter(([source, target]) => cultures.includes(source) && !cultures.includes(target)).map(([, target]) => target);
+  if (translation && translatedTo.length) {
+    sections.push({
+      id: "translation", title: "Translation", where: "The Smartling panel on the SKU page (CMS Smartling Connector), once the English copy is saved",
+      rows: [
+        row("Strings to send", "Product Name, Description (Short), Unit of Measure Title", { note: "The panel sends these three from the English page, for both languages in one go. Its job name starts with <date>-SKU<number>-skutranslations; your initials are added." }),
+        ...translatedTo.map((target) => row(`${label(target)} (${langCode(target)})`, "", { step: `copy.${target}`, note: "Arrives in the CMS when the job completes. The step ticks itself once the CMS has the translated title, short description and unit." })),
+      ],
+    });
   }
   sections.push({
     id: "facets", title: "Facets & Refiners", where: "Facets & Refiners section of the SKU page, per country", rows: request.facets.length
@@ -242,11 +253,11 @@ function vipPacket(request: SkuRequest): BuildPacket {
 }
 
 /** The packet for one accepted import, or null for a request it cannot describe. */
-export function buildPacket(entityType: string, parsed: SkuRequest | IncrementalRequest): BuildPacket | null {
+export function buildPacket(entityType: string, parsed: SkuRequest | IncrementalRequest, { translation = true }: { translation?: boolean } = {}): BuildPacket | null {
   if (entityType === EU_VIP_ENTITY) return vipPacket(parsed as SkuRequest);
   if (COUPON_ENTITIES.includes(entityType)) return (parsed as IncrementalRequest).cancelled ? null : hiddenPacket(parsed as IncrementalRequest, true);
   if (INCREMENTAL_ENTITIES.includes(entityType)) return (parsed as IncrementalRequest).cancelled ? null : hiddenPacket(parsed as IncrementalRequest, false);
-  return skuPacket(parsed as SkuRequest);
+  return skuPacket(parsed as SkuRequest, translation);
 }
 
 /** The copy the request gives, per culture, for the SKU sheet's copy cells. */

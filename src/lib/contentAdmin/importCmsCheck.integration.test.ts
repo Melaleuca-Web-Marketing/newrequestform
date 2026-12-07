@@ -34,6 +34,10 @@ test("what the CMS is expected to hold for each kind of imported request, and wh
   assert.deepEqual([sku.kind, sku.images, Object.keys(sku.copy).sort(), sku.markets], ["sku", true, ["enCA", "enUS"], ["enUS", "enCA"]]);
   assert.ok(sku.copy.enUS.description !== undefined);
   assert.equal("longDescription" in sku, false);
+  assert.deepEqual(sku.translated, ["esUS", "frCA"], "built in Spanish and French too, from the translation");
+  const notTranslated = importCmsExpectation(await rowFor(await skuTableDocx({ markets: ["United States", "Canada"], rows: { sku: "700" } }), "700.docx"), { translation: false })!;
+  assert.equal(notTranslated.translated, undefined, "unless the SKU's translation is marked Not required");
+  assert.equal(coupon.translated, undefined, "a coupon's request already has all four languages");
   // Mexico is its own market.
   const mx = importCmsExpectation(await rowFor(await couponMxFile([{ sku: 100, code: "ABC123" }]), "MX 01_2027 Coupon Request Form - DRAFT.xlsx"))!;
   assert.deepEqual([Object.keys(mx.copy), cmsMarkets(mx)], [["esMX"], ["esMX"]]);
@@ -145,6 +149,16 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4461]) }))!;
     assert.equal(full.build.familyId, "4460", "a value already in the cell is not replaced");
     assert.ok(attentionItems(full).some((i) => /Family ID 4460 differs from the CMS.*4461/.test(i.text)));
+
+    // The translation arrives: once the CMS holds the Spanish and French copy, the status moves to Received with today's date, and never back.
+    assert.deepEqual([full.tracking.translationStatus, full.build.translationReceived], ["NOT_STARTED", ""], "still waiting while the translated copy is not in the CMS");
+    const arrived = { ...built(), sku: "700", familyIds: [4460], content: content({ names: { ...titles, esUS: "Titulo", frCA: "Titre" }, optionNames: { ...titles, esUS: "Titulo", frCA: "Titre" }, short: { esUS: "Corto", frCA: "Court" } }) };
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: reading(arrived) }))!;
+    assert.equal(full.tracking.translationStatus, "RECEIVED");
+    assert.match(full.build.translationReceived, /^\d{4}-\d{2}-\d{2}$/);
+    assert.deepEqual([full.checkoffs["copy.esUS"]?.auto, full.checkoffs["copy.frCA"]?.auto], [true, true], "the Spanish and French steps tick themselves");
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4460]) }))!;
+    assert.equal(full.tracking.translationStatus, "RECEIVED", "a later check that no longer sees the translation does not take it back");
 
     // Nothing to compare for a cancelled coupon or a request in markets the service does not cover.
     await coupons([{ sku: 200, code: "CANCEL", struck: true }]);

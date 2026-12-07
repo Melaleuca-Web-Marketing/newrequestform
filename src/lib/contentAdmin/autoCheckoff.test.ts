@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_INITIALS, applyAutoCheckoffs, familyIdToFill, isAutoStep } from "./autoCheckoff";
+import { AUTO_INITIALS, advancesToReceived, applyAutoCheckoffs, familyIdToFill, isAutoStep, translationArrived } from "./autoCheckoff";
 import type { Checkoff } from "./buildSheet";
 import type { CmsStepResult } from "./cmsCheck";
 
@@ -58,4 +58,18 @@ test("the Family ID cell is filled from the CMS only when it is empty and the SK
   assert.equal(familyIdToFill("4373", [4460]), null, "a value a person entered is never replaced");
   assert.equal(familyIdToFill("", []), null, "the SKU is in no family yet");
   assert.equal(familyIdToFill("", [1, 2]), null, "more than one: a person chooses");
+});
+
+test("the translation has arrived when every translated language the SKU needs is in the CMS, and the status only moves forward to Received", () => {
+  const steps = (...outcomes: CmsStepResult["outcome"][]) => ({ "copy.esUS": step(outcomes[0]), "copy.frCA": step(outcomes[1]) });
+  assert.equal(translationArrived(["esUS", "frCA"], steps("match", "match")), true);
+  assert.equal(translationArrived(["esUS", "frCA"], steps("match", "missing")), false, "one language is still waiting");
+  assert.equal(translationArrived(["esUS", "frCA"], steps("match", "mismatch")), false);
+  assert.equal(translationArrived([], {}), false, "nothing was expected to be translated");
+  assert.equal(translationArrived(undefined, steps("match", "match")), false);
+  assert.equal(advancesToReceived("NOT_STARTED", true), true);
+  assert.equal(advancesToReceived("REQUESTED", true), true);
+  assert.equal(advancesToReceived("RECEIVED", true), false, "already there");
+  assert.equal(advancesToReceived("NOT_REQUIRED", true), false, "a person said it is not needed");
+  assert.equal(advancesToReceived("REQUESTED", false), false);
 });

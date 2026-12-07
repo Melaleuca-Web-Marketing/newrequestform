@@ -74,6 +74,8 @@ export interface CmsExpectation {
   markets: string[];
   /** Per culture: the title, and the short description where the request has one. */
   copy: Record<string, { title: string; description?: string }>;
+  /** Languages the SKU is built in that the request does not write (US Spanish, CDN French): they come from the translation, so the CMS is only checked for them being there. */
+  translated?: string[];
   /** Per savings step key: the language to read it from and the amount the request gives. */
   savings: Record<string, { from: string; amount: number | null }>;
   stamps?: string[];
@@ -134,6 +136,8 @@ const unchecked = (message: string): CmsStepResult => ({ outcome: "unchecked", m
 /** The market a language belongs to: Spanish US is the US market, French Canadian the Canadian one. */
 export const marketCultureOf = (culture: string): CmsMarket => (({ enUS: "enUS", esUS: "enUS", enCA: "enCA", frCA: "enCA", esMX: "esMX" } as Record<string, CmsMarket>)[culture] ?? "enUS");
 const MARKET_NAME: Record<string, string> = { enUS: "the US", enCA: "Canada", esMX: "Mexico" };
+/** The English language each translated language is translated from. */
+const TRANSLATION_SOURCE: Record<string, string> = { esUS: "enUS", frCA: "enCA" };
 const SHOWN_KINDS: Record<string, string> = { ProductHeroImage: "SKU hero image", ProductGlamourImage: "SKU glamour image" };
 
 /** Where the CMS serves its images from (the paths in the content are relative to it). */
@@ -190,6 +194,21 @@ export function verifyCms(expected: CmsExpectation, cms: CmsSnapshot): Record<st
       else if (normalizeText(short) !== normalizeText(want.description)) problems.push(`Short description: CMS "${show(short)}", request "${show(want.description)}".`);
     }
     steps[key] = problems.length ? mismatch(problems.join(" ")) : match();
+  }
+
+  for (const culture of expected.translated ?? []) {
+    const key = `copy.${culture}`;
+    if (!content) { steps[key] = nothing(); continue; }
+    const name = content.names[culture] ?? "";
+    if (!normalizeText(name)) { steps[key] = missing("Waiting for the translation: no title in the CMS yet."); continue; }
+    // The translation job sends the title, the short description and the Unit of Measure Title; all three have to have come back.
+    const waiting: string[] = [];
+    if (!normalizeText(content.short[culture])) waiting.push("short description");
+    if (normalizeText(content.unitTitles[TRANSLATION_SOURCE[culture] ?? "enUS"]) && !normalizeText(content.unitTitles[culture])) waiting.push("Unit of Measure Title");
+    const different = normalizeText(content.optionNames[culture]) !== normalizeText(name) ? `Product Option Name "${show(content.optionNames[culture] ?? "")}" should equal the Product Name.` : "";
+    steps[key] = different ? mismatch([different, waiting.length ? `Still waiting for: ${waiting.join(", ")}.` : ""].filter(Boolean).join(" "))
+      : waiting.length ? missing(`Waiting for the translation: ${waiting.join(" and ")} not in the CMS yet.`)
+      : match("The translated copy is in the CMS. Its wording comes from the translation, so it is not compared with the request.");
   }
 
   for (const [key, want] of Object.entries(expected.savings)) {

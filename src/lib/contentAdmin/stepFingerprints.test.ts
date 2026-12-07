@@ -31,7 +31,8 @@ function request(overrides: Partial<SkuRequest> = {}): SkuRequest {
 test("only the steps a request actually has get a fingerprint", () => {
   const keys = Object.keys(stepFingerprints(request()));
   assert.ok(keys.includes("copy.enUS") && keys.includes("copy.enCA") && keys.includes("savings.enUS") && keys.includes("savings.enCA"));
-  assert.ok(!keys.includes("copy.frCA") && !keys.includes("copy.esMX") && !keys.includes("savings.esMX"), "no French or Mexico steps on a US/CA request");
+  assert.ok(keys.includes("copy.esUS") && keys.includes("copy.frCA"), "US Spanish and CDN French are built too, from the translation");
+  assert.ok(!keys.includes("copy.esMX") && !keys.includes("savings.esMX") && !keys.includes("savings.esUS"), "no Mexico steps on a US/CA request, and savings only for the languages the request has");
 });
 
 test("a change only moves the fingerprints of the steps that depend on it", () => {
@@ -43,7 +44,7 @@ test("a change only moves the fingerprints of the steps that depend on it", () =
   assert.deepEqual(changed(request({ launchDate: "2027-02-01" })), ["liveSku"]);
   const longer = request();
   longer.variants[0] = { ...longer.variants[0], longDescriptionHtml: "<p>Different</p>" };
-  assert.deepEqual(changed(longer), ["copy.enCA", "copy.enUS", "longDescription"]);
+  assert.deepEqual(changed(longer), ["copy.enCA", "copy.enUS", "copy.esUS", "copy.frCA", "longDescription"], "a change to the English copy sends the translations back for another look");
 });
 
 test("savings follow the cultures of the market that the request has copy for", () => {

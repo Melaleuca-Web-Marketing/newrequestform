@@ -45,6 +45,11 @@ export function stepFingerprints(request: SkuRequest): Record<string, string> {
     for (const culture of savingsCultures(request, s.market)) out[`savings.${culture}`] = hash([s.amount, s.reference ?? null, s.currency]);
   }
 
+  // US Spanish and CDN French are translated from the English copy, so they follow it: a change to the English means the translation needs another look.
+  for (const [source, translated] of [["enUS", "esUS"], ["enCA", "frCA"]]) {
+    if (out[`copy.${source}`] && !out[`copy.${translated}`]) out[`copy.${translated}`] = hash(["translated from", out[`copy.${source}`]]);
+  }
+
   out.stamp = hash(request.stamps);
   out.sortOrder = hash(request.stamps);
   out.productImage = hash(request.images.note);

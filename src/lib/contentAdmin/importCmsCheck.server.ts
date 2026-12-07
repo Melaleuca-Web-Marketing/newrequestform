@@ -10,10 +10,10 @@ const MARKET_FROM: Record<string, string> = { US: "enUS", CA: "enCA", MX: "esMX"
 const marketsOf = (cultures: string[]) => [...new Set(cultures.map(marketCultureOf))];
 
 /**
- * What an imported request says the CMS should hold, or null when there is nothing to check: a cancelled request, a request only in
+ * What an imported request says the CMS should hold (`translation`: the SKU is also built in the translated languages), or null when there is nothing to check: a cancelled request, a request only in
  * markets the service does not cover (EU, UK, Poland, which includes VIP SKUs), or one with no SKU number yet.
  */
-export function importCmsExpectation(row: { entityType: string; parsedJson: string }): CmsExpectation | null {
+export function importCmsExpectation(row: { entityType: string; parsedJson: string }, { translation = true }: { translation?: boolean } = {}): CmsExpectation | null {
   const parsed = JSON.parse(row.parsedJson) as SkuRequest | IncrementalRequest;
   if (!/^\d+$/.test(parsed.sku)) return null;
 
@@ -46,6 +46,8 @@ export function importCmsExpectation(row: { entityType: string; parsedJson: stri
     kind: "sku",
     markets: marketsOf(Object.keys(copy)),
     copy,
+    // US Spanish and CDN French are built from the translation (unless the SKU's translation is marked Not required).
+    ...(translation ? { translated: ([["enUS", "esUS"], ["enCA", "frCA"]] as const).filter(([source, target]) => copy[source] && !copy[target]).map(([, target]) => target) } : {}),
     savings,
     ...(request.stamps.length ? { stamps: request.stamps } : {}),
     ...(request.facets.length ? { facets: request.facets.map((f) => ({ name: f.name, values: f.values })) } : {}),

@@ -27,7 +27,7 @@ test("a full SKU's packet follows the CMS order, and says what the request does 
   const { entityType, data } = await parsed(await skuTableDocx({ markets: ["United States", "Canada"], rows: { sku: "700", name: "Test Chews 2-Pack" } }), "700.docx");
   const packet = buildPacket(entityType, data)!;
   assert.equal(packet.typeLabel, "Full SKU");
-  assert.deepEqual(packet.sections.map((s) => s.id), ["start", "family", "country", "lang-enUS", "lang-enCA", "facets", "media"]);
+  assert.deepEqual(packet.sections.map((s) => s.id), ["start", "family", "country", "lang-enUS", "lang-enCA", "translation", "facets", "media"]);
   assert.equal(value(packet, "start", "Software System"), "NorthAmerica");
   assert.equal(value(packet, "family", "SKUs in Family"), "700");
   assert.equal(value(packet, "country", "Hidden"), "Off");
@@ -159,4 +159,18 @@ test("a Family ID that differs from the family the CMS has the SKU in is flagged
   const items = attentionItems(withCheck("4373", [4460]));
   assert.deepEqual(items.map((i) => [i.level, i.text]), [["amber", "Family ID 4373 differs from the CMS, which has this SKU in family 4460."]]);
   assert.deepEqual(attentionItems(withCheck("4373", [4460], true)).filter((i) => /Family ID/.test(i.text)), [], "not while the check is out of date");
+});
+
+test("a US/CA SKU's packet has a Translation section for Spanish and French, unless translation is not required", async () => {
+  const { entityType, data } = await parsed(await skuTableDocx({ markets: ["United States", "Canada"], rows: { sku: "700" } }), "700.docx");
+  const packet = buildPacket(entityType, data)!;
+  const translation = packet.sections.find((s) => s.id === "translation")!;
+  assert.match(translation.rows[0].value, /Product Name, Description \(Short\), Unit of Measure Title/);
+  assert.deepEqual(translation.rows.slice(1).map((r) => [r.field, r.step]), [["US Spanish (es-US)", "copy.esUS"], ["CDN French (fr-CA)", "copy.frCA"]]);
+  assert.equal(buildPacket(entityType, data, { translation: false })!.sections.some((s) => s.id === "translation"), false);
+  const usOnly = await parsed(await skuTableDocx({ markets: ["United States"], rows: { sku: "700" } }), "700.docx");
+  assert.deepEqual(buildPacket(usOnly.entityType, usOnly.data)!.sections.find((s) => s.id === "translation")!.rows.slice(1).map((r) => r.step), ["copy.esUS"]);
+  // Hidden promo SKUs already carry all four languages in their request.
+  const coupon = await parsed(await couponFile([{ sku: 100, code: "ABCDEF" }]), "January Coupon Programming.xlsx");
+  assert.equal(buildPacket(coupon.entityType, coupon.data)!.sections.some((s) => s.id === "translation"), false);
 });

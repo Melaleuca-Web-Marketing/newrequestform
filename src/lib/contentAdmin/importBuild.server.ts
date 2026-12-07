@@ -15,7 +15,7 @@ import { readCmsCheck, type CmsSnapshot } from "./cmsCheck";
 import { buildCmsCheck, cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
 import { getCmsSnapshot } from "@/lib/qa/cmsContent.server";
 import { buildPacket, copyBlocks } from "./buildPacket.server";
-import { applyAutoCheckoffs, familyIdToFill } from "./autoCheckoff";
+import { advancesToReceived, applyAutoCheckoffs, familyIdToFill, translationArrived } from "./autoCheckoff";
 import type { ContentSku, TrackingForm } from "./types";
 
 /**
@@ -92,11 +92,11 @@ export function serializeImportItem(
   const precheck = readPrecheck(tracking.precheckJson);
   const precheckInput = importPrecheckInput(row);
   const cmsCheck = readCmsCheck(tracking.cmsCheckJson);
-  const cmsExpected = importCmsExpectation(row);
+  const cmsExpected = importCmsExpectation(row, { translation: tracking.translationStatus !== "NOT_REQUIRED" });
   const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : isCouponEntity(row.entityType) ? couponPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
   const parsed = JSON.parse(row.parsedJson) as SkuRequest | IncrementalRequest;
-  const packet = buildPacket(row.entityType, parsed) ?? undefined;
+  const packet = buildPacket(row.entityType, parsed, { translation: tracking.translationStatus !== "NOT_REQUIRED" }) ?? undefined;
   const copy = part.kind === "sku" ? copyBlocks(parsed as SkuRequest) : undefined;
   const fingerprints = part.fingerprints;
   // A step is current when the data behind it is unchanged since it was checked, even if the request was revised or
@@ -474,18 +474,22 @@ export async function runImportCmsCheck(
   });
   if (!row) return null;
   if (version !== tracking.version) throw new ImportTrackingConflict();
-  const expected = importCmsExpectation(row);
+  const expected = importCmsExpectation(row, { translation: tracking.translationStatus !== "NOT_REQUIRED" });
   if (!expected) throw new CmsCheckNotApplicable();
   const snapshot = await read(expected.sku, cmsMarkets(expected), { fresh, family: Boolean(expected.images) });
   const check = buildCmsCheck(expected, snapshot, actorEmail);
   // The steps the CMS matches are ticked for the author (and a tick the CMS no longer backs is taken back); a person's own ticks are never touched.
   const { checkoffs } = applyAutoCheckoffs(readCheckoffs(tracking.checkoffsJson), check.steps, fingerprintsFor(row), row.updatedAt.toISOString(), actorEmail);
-  // The family the CMS has the SKU in goes in the Family ID cell when it is empty.
+  // What the CMS shows also settles two cells: the family the SKU is in (when the Family ID cell is empty), and whether the translation has
+  // arrived (the translation status moves to Received, with today's date, once the CMS holds every translated language).
   const build = readBuildDetails(tracking.buildDetailsJson);
   const familyId = familyIdToFill(build.familyId, snapshot.familyIds);
+  const received = advancesToReceived(tracking.translationStatus, translationArrived(expected.translated, check.steps));
+  const filled = { ...build, ...(familyId ? { familyId } : {}), ...(received && !build.translationReceived ? { translationReceived: new Date().toISOString().slice(0, 10) } : {}) };
   await saveImportTracking(tracking.id, tracking.version, {
     cmsCheckJson: JSON.stringify(check), checkoffsJson: JSON.stringify(checkoffs),
-    ...(familyId ? { buildDetailsJson: JSON.stringify({ ...build, familyId }) } : {}),
+    ...(JSON.stringify(filled) !== JSON.stringify(build) ? { buildDetailsJson: JSON.stringify(filled) } : {}),
+    ...(received ? { translationStatus: "RECEIVED" as const } : {}),
   });
   return getImportBuildItem(tracking.id);
 }

@@ -47,3 +47,10 @@ export function applyAutoCheckoffs(
  * family. A value a person entered is never replaced (the attention list says when it differs from the CMS).
  */
 export const familyIdToFill = (current: string, familyIds: number[]): string | null => (!current.trim() && familyIds.length === 1 ? String(familyIds[0]) : null);
+
+/** The translation has arrived when the CMS holds every translated language the SKU needs (each of those copy steps matches). */
+export const translationArrived = (translated: string[] | undefined, steps: Record<string, CmsStepResult>): boolean =>
+  Boolean(translated?.length) && translated!.every((culture) => steps[`copy.${culture}`]?.outcome === "match");
+
+/** A SKU's translation is moved to Received only from Not started or Requested: a person's Received or Not required stands, and it never goes backwards. */
+export const advancesToReceived = (status: string, arrived: boolean): boolean => arrived && (status === "NOT_STARTED" || status === "REQUESTED");

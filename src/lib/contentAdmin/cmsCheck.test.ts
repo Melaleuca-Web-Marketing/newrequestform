@@ -113,6 +113,36 @@ test("a full SKU is checked for copy, stamp, images and the label, as the CMS ho
   assert.deepEqual([familyDown.familyImage.outcome, familyDown.productImage.outcome], ["unchecked", "match"]);
 });
 
+test("languages built from the translation are checked for being there, not for their wording", () => {
+  const wants = { ...skuWants, images: false, label: false, stamps: undefined, translated: ["esUS", "frCA"] };
+  const waiting = verifyCms(wants, snapshot(launched()));
+  assert.deepEqual([waiting["copy.esUS"].outcome, waiting["copy.frCA"].outcome], ["missing", "missing"]);
+  assert.match(waiting["copy.esUS"].message, /Waiting for the translation/);
+  const base = launched();
+  const translated = launched({
+    names: { ...base.names, esUS: "Coco & Lala Chews para la salud intestinal", frCA: "Coco & Lala Gâteries pour la santé intestinale" },
+    optionNames: { ...base.optionNames, esUS: "Coco & Lala Chews para la salud intestinal", frCA: "Coco & Lala Gâteries pour la santé intestinale" },
+    short: { ...base.short, esUS: "Apoyo diario", frCA: "Soutien quotidien" },
+  });
+  const done = verifyCms(wants, snapshot(translated));
+  assert.deepEqual([done["copy.esUS"].outcome, done["copy.frCA"].outcome, done["copy.enUS"].outcome], ["match", "match", "match"]);
+  // A title that has arrived without its short description is still waiting; an option name that is not the title is a difference to fix.
+  const noShort = verifyCms(wants, snapshot(launched({ names: { ...base.names, esUS: "Chews" }, optionNames: { ...base.optionNames, esUS: "Chews" }, short: base.short })))["copy.esUS"];
+  assert.equal(noShort.outcome, "missing");
+  assert.match(noShort.message, /Waiting for the translation: short description not in the CMS yet/);
+  const wrongOption = verifyCms(wants, snapshot(launched({ names: { ...base.names, esUS: "Chews" }, optionNames: { ...base.optionNames, esUS: "Other" }, short: base.short })))["copy.esUS"];
+  assert.equal(wrongOption.outcome, "mismatch");
+  assert.match(wrongOption.message, /Product Option Name "Other".*Still waiting for: short description/);
+  // The job also sends the Unit of Measure Title, so a translation without it has not fully arrived.
+  const withUnit = { names: { ...base.names, esUS: "Chews", frCA: "Gâteries" }, optionNames: { ...base.optionNames, esUS: "Chews", frCA: "Gâteries" }, short: { ...base.short, esUS: "Apoyo", frCA: "Soutien" } };
+  const noUnit = verifyCms(wants, snapshot(launched({ ...withUnit, unitTitles: { enUS: "Soft Chews", enCA: "Soft Chews" } })));
+  assert.deepEqual([noUnit["copy.esUS"].outcome, noUnit["copy.frCA"].outcome], ["missing", "missing"]);
+  assert.match(noUnit["copy.esUS"].message, /Unit of Measure Title not in the CMS yet/);
+  assert.equal(verifyCms(wants, snapshot(launched({ ...withUnit, unitTitles: { enUS: "Soft Chews", enCA: "Soft Chews", esUS: "Chuches", frCA: "Gâteries" } })))["copy.esUS"].outcome, "match");
+  assert.equal(verifyCms(wants, snapshot(launched(withUnit)))["copy.esUS"].outcome, "match", "no unit title in English, so none is expected back");
+  assert.equal(verifyCms(wants, snapshot(null))["copy.esUS"].outcome, "missing");
+});
+
 test("text is compared the way people read it: invisible characters, quotes, dashes and trademarks do not count", () => {
   assert.equal(normalizeText("Sei Bella® “Serum”  —  now"), normalizeText('Sei Bella "Serum" - now'));
   assert.equal(normalizeText("It’s here"), "It's here");

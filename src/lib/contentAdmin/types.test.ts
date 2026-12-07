@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isBuildComplete, stepProgress, TrackingInput, validationLabel, type ContentSku } from "./types";
+import { isBuildComplete, requiredSteps, stepProgress, TrackingInput, validationLabel, type ContentSku } from "./types";
 import { BUILD_STEPS, BuildDetailsInput } from "./buildSheet";
 
 function ready(): ContentSku {
@@ -75,4 +75,21 @@ test("step progress counts only checkoffs that are still current, overall or for
   item.checkoffs["copy.enUS"] = { ...item.checkoffs["copy.enUS"], sourceUpdatedAt: "2026-11-01T00:00:00Z" };
   assert.deepEqual(stepProgress(item, ["copy.enUS", "copy.esUS"]), { done: 1, total: 2 }, "a step whose source changed is not done");
   assert.deepEqual(stepProgress(item, ["savings.enUS"]), { done: 0, total: 0 }, "steps the row does not have are not counted");
+});
+
+test("a US or Canadian SKU is built in Spanish and French too, from the translation, unless its translation is not required", () => {
+  const imported = (markets: string[], translationStatus = "NOT_STARTED") => ({ ...ready(), origin: "import" as const, markets, checkoffs: {}, tracking: { ...ready().tracking, translationStatus } }) as ContentSku;
+  const copySteps = (item: ContentSku) => requiredSteps(item).filter((key) => key.startsWith("copy.")).sort();
+  assert.deepEqual(copySteps(imported(["enUS", "enCA"])), ["copy.enCA", "copy.enUS", "copy.esUS", "copy.frCA"]);
+  assert.deepEqual(copySteps(imported(["enUS"])), ["copy.enUS", "copy.esUS"]);
+  assert.deepEqual(copySteps(imported(["enUS", "enCA"], "NOT_REQUIRED")), ["copy.enCA", "copy.enUS"], "marking the translation Not required drops them");
+  assert.deepEqual(copySteps(imported(["esMX"])), ["copy.esMX"], "Mexico is written in Spanish already");
+  assert.deepEqual(copySteps(imported(["enGB", "nlNL"])), ["copy.enGB", "copy.nlNL"], "Europe is not affected");
+  // The copy section reads 2 of 4 once the English is done, not 2 of 2.
+  const item = imported(["enUS", "enCA"]);
+  const tick = { status: "DONE" as const, initials: "CA", actorEmail: "author@example.com", at: "2026-11-16T00:00:00Z", sourceUpdatedAt: item.sourceUpdatedAt };
+  item.checkoffs = { "copy.enUS": tick, "copy.enCA": tick };
+  const copyKeys = ["copy.enUS", "copy.esUS", "copy.enCA", "copy.frCA"];
+  assert.deepEqual(stepProgress(item, copyKeys), { done: 2, total: 4 });
+  assert.deepEqual(stepProgress({ ...item, tracking: { ...item.tracking, translationStatus: "NOT_REQUIRED" } }, copyKeys), { done: 2, total: 2 });
 });

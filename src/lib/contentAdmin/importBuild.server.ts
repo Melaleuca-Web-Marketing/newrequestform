@@ -14,6 +14,7 @@ import { runPrecheck } from "./precheck.server";
 import { readCmsCheck, type CmsSnapshot } from "./cmsCheck";
 import { buildCmsCheck, cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
 import { getCmsSnapshot } from "@/lib/qa/cmsContent.server";
+import { buildPacket, copyBlocks } from "./buildPacket.server";
 import type { ContentSku, TrackingForm } from "./types";
 
 /**
@@ -93,6 +94,9 @@ export function serializeImportItem(
   const cmsExpected = importCmsExpectation(row);
   const part = isIncrementalEntity(row.entityType) ? incrementalPart(row) : isVipEntity(row.entityType) ? vipPart(row) : isCouponEntity(row.entityType) ? couponPart(row) : skuPart(row);
   const sourceUpdatedAt = row.updatedAt.toISOString();
+  const parsed = JSON.parse(row.parsedJson) as SkuRequest | IncrementalRequest;
+  const packet = buildPacket(row.entityType, parsed) ?? undefined;
+  const copy = part.kind === "sku" ? copyBlocks(parsed as SkuRequest) : undefined;
   const fingerprints = part.fingerprints;
   // A step is current when the data behind it is unchanged since it was checked, even if the request was revised or
   // re-accepted since; only steps whose data changed fall back to their old timestamp and show as needing a re-check.
@@ -125,6 +129,8 @@ export function serializeImportItem(
     miniTitles: part.miniTitles,
     imageNote: part.imageNote,
     coupon: part.coupon,
+    copy,
+    packet,
     importInfo: {
       rowId: row.id,
       version: row.version,

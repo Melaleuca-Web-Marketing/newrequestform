@@ -5,6 +5,7 @@ import { sprintMonthSchema } from "./sprints";
 import type { CouponDetails } from "@/lib/import/incrementalRequest";
 import { hasSkuConflict, type SkuPrecheck } from "./precheck";
 import type { CmsCheck } from "./cmsCheck";
+import type { BuildPacket } from "./buildPacket";
 
 export const CMS_STATES = { NOT_STARTED: "Not started", IN_PROGRESS: "Building", READY: "Built" } as const;
 export const TRANSLATION_STATES = { NOT_STARTED: "Not started", REQUESTED: "Requested", RECEIVED: "Received", NOT_REQUIRED: "Not required" } as const;
@@ -43,6 +44,8 @@ export type ImportInfo = {
   /** Where the original file lives outside the app (SharePoint, OneDrive, a shared folder), if someone attached a link. */
   originalUrl: string;
 };
+/** One language's copy as the request gives it, for the SKU sheet's copy cells. `long` is plain text. */
+export type CopyBlock = { name: string; short: string; long: string; unit: string };
 export type ContentSku = {
   /** Unique within its origin: an OpenStock id for form SKUs, an ImportTracking id for imports. */
   id: number;
@@ -63,6 +66,10 @@ export type ContentSku = {
   /** For Coupons: the code (kept in the CMS "Tips & Tricks" field), its dates and its redemption limit. */
   coupon?: CouponDetails;
   importInfo?: ImportInfo;
+  /** The copy per culture (full SKUs), so the sheet can show and copy it. */
+  copy?: Record<string, CopyBlock>;
+  /** What to enter in the CMS, in the CMS's order (imported requests). */
+  packet?: BuildPacket;
   sku: string;
   name: string;
   requestId: number;

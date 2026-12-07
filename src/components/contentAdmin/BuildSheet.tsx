@@ -11,6 +11,8 @@ import { stepProgress, TRANSLATION_STATES, type ContentSku, type TrackingForm } 
 import { hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/lib/contentAdmin/precheck";
 import { PrecheckNotes } from "./SkuPrecheckResults";
 import CmsThumbnail from "./CmsThumbnail";
+import CopyCell from "./CopyCell";
+import AttentionBadge, { CmsLegend } from "./AttentionBadge";
 
 export type Region = "NA" | "EU" | "MX" | "ALL";
 type Props = {
@@ -100,7 +102,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
     "Translation Submission Date": ["translationSubmitted"], "Translation Deadline": ["translationDeadline"], "Translation Received": ["translationReceived"], "Sitecore URL path": ["urlPath"],
   };
   const editValue = (item: ContentSku, value: React.ReactNode, label: string) => <EditableBuildCell item={item} label={label} fields={cellFields[label]} disabled={disabled} onSave={onSave}>{value}</EditableBuildCell>;
-  const copy = (locale: keyof typeof COPY_LOCALES): Column => ({ id: `copy.${locale}`, label: COPY_LOCALES[locale], render: (i) => i.origin === "import" && !i.markets.includes(locale) ? <span className="text-xs text-muted-foreground" title="This request has no copy in this language">—</span> : step(i, `copy.${locale}`, COPY_LOCALES[locale]) });
+  const copy = (locale: keyof typeof COPY_LOCALES): Column => ({ id: `copy.${locale}`, label: COPY_LOCALES[locale], width: 280, render: (i) => i.origin === "import" && !i.markets.includes(locale) ? <span className="text-xs text-muted-foreground" title="This request has no copy in this language">—</span> : <div className="space-y-2">{i.copy?.[locale] && <CopyCell block={i.copy[locale]} us={locale === "enCA" ? i.copy.enUS : undefined} what={`${COPY_LOCALES[locale]} (SKU ${i.sku})`} />}{step(i, `copy.${locale}`, COPY_LOCALES[locale])}</div> });
   const saving = (locales: string[], label: string, currency: string): Column => ({ id: `savings.${locales.join(".")}`, label, width: locales.length > 1 ? 210 : 140, render: (i) => { const shown = i.origin === "import" ? locales.filter((l) => Object.hasOwn(i.source.savings, l)) : locales; if (!shown.length) return <span className="text-xs text-muted-foreground" title="This request has no savings here">—</span>; return <div className="space-y-1">{shown.map((locale) => <div key={locale} className="flex flex-wrap items-center justify-between gap-1"><span className="whitespace-nowrap text-xs tabular-nums">{locales.length > 1 ? `${locale}: ` : ""}{Object.hasOwn(i.source.savings, locale) ? `${currency} ${i.source.savings[locale]}` : "Not supplied"}</span>{step(i, `savings.${locale}`, `${locale} savings`)}</div>)}</div>; } });
   const simple = (id: string, label: string, value?: (item: ContentSku) => React.ReactNode, width?: number): Column => ({ id, label, width, render: (i) => <div className="space-y-1">{value && <div className="text-xs">{value(i)}</div>}{step(i, id, label)}</div> });
   const stampLabel = (raw: string) => ({ LIMITED_TIME: "LTO", NEW: "New", BLACK_WEEK: "Black Week", NONE: "None" }[raw] ?? raw.replace(/_/g, " ")) || "No stamp requested";
@@ -118,7 +120,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
   const groups: Group[] = [
     {
       id: "review", label: "Review", defaultOpen: false, steps: [],
-      summary: (i) => hasSkuConflict(i) ? <span className="font-semibold text-red-700 dark:text-red-300">Issue</span> : unreviewed(i) ? muted("—") : <span className="text-xs">{skuIssueLabel(i)}</span>,
+      summary: (i) => hasSkuConflict(i) ? <span className="text-xs font-semibold text-red-700 dark:text-red-300" title={skuIssueTypes(i).join(", ")}>Issue{skuIssueTypes(i).length ? ` · ${skuIssueTypes(i).join(", ")}` : ""}</span> : unreviewed(i) ? muted("—") : <span className="text-xs">{skuIssueLabel(i)}</span>,
       columns: [
         { id: "issue", label: "Issue: Y/N", render: (i) => editValue(i, unreviewed(i) ? muted("—") : <span className={hasSkuConflict(i) ? "font-semibold text-red-700 dark:text-red-300" : ""}>{skuIssueLabel(i)}</span>, "SKU validation issue") },
         { id: "issueType", label: "Issue Type", width: 180, render: (i) => editValue(i, <div>{skuIssueTypes(i).join(", ") || (i.build.issueStatus === "PASSED" ? "Test Passed · manual" : "")}{!unreviewed(i) && <p className="mt-1 text-xs text-muted-foreground">{precheckLabel(i)}</p>}</div>, "issue type") },
@@ -180,6 +182,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
       <button type="button" className="hover:text-foreground hover:underline" onClick={() => setSections(Object.fromEntries(shown.map((g) => [g.id, true])))}>Expand all</button>
       <button type="button" className="hover:text-foreground hover:underline" onClick={() => setSections(Object.fromEntries(shown.map((g) => [g.id, false])))}>Collapse all</button>
       <span className="ml-auto">Closed sections show how many of their steps are done.</span>
+      <div className="w-full"><CmsLegend items={items} /></div>
     </div>
     <div className="max-h-[70vh] overflow-auto" role="region" aria-label="SKU build spreadsheet" tabIndex={0}>
       <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: left + widths.reduce((total, w) => total + w, 0), minWidth: "100%" }}>
@@ -201,7 +204,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
             <td className={`${td} sticky left-0 z-20 bg-card font-semibold`}><span>{item.sku}</span>{item.cmsCheck?.images.length ? <div className="mt-2 flex justify-center"><CmsThumbnail images={item.cmsCheck.images} label={`SKU ${item.sku}`} /></div> : null}</td>
             <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}>
               <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
-              {mixed && item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}
+              <AttentionBadge item={item} onOpen={() => onEdit(item.key)} />{mixed && item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}
               {item.importInfo?.aiExtracted && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">AI</span>}
               {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}{item.tracking.sprintOverride ? " (override)" : ""}{item.submissionStatus === "DRAFT" ? " · Draft" : ""}</span><Progress done={progress.done} total={progress.total} /></div>

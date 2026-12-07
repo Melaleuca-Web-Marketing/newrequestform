@@ -73,6 +73,7 @@ export function serializeSku(item: TrackedSku): ContentSku {
   ].join("\n");
   return {
     id: item.id, origin: "form", key: `form:${item.id}`, kind: "sku", cancelled: false, sku: item.sku,
+    copy: Object.fromEntries(item.content.map((c) => [c.culture, { name: c.productName, short: c.shortDescription ?? "", long: richTextToPlainText(c.longDescription), unit: [c.unitOfMeasureValue, c.unitOfMeasureTitle].filter(Boolean).join(" ") }])),
     name: item.content.find((c) => c.culture === "enUS")?.productName ?? item.content[0]?.productName ?? "Untitled SKU",
     requestId: request.id, requestTitle: request.title ?? `Request #${request.id}`,
     requester: request.requesterName ?? "Unknown requester", submissionStatus: request.submissionStatus,

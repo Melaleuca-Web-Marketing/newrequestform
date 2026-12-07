@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Copy } from "lucide-react";
 import { toast } from "sonner";
-import ApiCheckBadge from "./ApiCheckBadge";
+import AttentionBadge, { CmsLegend } from "./AttentionBadge";
 import EditableBuildCell from "./EditableBuildCell";
 import { Progress, Step, useAuthorInitials } from "./BuildSheet";
 import { COPY_LOCALES, INCREMENTAL_STEPS, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
@@ -44,7 +44,7 @@ export default function VipSheet({ items, disabled, onEdit, onCheckoff, onSave }
   const savings = SAVINGS.filter((s) => items.some((i) => Object.hasOwn(i.source.savings, s.culture)));
   const width = 110 + 330 + 150 + 220 + 120 + shownLanguages.length * 280 + savings.length * 170 + 130 + 220 + 130 + 130;
   return <div>
-    <div className="border-b px-4 py-3 text-xs text-muted-foreground"><p>VIP specials are hidden SKUs. Work down each row as you add the SKU in the CMS: enter the SKU, paste each name and mini title, set the savings, add the VIP stamp and image, turn the Hidden toggle on, then confirm it is live. Click a step to record your initials.</p></div>
+    <div className="border-b px-4 py-3 text-xs text-muted-foreground"><p>VIP specials are hidden SKUs. Work down each row as you add the SKU in the CMS: enter the SKU, paste each name and mini title, set the savings, add the VIP stamp and image, turn the Hidden toggle on, then confirm it is live. Click a step to record your initials.</p><CmsLegend items={items} /></div>
     <div className="max-h-[65vh] overflow-auto" role="region" aria-label="VIP SKU build checklist" tabIndex={0}>
       <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width, minWidth: "100%" }}>
         <colgroup>
@@ -68,9 +68,9 @@ export default function VipSheet({ items, disabled, onEdit, onCheckoff, onSave }
             <td className={`${td} sticky left-0 z-20 bg-card font-semibold`}>{item.sku}</td>
             <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}>
               <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
-              <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">EU VIP</span><ApiCheckBadge item={item} />
+              <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">EU VIP</span><AttentionBadge item={item} onOpen={() => onEdit(item.key)} />
               {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
-              {item.validation && item.validation.warningCount + item.validation.errorCount > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200" title="See the request for details">{item.validation.errorCount + item.validation.warningCount} to check</span>}
+              
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}</span><Progress done={progress.done} total={progress.total} /></div>
             </td>
             <td className={td}><Link className="text-xs text-primaryCol underline" href={`/content-admin/imports?row=${item.importInfo?.rowId}`}>Imported request v{item.importInfo?.version}</Link></td>

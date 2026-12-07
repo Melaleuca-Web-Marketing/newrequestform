@@ -14,6 +14,9 @@ import VipSheet from "./VipSheet";
 import CouponSheet from "./CouponSheet";
 import SkuPrecheckResults from "./SkuPrecheckResults";
 import CmsCheckResults from "./CmsCheckResults";
+import BuildView from "./BuildView";
+import { AttentionSummary } from "./AttentionBadge";
+import { attentionItems } from "@/lib/contentAdmin/attention";
 import { canPrecheck, hasSkuConflict, precheckLabel } from "@/lib/contentAdmin/precheck";
 import { canCmsCheck, cmsCheckLabel } from "@/lib/contentAdmin/cmsCheck";
 import BuildDetailsFields from "./BuildDetailsFields";
@@ -275,12 +278,13 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
 
 function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
   item: ContentSku; busy: boolean; onClose: () => void;
-  onUpdate: (item: ContentSku, payload: TrackingForm | { action: "validate" | "precheck" | "cms-check"; version: number; fresh?: boolean }) => Promise<ContentSku | null>;
+  onUpdate: (item: ContentSku, payload: TrackingForm | { action: "validate" | "precheck" | "cms-check"; version: number; fresh?: boolean } | CheckoffAction) => Promise<ContentSku | null>;
   onRequestSaved: () => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [form, setForm] = useState(item.tracking);
   const [discardPending, setDiscardPending] = useState(false);
+  const [tab, setTab] = useState<"build" | "tracking" | "checks" | "handoff">(item.packet ? "build" : "tracking");
   const dirty = JSON.stringify(form) !== JSON.stringify(item.tracking);
   useEffect(() => { dialog.current?.showModal(); }, []);
   function close() {
@@ -309,6 +313,13 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
     {item.origin === "form" && <div className="px-5 pt-5"><RequestSprintControl key={`${item.requestId}-${item.requestUpdatedAt}`} disabled={busy || dirty} request={{ id: item.requestId, dueDate: item.goLiveDate, sprintMonth: item.requestSprintOverride, updatedAt: item.requestUpdatedAt }} onSaved={onRequestSaved} />{dirty && <p className="mt-2 text-xs text-muted-foreground">Save or discard SKU edits before changing the request sprint.</p>}</div>}
     {item.importInfo?.pendingVersion && <div role="alert" className="mx-5 mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">Version {item.importInfo.pendingVersion} of this request is waiting for review{item.importInfo.pendingChanges.length ? <> and changes <strong>{item.importInfo.pendingChanges.join(", ")}</strong></> : ""}. This build row still reflects version {item.importInfo.version}.</div>}
     {item.importInfo?.aiExtracted && <p role="status" className="mx-5 mt-5 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-100">This request was extracted by an AI assistant. Keep checking it against the original document.</p>}
+    <div className="px-5 pt-4"><AttentionSummary items={attentionItems(item)} /></div>
+    <div role="tablist" aria-label="SKU detail" className="flex flex-wrap gap-1 border-b px-5 pt-3">
+      {(item.packet ? ["build", "tracking", "checks", "handoff"] as const : ["tracking", "checks", "handoff"] as const).map((id) => <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} onClick={() => setTab(id)}
+        className={`-mb-px rounded-t-md border border-b-0 px-3 py-1.5 text-sm ${tab === id ? "border-border bg-background font-semibold" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{{ build: "Build in CMS", tracking: "Tracking", checks: "Checks", handoff: "Handoff" }[id]}</button>)}
+    </div>
+    {item.packet && <div role="tabpanel" id="panel-build" aria-labelledby="tab-build" hidden={tab !== "build"}><BuildView item={item} disabled={busy || dirty} onCheckoff={(i, action) => onUpdate(i, action)} /></div>}
+    <div role="tabpanel" id="panel-tracking" aria-labelledby="tab-tracking" hidden={tab !== "tracking"}>
     <form onSubmit={save} className="space-y-5 p-5">
       <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
         <label className="space-y-1 text-sm">Content author<Input value={form.owner} maxLength={150} placeholder="Assign an author" onChange={(e) => field("owner", e.target.value)} /></label>
@@ -332,6 +343,8 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
       {item.kind === "sku" && <details className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">Build details: issues, family, categories, translation job</summary><div className="mt-4"><BuildDetailsFields item={item} value={form.build ?? item.build} disabled={busy} onChange={(build) => field("build", build)} /></div></details>}
       <div className="flex flex-wrap items-center justify-between gap-3">{item.origin === "import" ? <div className="space-y-2"><Link href={`/content-admin/imports?row=${item.importInfo?.rowId}`} className="text-sm text-primaryCol underline">View the full parsed request</Link>{item.importInfo && <OriginalActions rowId={item.importInfo.rowId} sourceFile={item.requestTitle} hasOriginal url={item.importInfo.originalUrl} onLinkChanged={() => void onRequestSaved()} />}</div> : <Link href={`/workItems/openStock/${item.id}`} className="text-sm text-primaryCol underline">View source SKU request</Link>}<Button disabled={busy || !dirty} type="submit">{busy ? "Working…" : "Save tracking"}</Button></div>
     </form>
+    </div>
+    <div role="tabpanel" id="panel-checks" aria-labelledby="tab-checks" hidden={tab !== "checks"}>
     {canCmsCheck(item) && <section className="space-y-3 border-t p-5" aria-label="CMS check"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Check against the CMS</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("cms-check")} disabled={busy || dirty}>{busy ? "Working…" : "Verify against CMS"}</Button></div><CmsCheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
     {(item.origin === "form" || (canPrecheck(item) && !item.cancelled)) && <section className="space-y-3 border-t p-5" aria-label="SKU API precheck"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">SKU API precheck</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("precheck")} disabled={busy || dirty}>{busy ? "Working…" : "Precheck SKU"}</Button></div><SkuPrecheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
     <section className="space-y-3 border-t p-5" aria-label="Content validation">
@@ -341,8 +354,11 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
       {item.validationStale && <p className="text-sm text-amber-800 dark:text-amber-300">The SKU content changed after these checks. Run them again.</p>}
       <ul className="max-h-72 space-y-2 overflow-auto">{item.validation?.findings.filter((f) => f.outcome !== "pass").map((f, index) => <li key={`${f.checkId}-${index}`} className="rounded-lg border p-3 text-sm"><Pill tone={f.severity === "error" ? "red" : f.severity === "warning" ? "amber" : "neutral"}>{f.severity}</Pill><p className="mt-1">{f.message}</p>{f.detail && <p className="mt-1 text-xs text-muted-foreground">{f.detail}</p>}</li>)}</ul>
     </section>
+    </div>
+    <div role="tabpanel" id="panel-handoff" aria-labelledby="tab-handoff" hidden={tab !== "handoff"}>
     <section className="space-y-3 border-t p-5" aria-label="Authoring tools"><div className="flex items-center justify-between"><h3 className="font-semibold">Content handoff</h3><Button type="button" variant="outline" size="sm" onClick={copy}><ClipboardCopy className="mr-2 h-4 w-4" />Copy SKU content</Button></div><p className="text-xs text-muted-foreground">Copy source content for CMS entry or translation preparation. Nothing is sent to an external system.</p>
       <div className="flex flex-wrap gap-3 text-sm">{[["Open CMS record", item.tracking.cmsUrl], ["Open translation job", item.tracking.translationUrl], ["Open test evidence", item.tracking.testUrl]].filter(([, url]) => /^https?:\/\//i.test(url)).map(([label, url]) => <a key={label} className="text-primaryCol underline" href={url} target="_blank" rel="noopener noreferrer">{label}</a>)}</div>
       <details><summary className="cursor-pointer text-sm">View content bundle</summary><pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-xs">{item.contentBundle}</pre></details></section>
+    </div>
   </dialog>;
 }

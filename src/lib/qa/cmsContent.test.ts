@@ -31,7 +31,7 @@ const contentJson = {
     { countryName: "Guatemala", isHidden: false },
   ] },
 };
-const productJson = { productFamilyIds: [4365], productTitle: "x" };
+const familyIdsJson = { "60291": [4365] };
 const familyJson = { cultures: [{ culture: "en-US", name: "Fam", description: "", images: [{ type: "ProductHeroImage", name: "global/products/60291h-01-enus.png" }] }, { culture: "en-CA", images: null }], skus: [{ sku: "60291", imagePath: "global/products/60291h-02-enus.jpg" }, { sku: "1", imagePath: "" }] };
 
 /** A product service that records every request, answers the given paths, and 204s the rest. */
@@ -47,7 +47,7 @@ function fakeService(answers: Record<string, unknown | Error>) {
   }) as typeof fetch;
   return calls;
 }
-const normal = { "/products/60291/content": contentJson, "/Products/60291?culture=en-US": productJson, "/ProductFamilies/4365?country=UnitedStates": familyJson };
+const normal = { "/products/60291/content": contentJson, "/Products/FamilyIds/60291?country=UnitedStates": familyIdsJson, "/ProductFamilies/4365?country=UnitedStates": familyJson };
 
 test("the content endpoint's answer is read into what the check uses: per language, per market, per kind of picture", () => {
   const c = readContent(contentJson);
@@ -64,7 +64,7 @@ test("the content endpoint's answer is read into what the check uses: per langua
   const f = readFamily(familyJson);
   assert.deepEqual([f.heroImage, f.images, f.skuImages], [true, [{ type: "ProductHeroImage", path: "global/products/60291h-01-enus.png" }], { "60291": "global/products/60291h-02-enus.jpg" }]);
   assert.equal(readFamily({ cultures: [{ culture: "en-US", images: null }] }).heroImage, false);
-  assert.deepEqual([readFamilyIds(productJson), readFamilyIds({})], [[4365], []]);
+  assert.deepEqual([readFamilyIds(familyIdsJson, "60291"), readFamilyIds({}, "60291"), readFamilyIds(familyIdsJson, "1")], [[4365], [], []], "{} means no family");
 });
 
 test("a SKU is read with one content call, plus the family id and the family when the family is wanted, then answered from the cache", async () => {
@@ -116,7 +116,7 @@ test("a family that cannot be read does not lose the SKU's content", async () =>
 });
 
 test("Mexico's family is read in Mexico, and markets the service does not cover are not asked about", async () => {
-  const calls = fakeService({ "/products/9/content": contentJson, "/Products/9?culture=es-MX": { productFamilyIds: [7] }, "/ProductFamilies/7?country=Mexico": familyJson });
+  const calls = fakeService({ "/products/9/content": contentJson, "/Products/FamilyIds/9?country=Mexico": { "9": [7] }, "/ProductFamilies/7?country=Mexico": familyJson });
   await getCmsSnapshot("9", ["esMX"]);
   assert.ok(calls.some((c) => c.endsWith("country=Mexico")));
   const quiet = fakeService({});

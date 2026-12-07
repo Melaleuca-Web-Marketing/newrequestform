@@ -105,8 +105,8 @@ export function readFamily(json: Upstream): CmsFamily {
   return { heroImage, images, skuImages };
 }
 
-/** The family ids on a product record. (The content endpoint's own family list is empty, so the product record is the source.) */
-export const readFamilyIds = (json: Upstream): number[] => (Array.isArray(json.productFamilyIds) ? (json.productFamilyIds as unknown[]).filter((n): n is number => typeof n === "number") : []);
+/** The family ids from the family-ids endpoint the CMS pages call: { "<sku>": [id] }, or {} when the SKU is in no family. (The content endpoint's own family list is always empty.) */
+export const readFamilyIds = (json: Upstream, sku: string): number[] => (Array.isArray(json[sku]) ? (json[sku] as unknown[]).filter((n): n is number => typeof n === "number") : []);
 
 const fetchContent = (sku: string, fresh: boolean) =>
   cached(`content|${sku}`, fresh, async () => {
@@ -114,9 +114,9 @@ const fetchContent = (sku: string, fresh: boolean) =>
     return json ? readContent(json) : null;
   });
 const fetchFamilyIds = (sku: string, market: CmsMarket, fresh: boolean) =>
-  cached(`product|${sku}|${market}`, fresh, async () => {
-    const json = await getJson(`/v1/Products/${encodeURIComponent(sku)}?culture=${API_CULTURES[market]}&activeProductsOnly=false`);
-    return json ? readFamilyIds(json) : [];
+  cached(`familyIds|${sku}|${market}`, fresh, async () => {
+    const json = await getJson(`/v1/Products/FamilyIds/${encodeURIComponent(sku)}?country=${FAMILY_COUNTRY[market]}`);
+    return json ? readFamilyIds(json, sku) : [];
   });
 const fetchFamily = (id: number, country: string, fresh: boolean) =>
   cached(`family|${id}|${country}`, fresh, async () => {
@@ -126,7 +126,7 @@ const fetchFamily = (id: number, country: string, fresh: boolean) =>
 
 /**
  * Read a SKU's content (one call that covers every country and language) and, when `family` is set, its family (two more calls: the family
- * id from the product record, then the family). `markets` are cultures like enUS; a request only in markets the service does not cover
+ * id from the family-ids endpoint, then the family). `markets` are cultures like enUS; a request only in markets the service does not cover
  * is not asked about. Something that could not be read is recorded in `errors` instead of throwing, so the rest of the sheet is still checked.
  */
 export async function getCmsSnapshot(sku: string, markets: string[], { fresh = false, family = true }: { fresh?: boolean; family?: boolean } = {}): Promise<CmsSnapshot> {

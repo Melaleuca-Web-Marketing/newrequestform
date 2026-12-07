@@ -463,7 +463,7 @@ export class CmsCheckNotApplicable extends Error {}
  */
 export async function runImportCmsCheck(
   trackingId: number, version: number, actorEmail: string,
-  { fresh = false, read = getCmsSnapshot }: { fresh?: boolean; read?: (sku: string, markets: string[], options: { fresh?: boolean }) => Promise<CmsSnapshot> } = {}
+  { fresh = false, read = getCmsSnapshot }: { fresh?: boolean; read?: (sku: string, markets: string[], options: { fresh?: boolean; family?: boolean }) => Promise<CmsSnapshot> } = {}
 ): Promise<ContentSku | null> {
   const tracking = await prisma.importTracking.findUnique({ where: { id: trackingId } });
   if (!tracking) return null;
@@ -475,7 +475,7 @@ export async function runImportCmsCheck(
   if (version !== tracking.version) throw new ImportTrackingConflict();
   const expected = importCmsExpectation(row);
   if (!expected) throw new CmsCheckNotApplicable();
-  const snapshot = await read(expected.sku, cmsMarkets(expected), { fresh });
+  const snapshot = await read(expected.sku, cmsMarkets(expected), { fresh, family: Boolean(expected.images) });
   await saveImportTracking(tracking.id, tracking.version, { cmsCheckJson: JSON.stringify(buildCmsCheck(expected, snapshot, actorEmail)) });
   return getImportBuildItem(tracking.id);
 }

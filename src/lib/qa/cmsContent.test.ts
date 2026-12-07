@@ -1,12 +1,38 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { clearCmsCache, getCmsSnapshot, readProduct } from "./cmsContent.server";
+import { clearCmsCache, getCmsSnapshot, readContent, readFamily, readFamilyIds } from "./cmsContent.server";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; clearCmsCache(); });
 
-const product = { productTitle: "Save $2.50", isHidden: true, packSavings: 2.5, productFamilyIds: [4365], stamps: [], facets: [] };
-const family = { cultures: [{ culture: "en-US", name: "Save $2.50", description: "", images: [{ type: "ProductHeroImage" }] }], skus: [{ sku: "78975", imagePath: "a.png" }] };
+const text = (value: string, culture: string) => ({ text: value, culture });
+// The shape of /v1/products/<sku>/content for SKU 60291, trimmed.
+const contentJson = {
+  associatedCountries: ["UnitedStates", "Canada", "Guatemala"],
+  productNames: [text("Coco & Lala Gut Health Soft Chews", "en-CA"), text("Coco & Lala Gut Health Soft Chews", "en-US")],
+  optionNames: [text("Coco & Lala Gut Health Soft Chews", "en-US")],
+  analyticsTrackingNames: [text("Coco & Lala Gut Health Soft Chews", "en-US")],
+  shortDescriptions: [text("Daily gut support", "en-US"), text("Soporte diario", "es-US"), text("Ignored", "xx-XX")],
+  tipsNTricks: [text("SEIBLT", "en-US")],
+  unitOfMeasures: [text("Soft Chews", "en-US")],
+  packSavings: [{ number: 2.5, culture: "en-US" }, { number: 4.5, culture: "en-CA" }],
+  percentSavings: [],
+  selectedStamps: [{ country: "UnitedStates", stamps: [{ id: 14, name: "NEW! " }] }, { country: "Canada", stamps: [{ id: 14, name: "NEW! " }] }, { country: "Guatemala", stamps: [{ name: "Other" }] }],
+  selectedFacets: [{ country: "UnitedStates", facets: [{ id: 347, name: "Product Store Master-Category", cultures: [text("Category", "en-US"), text("Categoría", "es-US")], refiners: [{ id: 1225, name: "Beauty", cultures: [text("Belleza", "es-US"), text("Beauty", "en-US")] }, { id: 1, name: "Family Price Range-Over 20", cultures: [text("Over $20", "en-US")] }] }] }],
+  mediaItemsCulture: [{ culture: "en-US", mediaItems: [
+    { id: 1, type: "ProductHeroImage", sortOrder: 2, name: "global/products/60291h-01-enus.png", altTag: "x" },
+    { id: 2, type: "ProductNutritionalFactsImage", sortOrder: 5, name: "global/products/60291_enus.gif", altTag: "x" },
+    { id: 3, type: "ProductGlamourImage", sortOrder: 1, name: "" },
+  ] }],
+  associatedFamilyIds: [],
+  legacyProductInformation: { productImportTransitions: [
+    { countryName: "UnitedStates", isHidden: true, forceProductDetailPageFlag: true, isCoupon: false },
+    { countryName: "Canada", isHidden: true, forceProductDetailPageFlag: false, isCoupon: false },
+    { countryName: "Guatemala", isHidden: false },
+  ] },
+};
+const productJson = { productFamilyIds: [4365], productTitle: "x" };
+const familyJson = { cultures: [{ culture: "en-US", name: "Fam", description: "", images: [{ type: "ProductHeroImage", name: "global/products/60291h-01-enus.png" }] }, { culture: "en-CA", images: null }], skus: [{ sku: "60291", imagePath: "global/products/60291h-02-enus.jpg" }, { sku: "1", imagePath: "" }] };
 
 /** A product service that records every request, answers the given paths, and 204s the rest. */
 function fakeService(answers: Record<string, unknown | Error>) {
@@ -21,66 +47,81 @@ function fakeService(answers: Record<string, unknown | Error>) {
   }) as typeof fetch;
   return calls;
 }
+const normal = { "/products/60291/content": contentJson, "/Products/60291?culture=en-US": productJson, "/ProductFamilies/4365?country=UnitedStates": familyJson };
 
-test("a SKU is read once per market and once for its family, then answered from the cache", async () => {
-  const calls = fakeService({ "/Products/78975?culture=en-US": product, "/Products/78975?culture=en-CA": product, "/ProductFamilies/4365?country=UnitedStates": family });
-  const snapshot = await getCmsSnapshot("78975", ["enUS", "esUS", "enCA", "frCA"]);
-  assert.equal(calls.length, 3, "US and Canada products, and one family; the Spanish and French rows share them");
-  assert.ok(calls.every((c) => c.includes("activeProductsOnly=false") || c.includes("ProductFamilies")));
-  assert.deepEqual([snapshot.products.enUS?.packSavings, snapshot.family?.heroImage, snapshot.family?.skuImages], [2.5, true, { "78975": "a.png" }]);
+test("the content endpoint's answer is read into what the check uses: per language, per market, per kind of picture", () => {
+  const c = readContent(contentJson);
+  assert.deepEqual([c.names.enUS, c.names.enCA, c.optionNames.enUS, c.analytics.enUS], ["Coco & Lala Gut Health Soft Chews", "Coco & Lala Gut Health Soft Chews", "Coco & Lala Gut Health Soft Chews", "Coco & Lala Gut Health Soft Chews"]);
+  assert.deepEqual([c.short.enUS, c.short.esUS, Object.keys(c.short).length], ["Daily gut support", "Soporte diario", 2], "an unknown language is left out");
+  assert.deepEqual([c.tips.enUS, c.unitTitles.enUS, c.packSavings, c.percentSavings], ["SEIBLT", "Soft Chews", { enUS: 2.5, enCA: 4.5 }, {}]);
+  assert.deepEqual(c.flags, { enUS: { hidden: true, force: true, isCoupon: false }, enCA: { hidden: true, force: false, isCoupon: false } }, "other countries are left out");
+  assert.deepEqual(c.stamps, { enUS: ["NEW! "], enCA: ["NEW! "] });
+  assert.deepEqual(c.facets.enUS, [{ name: "Category", refiners: ["Beauty", "Family Price Range-Over 20", "Over $20"] }], "the facet is named in English; a refiner by its CMS name and its English text");
+  assert.deepEqual(c.media.enUS, [{ type: "ProductHeroImage", path: "global/products/60291h-01-enus.png", sortOrder: 2 }, { type: "ProductNutritionalFactsImage", path: "global/products/60291_enus.gif", sortOrder: 5 }], "a picture with no file name is left out");
+  // An empty shell: nothing written yet.
+  const shell = readContent({ associatedCountries: [], productNames: [], mediaItemsCulture: [] });
+  assert.deepEqual([shell.names, shell.flags, shell.media], [{}, {}, {}]);
+  const f = readFamily(familyJson);
+  assert.deepEqual([f.heroImage, f.images, f.skuImages], [true, [{ type: "ProductHeroImage", path: "global/products/60291h-01-enus.png" }], { "60291": "global/products/60291h-02-enus.jpg" }]);
+  assert.equal(readFamily({ cultures: [{ culture: "en-US", images: null }] }).heroImage, false);
+  assert.deepEqual([readFamilyIds(productJson), readFamilyIds({})], [[4365], []]);
+});
 
-  await getCmsSnapshot("78975", ["enUS", "enCA"]);
+test("a SKU is read with one content call, plus the family id and the family when the family is wanted, then answered from the cache", async () => {
+  const calls = fakeService(normal);
+  const snapshot = await getCmsSnapshot("60291", ["enUS", "esUS", "enCA", "frCA"]);
+  assert.equal(calls.length, 3, "the content (every country and language at once), the product's family id, and the family");
+  assert.ok(calls[0].startsWith("/v1/products/60291/content") || calls[1].startsWith("/v1/products/60291/content"));
+  assert.deepEqual([snapshot.content?.names.enUS, snapshot.family?.heroImage, snapshot.errors], ["Coco & Lala Gut Health Soft Chews", true, {}]);
+
+  await getCmsSnapshot("60291", ["enUS", "enCA"]);
   assert.equal(calls.length, 3, "a second look inside the cache window makes no calls");
-  await getCmsSnapshot("78975", ["enUS", "enCA"], { fresh: true });
+  await getCmsSnapshot("60291", ["enUS", "enCA"], { fresh: true });
   assert.equal(calls.length, 6, "asking for a fresh read goes back to the service");
 });
 
+test("a hidden promo SKU needs only the content call", async () => {
+  const calls = fakeService(normal);
+  const snapshot = await getCmsSnapshot("60291", ["enUS"], { family: false });
+  assert.equal(calls.length, 1);
+  assert.deepEqual([snapshot.content !== null, snapshot.family], [true, null]);
+});
+
 test("callers that ask at the same moment share one request", async () => {
-  const calls = fakeService({ "/Products/78975?culture=en-US": product, "/ProductFamilies/4365": family });
-  await Promise.all([getCmsSnapshot("78975", ["enUS"]), getCmsSnapshot("78975", ["enUS"]), getCmsSnapshot("78975", ["enUS"])]);
-  assert.equal(calls.length, 2);
+  const calls = fakeService(normal);
+  await Promise.all([getCmsSnapshot("60291", ["enUS"], { family: false }), getCmsSnapshot("60291", ["enUS"], { family: false }), getCmsSnapshot("60291", ["enUS"], { family: false })]);
+  assert.equal(calls.length, 1);
 });
 
-test("a SKU the CMS does not have is null, and a failed read is recorded and tried again next time", async () => {
-  fakeService({ "/Products/1?culture=en-US": product });
+test("a SKU the CMS does not have has no content, and a failed read is recorded and tried again next time", async () => {
+  fakeService({});
   const none = await getCmsSnapshot("2", ["enUS"]);
-  assert.deepEqual([none.products.enUS, none.family, none.errors], [null, null, {}]);
+  assert.deepEqual([none.content, none.family, none.errors], [null, null, {}]);
 
-  fakeService({ "/Products/3?culture=en-US": new Error("down") });
-  const failed = await getCmsSnapshot("3", ["enUS"]);
-  assert.match(failed.errors["product.enUS"], /503/);
-  assert.equal(failed.products.enUS, undefined, "not called missing when it could not be read");
-  const again = fakeService({ "/Products/3?culture=en-US": product, "/ProductFamilies/4365": family });
-  assert.equal((await getCmsSnapshot("3", ["enUS"])).products.enUS?.packSavings, 2.5);
-  assert.equal(again.length, 2, "the failure was not cached");
+  fakeService({ "/products/3/content": new Error("down") });
+  const failed = await getCmsSnapshot("3", ["enUS"], { family: false });
+  assert.match(failed.errors.content, /503/);
+  assert.equal(failed.content, null);
+  const again = fakeService({ "/products/3/content": contentJson });
+  assert.equal((await getCmsSnapshot("3", ["enUS"], { family: false })).content?.packSavings.enUS, 2.5);
+  assert.equal(again.length, 1, "the failure was not cached");
 });
 
-test("a family that cannot be read does not lose the product records", async () => {
-  fakeService({ "/Products/78975?culture=en-US": product, "/ProductFamilies/4365": new Error("down") });
-  const snapshot = await getCmsSnapshot("78975", ["enUS"]);
-  assert.equal(snapshot.products.enUS?.isHidden, true);
+test("a family that cannot be read does not lose the SKU's content", async () => {
+  fakeService({ "/ProductFamilies/4365": new Error("down"), ...normal });
+  const snapshot = await getCmsSnapshot("60291", ["enUS"]);
+  assert.equal(snapshot.content?.flags.enUS?.hidden, true);
   assert.match(snapshot.errors.family, /503/);
   assert.equal(snapshot.family, null);
 });
 
-test("Mexico is read in Mexico's own market", async () => {
-  const calls = fakeService({ "/Products/9?culture=es-MX": { ...product, productFamilyIds: [7] }, "/ProductFamilies/7?country=Mexico": family });
-  const snapshot = await getCmsSnapshot("9", ["esMX"]);
-  assert.deepEqual(calls.map((c) => c.split("?")[0]), ["/v1/Products/9", "/v1/ProductFamilies/7"]);
-  assert.ok(calls[1].endsWith("country=Mexico"));
-  assert.equal(snapshot.products.esMX?.isHidden, true);
-  assert.deepEqual((await getCmsSnapshot("9", ["enGB", "plPL"])).products, {}, "markets the service does not cover are not asked about");
-});
-
-test("a SKU's own image kinds come from the product record, with no separate call", async () => {
-  const media = { ProductHeroImage_Other: [{ mediaPath: "a.png" }], ProductHeroImage_SmallClear: [{ mediaPath: "b.png" }], ProductLabelImage_Other: [{ mediaPath: "c.png" }] };
-  const calls = fakeService({ "/Products/78940?culture=en-US": { ...product, mediaInfo: media }, "/ProductFamilies/4365": family });
-  const snapshot = await getCmsSnapshot("78940", ["enUS"]);
-  assert.deepEqual(snapshot.products.enUS?.imageTypes, ["ProductHeroImage", "ProductLabelImage"]);
-  assert.equal(calls.some((c) => c.includes("/Images")), false);
-  assert.deepEqual(readProduct({ ...product, mediaInfo: media }).media, [{ type: "ProductHeroImage", size: "Other", path: "a.png" }, { type: "ProductHeroImage", size: "SmallClear", path: "b.png" }, { type: "ProductLabelImage", size: "Other", path: "c.png" }]);
-  assert.deepEqual(readProduct({ ...product, mediaInfo: {} }).imageTypes, [], "a SKU with no images of its own");
-  assert.deepEqual(readProduct(product).imageTypes, [], "no media at all");
+test("Mexico's family is read in Mexico, and markets the service does not cover are not asked about", async () => {
+  const calls = fakeService({ "/products/9/content": contentJson, "/Products/9?culture=es-MX": { productFamilyIds: [7] }, "/ProductFamilies/7?country=Mexico": familyJson });
+  await getCmsSnapshot("9", ["esMX"]);
+  assert.ok(calls.some((c) => c.endsWith("country=Mexico")));
+  const quiet = fakeService({});
+  const snapshot = await getCmsSnapshot("9", ["enGB", "plPL"]);
+  assert.deepEqual([quiet.length, snapshot.content], [0, null]);
 });
 
 test("reads go to the content service, and a read that fails once is tried again", async () => {
@@ -89,12 +130,12 @@ test("reads go to the content service, and a read that fails once is tried again
   globalThis.fetch = (async (input: string | URL | Request) => {
     urls.push(String(input));
     if (++attempts === 1) throw new Error("socket hang up");
-    return new Response(JSON.stringify(product), { status: 200 });
+    return new Response(JSON.stringify(contentJson), { status: 200 });
   }) as typeof fetch;
-  const snapshot = await getCmsSnapshot("77", ["enUS"]);
-  assert.equal(snapshot.products.enUS?.isHidden, true, "the second try answered");
-  assert.ok(urls.every((u) => u.startsWith("https://wcfcntus.melaleuca.net/US/Web/DataServices/ProductService.API/v1/")), urls.join("\n"));
+  const snapshot = await getCmsSnapshot("77", ["enUS"], { family: false });
+  assert.equal(snapshot.content?.flags.enUS?.hidden, true, "the second try answered");
+  assert.ok(urls.every((u) => u.startsWith("https://wcfcntus.melaleuca.net/US/Web/DataServices/ProductService.API/v1/products/77/content")), urls.join("\n"));
   // Two failures in a row are recorded, not thrown.
   globalThis.fetch = (async () => { throw new Error("down"); }) as typeof fetch;
-  assert.match((await getCmsSnapshot("78", ["enUS"])).errors["product.enUS"], /down/);
+  assert.match((await getCmsSnapshot("78", ["enUS"], { family: false })).errors.content, /down/);
 });

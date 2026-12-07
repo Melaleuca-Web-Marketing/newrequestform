@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import type { SkuRequest } from "@/lib/import/skuModel";
-import { richTextToPlainText } from "@/lib/richText";
-import { cmsStatus, previewImages, verifyCms, type CmsCheck, type CmsExpectation, type CmsSnapshot } from "./cmsCheck";
+import { cmsStatus, marketCultureOf, previewImages, verifyCms, type CmsCheck, type CmsExpectation, type CmsSnapshot } from "./cmsCheck";
 import { COUPON_SAVINGS_CULTURE, savingsCultures } from "./stepFingerprints";
 
 /** The cultures the CMS check can read: the markets the product service covers (US, Canada, Mexico). */
 const COVERED = ["enUS", "esUS", "enCA", "frCA", "esMX"];
 const MARKET_FROM: Record<string, string> = { US: "enUS", CA: "enCA", MX: "esMX" };
+const marketsOf = (cultures: string[]) => [...new Set(cultures.map(marketCultureOf))];
 
 /**
  * What an imported request says the CMS should hold, or null when there is nothing to check: a cancelled request, a request only in
@@ -26,7 +26,8 @@ export function importCmsExpectation(row: { entityType: string; parsedJson: stri
     if (!Object.keys(copy).length) return null;
     const savings: CmsExpectation["savings"] = {};
     if (coupon) for (const market of ["US", "CA", "MX"] as const) if (request.markets.includes(market)) savings[`savings.${COUPON_SAVINGS_CULTURE[market]}`] = { from: MARKET_FROM[market], amount: request.savings[market] ?? null };
-    return { sku: request.sku, kind: coupon ? "coupon" : "incremental", copy, savings, hidden: true };
+    const code = request.coupon?.code.trim();
+    return { sku: request.sku, kind: coupon ? "coupon" : "incremental", markets: marketsOf(Object.keys(copy)), copy, savings, hidden: true, ...(coupon && code ? { couponCode: code } : {}) };
   }
 
   const request = parsed as SkuRequest;
@@ -40,15 +41,12 @@ export function importCmsExpectation(row: { entityType: string; parsedJson: stri
     if (!MARKET_FROM[s.market]) continue;
     for (const culture of savingsCultures(request, s.market)) savings[`savings.${culture}`] = { from: MARKET_FROM[s.market], amount: s.amount };
   }
-  const longVariant = request.variants.find((v) => v.cultures.includes("enUS")) ?? request.variants.find((v) => v.cultures.includes("enCA"));
-  const longText = longVariant ? richTextToPlainText(longVariant.longDescriptionHtml) : "";
-  const longCulture = longVariant?.cultures.includes("enUS") ? "enUS" : "enCA";
   return {
     sku: request.sku,
     kind: "sku",
+    markets: marketsOf(Object.keys(copy)),
     copy,
     savings,
-    ...(longText.trim() ? { longDescription: { culture: longCulture, text: longText } } : {}),
     ...(request.stamps.length ? { stamps: request.stamps } : {}),
     ...(request.facets.length ? { facets: request.facets.map((f) => ({ name: f.name, values: f.values })) } : {}),
     images: true,
@@ -56,11 +54,8 @@ export function importCmsExpectation(row: { entityType: string; parsedJson: stri
   };
 }
 
-/** The cultures to read the CMS in for an expectation: the market of each language the request has copy for, savings included. */
-export const cmsMarkets = (expected: CmsExpectation): string[] => [...new Set([
-  ...Object.keys(expected.copy).map((c) => (c === "esUS" ? "enUS" : c === "frCA" ? "enCA" : c)),
-  ...Object.values(expected.savings).map((s) => s.from),
-])];
+/** The markets to read the CMS for an expectation. */
+export const cmsMarkets = (expected: CmsExpectation): string[] => expected.markets;
 
 /** A saved result is out of date once the request changes what it expects of the CMS. */
 export const cmsExpectationFingerprint = (expected: CmsExpectation) => createHash("sha1").update(JSON.stringify(expected)).digest("hex").slice(0, 16);

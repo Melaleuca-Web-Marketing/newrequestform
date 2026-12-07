@@ -9,7 +9,7 @@ import { couponFile, couponMxFile, type CouponBlock } from "../import/testCoupon
 import { incrementalFile } from "../import/testIncrementalWorkbook";
 import { euIncrementalDocx, skuTableDocx } from "../import/testDocx";
 import { cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
-import type { CmsProduct, CmsSnapshot } from "./cmsCheck";
+import type { CmsContent, CmsSnapshot } from "./cmsCheck";
 
 /** The row an import would store for a file, as the CMS check sees it. */
 async function rowFor(data: Buffer, fileName: string) {
@@ -17,21 +17,22 @@ async function rowFor(data: Buffer, fileName: string) {
   if (!result.ok) throw new Error(result.error);
   return { entityType: result.profile.entityType, parsedJson: JSON.stringify(result.entities[0].data) };
 }
-const product = (over: Partial<CmsProduct> = {}): CmsProduct => ({ title: "", description: "", longDescription: "", isHidden: true, packSavings: null, percentSavings: null, stamps: [], facets: [], familyIds: [1], imageTypes: [], media: [], ...over });
 
 test("what the CMS is expected to hold for each kind of imported request, and what is left alone", async () => {
-  // A coupon: hidden, a title per language, Pack Savings per market.
+  // A coupon: hidden, a title per language, Pack Savings per market, and the code.
   const coupon = importCmsExpectation(await rowFor(await couponFile([{ sku: 100, code: "ABCDEF" }]), "January Coupon Programming.xlsx"))!;
   assert.deepEqual([coupon.kind, coupon.hidden, Object.keys(coupon.copy), coupon.copy.enCA.title], ["coupon", true, ["enUS", "esUS", "enCA", "frCA"], "Save $4.25 on Item 100"]);
   assert.deepEqual(coupon.savings, { "savings.enUS": { from: "enUS", amount: 3.25 }, "savings.enCA": { from: "enCA", amount: 4.25 } });
-  assert.deepEqual(cmsMarkets(coupon), ["enUS", "enCA"], "Spanish and French are read from the US and Canadian products");
-  // An Incremental has no savings step: the amount is part of its title.
+  assert.deepEqual([coupon.markets, coupon.couponCode], [["enUS", "enCA"], "ABCDEF"]);
+  assert.deepEqual(cmsMarkets(coupon), ["enUS", "enCA"], "Spanish and French belong to the US and Canadian markets");
+  // An Incremental has no savings step (the amount is part of its title) and no code.
   const incremental = importCmsExpectation(await rowFor(await incrementalFile([{ sku: "100" }]), "NA Dec 2026 INC Programming Request.xlsx"))!;
-  assert.deepEqual([incremental.kind, incremental.hidden, incremental.savings], ["incremental", true, {}]);
-  // A full SKU: copy with descriptions, savings, and images.
+  assert.deepEqual([incremental.kind, incremental.hidden, incremental.savings, incremental.couponCode], ["incremental", true, {}, undefined]);
+  // A full SKU: copy with descriptions, savings, and images. The long description is not checked (the CMS copy is only a backup).
   const sku = importCmsExpectation(await rowFor(await skuTableDocx({ markets: ["United States", "Canada"], rows: { sku: "700" } }), "700.docx"))!;
-  assert.deepEqual([sku.kind, sku.images, Object.keys(sku.copy).sort()], ["sku", true, ["enCA", "enUS"]]);
+  assert.deepEqual([sku.kind, sku.images, Object.keys(sku.copy).sort(), sku.markets], ["sku", true, ["enCA", "enUS"], ["enUS", "enCA"]]);
   assert.ok(sku.copy.enUS.description !== undefined);
+  assert.equal("longDescription" in sku, false);
   // Mexico is its own market.
   const mx = importCmsExpectation(await rowFor(await couponMxFile([{ sku: 100, code: "ABC123" }]), "MX 01_2027 Coupon Request Form - DRAFT.xlsx"))!;
   assert.deepEqual([Object.keys(mx.copy), cmsMarkets(mx)], [["esMX"], ["esMX"]]);
@@ -45,7 +46,8 @@ test("what the CMS is expected to hold for each kind of imported request, and wh
   // A saved result is out of date when the request changes what it expects, and not when it changes something the CMS is not checked for.
   const f = async (blocks: CouponBlock[]) => cmsExpectationFingerprint(importCmsExpectation(await rowFor(await couponFile(blocks), "Coupons.xlsx"))!);
   const base = await f([{ sku: 100, code: "ABCDEF" }]);
-  assert.equal(base, await f([{ sku: 100, code: "GHIJKL", max: 5, start: new Date(Date.UTC(2027, 0, 9)) }]), "code, dates and redemption limit are not read from the CMS");
+  assert.equal(base, await f([{ sku: 100, code: "ABCDEF", max: 5, start: new Date(Date.UTC(2027, 0, 9)) }]), "dates and redemption limit are not read from the CMS");
+  assert.notEqual(base, await f([{ sku: 100, code: "GHIJKL" }]), "the code is: it goes in Tips & Tricks");
   assert.notEqual(base, await f([{ sku: 100, code: "ABCDEF", titles: ["Save $3.25 on Other", "Ahorre", "Save $4.25 on Other", "Économisez"] }]));
   assert.notEqual(base, await f([{ sku: 100, code: "ABCDEF", savings: [5, 5, 6, "6 $"] }]));
 });
@@ -67,28 +69,26 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
   const coupons = async (blocks: CouponBlock[]) => accept(await stage(await couponFile(blocks), "January Coupon Programming.xlsx"));
   const current = async (sku: string) => (await getImportBuildItems()).find((i) => i.sku === sku)!;
 
-  // A CMS that holds exactly what the default coupon asks for (the titles and savings the test workbook gives SKU 100).
-  const built = (over: Partial<CmsSnapshot> = {}): CmsSnapshot => ({
-    sku: "100",
-    products: { enUS: product({ packSavings: 3.25 }), enCA: product({ packSavings: 4.25 }) },
-    family: { cultures: {
-      enUS: { title: "Save $3.25 on Item 100", description: "" }, esUS: { title: "Ahorre $3.25 en 100", description: "" },
-      enCA: { title: "Save $4.25 on Item 100", description: "" }, frCA: { title: "Économisez 4,25 $ sur 100", description: "" },
-    }, skuImages: {}, heroImage: false, images: [] },
-    errors: {}, ...over,
+  // A CMS that holds exactly what the default coupon asks for (the titles, savings and code the test workbook gives SKU 100).
+  const titles = { enUS: "Save $3.25 on Item 100", esUS: "Ahorre $3.25 en 100", enCA: "Save $4.25 on Item 100", frCA: "Économisez 4,25 $ sur 100" };
+  const content = (over: Partial<CmsContent> = {}): CmsContent => ({
+    names: titles, optionNames: titles, analytics: {}, short: {}, tips: { enUS: "ABCDEF", esUS: "ABCDEF", enCA: "ABCDEF", frCA: "ABCDEF" }, unitTitles: {},
+    packSavings: { enUS: 3.25, esUS: 3.25, enCA: 4.25, frCA: 4.25 }, percentSavings: {},
+    flags: { enUS: { hidden: true, force: false, isCoupon: false }, enCA: { hidden: true, force: false, isCoupon: false } }, stamps: {}, facets: {}, media: {}, ...over,
   });
-  const asked: { sku: string; markets: string[]; fresh?: boolean }[] = [];
-  const reading = (snapshot: CmsSnapshot) => async (sku: string, markets: string[], o: { fresh?: boolean }) => { asked.push({ sku, markets, fresh: o.fresh }); return snapshot; };
+  const built = (over: Partial<CmsContent> = {}): CmsSnapshot => ({ sku: "100", content: content(over), family: null, errors: {} });
+  const asked: { sku: string; markets: string[]; fresh?: boolean; family?: boolean }[] = [];
+  const reading = (snapshot: CmsSnapshot) => async (sku: string, markets: string[], o: { fresh?: boolean; family?: boolean }) => { asked.push({ sku, markets, fresh: o.fresh, family: o.family }); return snapshot; };
 
   try {
     await coupons([{ sku: 100, code: "ABCDEF" }]);
     let item = await current("100");
     assert.deepEqual([item.cmsCheck, item.cmsCheckStale], [null, false], "nothing is checked until someone asks");
 
-    // A match is saved on the row, and survives a reload.
+    // A match is saved on the row, and survives a reload. A hidden promo SKU needs no family.
     item = (await runImportCmsCheck(item.id, item.tracking.version, "tester@example.com", { read: reading(built()) }))!;
     assert.deepEqual([item.cmsCheck?.status, item.cmsCheck?.actorEmail, item.cmsCheckStale, item.tracking.version], ["MATCH", "tester@example.com", false, 1]);
-    assert.deepEqual(asked[0], { sku: "100", markets: ["enUS", "enCA"], fresh: false });
+    assert.deepEqual(asked[0], { sku: "100", markets: ["enUS", "enCA"], fresh: false, family: false });
     assert.equal((await current("100")).cmsCheck?.status, "MATCH");
     assert.equal((await prisma.importTracking.findUniqueOrThrow({ where: { id: item.id } })).cmsCheckJson.includes('"MATCH"'), true);
 
@@ -98,27 +98,30 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     assert.equal(asked.length, before);
 
     // A fresh read is passed through; differences are kept per step and the other steps are still checked.
-    const wrong = built();
-    wrong.products.enCA = product({ packSavings: 3.25, isHidden: false });
-    item = (await runImportCmsCheck(item.id, item.tracking.version, "tester@example.com", { fresh: true, read: reading(wrong) }))!;
+    item = (await runImportCmsCheck(item.id, item.tracking.version, "tester@example.com", {
+      fresh: true, read: reading(built({ packSavings: { enUS: 3.25, esUS: 3.25, enCA: 3.25, frCA: 3.25 }, flags: { enUS: { hidden: true, force: false, isCoupon: false }, enCA: { hidden: false, force: false, isCoupon: false } } })),
+    }))!;
     assert.equal(asked.at(-1)!.fresh, true);
     assert.equal(item.cmsCheck?.status, "MISMATCH");
-    assert.deepEqual([item.cmsCheck?.steps["savings.enCA"].outcome, item.cmsCheck?.steps.hidden.outcome, item.cmsCheck?.steps["copy.enUS"].outcome], ["mismatch", "mismatch", "match"]);
+    assert.deepEqual([item.cmsCheck?.steps["savings.enCA"].outcome, item.cmsCheck?.steps.hidden.outcome, item.cmsCheck?.steps["copy.enUS"].outcome, item.cmsCheck?.steps.couponCode.outcome], ["mismatch", "mismatch", "match", "match"]);
     assert.equal(item.cmsCheck?.steps["savings.enUS"].outcome, "match");
 
     // A CMS difference warns but never decides whether the row is done: that stays with the checklist and the SKU API.
     const { isBuildComplete } = await import("./types");
     assert.equal(isBuildComplete(item), false, "no steps are initialled yet, whatever the CMS says");
 
-    // Changing a title makes the saved result stale; running it again makes it current. Changing only the code does not.
-    await coupons([{ sku: 100, code: "ABCDEF", titles: ["Save $3.25 on Renamed", "Ahorre $3.25 en 100", "Save $4.25 on Item 100", "Économisez 4,25 $ sur 100"] }]);
+    // Changing a title makes the saved result stale; running it again makes it current. So does changing the code; the redemption limit does not.
+    const renamed = ["Save $3.25 on Renamed", "Ahorre $3.25 en 100", "Save $4.25 on Item 100", "Économisez 4,25 $ sur 100"];
+    await coupons([{ sku: 100, code: "ABCDEF", titles: renamed }]);
     item = await current("100");
     assert.deepEqual([item.cmsCheck?.status, item.cmsCheckStale], ["MISMATCH", true], "the old answer is kept but marked out of date");
     item = (await runImportCmsCheck(item.id, item.tracking.version, "tester@example.com", { read: reading(built()) }))!;
     assert.equal(item.cmsCheckStale, false);
     assert.equal(item.cmsCheck?.steps["copy.enUS"].outcome, "mismatch", "the CMS still has the old title");
-    await coupons([{ sku: 100, code: "GHIJKL", titles: ["Save $3.25 on Renamed", "Ahorre $3.25 en 100", "Save $4.25 on Item 100", "Économisez 4,25 $ sur 100"] }]);
-    assert.equal((await current("100")).cmsCheckStale, false);
+    await coupons([{ sku: 100, code: "ABCDEF", max: 5, titles: renamed }]);
+    assert.equal((await current("100")).cmsCheckStale, false, "the redemption limit is not read from the CMS");
+    await coupons([{ sku: 100, code: "GHIJKL", titles: renamed }]);
+    assert.equal((await current("100")).cmsCheckStale, true, "a new code has to be in Tips & Tricks");
 
     // Nothing to compare for a cancelled coupon or a request in markets the service does not cover.
     await coupons([{ sku: 200, code: "CANCEL", struck: true }]);

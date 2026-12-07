@@ -1,44 +1,66 @@
 import { z } from "zod";
 
 /**
- * Checking the built content in the CMS against the request. The CMS is read through the product service (see cmsContent.server.ts) into a
- * CmsSnapshot; what the request says should be there is a CmsExpectation; verifyCms compares the two, step by step, using the build
- * checklist's own step keys so the result can sit next to the author's initials.
+ * Checking the built content in the CMS against the request. The CMS is read through the product service's content endpoint
+ * (/v1/products/<sku>/content, the same call the CMS pages make) into a CmsSnapshot; what the request says should be there is a
+ * CmsExpectation; verifyCms compares the two, step by step, using the build checklist's own step keys so the result can sit next to
+ * the author's initials. Dates and availability are not read here: the SKU API precheck covers them.
  */
 
-export interface CmsProduct {
-  title: string;
-  description: string;
-  longDescription: string;
-  isHidden: boolean;
-  packSavings: number | null;
-  percentSavings: number | null;
-  /** Stamp names as the CMS shows them in this product's language. */
-  stamps: string[];
-  facets: { name: string; refiner: string }[];
-  familyIds: number[];
-  /** The kinds of image the SKU itself has (ProductHeroImage, ProductLabelImage, ...); empty when it has none. */
-  imageTypes: string[];
-  /** Every image on the SKU: its kind (ProductHeroImage, ...), size (Other, MediumClear, ...) and path. */
-  media: { type: string; size: string; path: string }[];
+/** A market is keyed by its main language: enUS (United States), enCA (Canada), esMX (Mexico). */
+export type CmsMarket = "enUS" | "enCA" | "esMX";
+/** One value per language (enUS, esUS, enCA, frCA, esMX). */
+export type CmsByCulture<T> = Partial<Record<string, T>>;
+
+export interface CmsMarketFlags {
+  hidden: boolean;
+  /** The Force Product Detail Page Flag: lets a hidden SKU still generate its detail page item after a push. */
+  force: boolean;
+  isCoupon: boolean;
+}
+export interface CmsMediaItem {
+  /** ProductHeroImage, ProductGlamourImage, ProductNutritionalFactsImage, ... */
+  type: string;
+  path: string;
+  sortOrder: number;
+}
+export interface CmsFacet {
+  /** The facet's name without the "Product Store Master-" prefix, e.g. "Category". */
+  name: string;
+  refiners: string[];
+}
+/** What the CMS holds for a SKU, as the content endpoint returns it. */
+export interface CmsContent {
+  names: CmsByCulture<string>;
+  optionNames: CmsByCulture<string>;
+  analytics: CmsByCulture<string>;
+  short: CmsByCulture<string>;
+  tips: CmsByCulture<string>;
+  unitTitles: CmsByCulture<string>;
+  packSavings: CmsByCulture<number>;
+  percentSavings: CmsByCulture<number>;
+  /** Per market; a market missing here has no record at all. */
+  flags: Partial<Record<CmsMarket, CmsMarketFlags>>;
+  stamps: Partial<Record<CmsMarket, string[]>>;
+  facets: Partial<Record<CmsMarket, CmsFacet[]>>;
+  /** The SKU's own pictures per language. */
+  media: CmsByCulture<CmsMediaItem[]>;
 }
 export interface CmsFamily {
-  /** Title and description per culture (enUS, esUS, enCA, frCA, esMX), as the CMS family holds them. */
-  cultures: Record<string, { title: string; description: string }>;
-  /** The image path attached to each SKU in the family. */
-  skuImages: Record<string, string>;
-  /** The family carries a hero image. */
+  /** The family has a hero image. */
   heroImage: boolean;
   /** The family's images, with their kind (ProductHeroImage, ...). */
   images: { type: string; path: string }[];
+  /** The image path attached to each SKU in the family. */
+  skuImages: Record<string, string>;
 }
 export interface CmsSnapshot {
   sku: string;
-  /** The product record per market, keyed by the culture it was read in (enUS, enCA, esMX); null when the CMS has no such SKU there. */
-  products: Record<string, CmsProduct | null>;
-  /** The product's family; null when it has none, or the CMS has no such SKU. */
+  /** The SKU's content; null when the CMS has no such SKU. */
+  content: CmsContent | null;
+  /** The family the SKU belongs to; null when it has none (or the SKU does not exist). */
   family: CmsFamily | null;
-  /** What could not be read, keyed "product.enUS" / "family": a step that depends on it is not checked, rather than called a mismatch. */
+  /** What could not be read, keyed "content" / "family": a step that depends on it is not checked, rather than called a mismatch. */
   errors: Record<string, string>;
 }
 
@@ -46,19 +68,21 @@ export interface CmsSnapshot {
 export interface CmsExpectation {
   sku: string;
   kind: "sku" | "incremental" | "coupon";
+  /** The markets the request covers (enUS, enCA, esMX): each has its own country page in the CMS. */
+  markets: string[];
   /** Per culture: the title, and the short description where the request has one. */
   copy: Record<string, { title: string; description?: string }>;
-  /** The long description (plain text), read from this culture's product. */
-  longDescription?: { culture: string; text: string };
-  /** Per savings step key: the market culture to read it from and the amount the request gives. */
+  /** Per savings step key: the language to read it from and the amount the request gives. */
   savings: Record<string, { from: string; amount: number | null }>;
   stamps?: string[];
   facets?: { name: string; values: string[] }[];
-  /** The SKU must be hidden in the CMS (Incrementals and Coupons). */
+  /** The SKU must be hidden in each market (Incrementals and Coupons). */
   hidden?: boolean;
+  /** The coupon code, which goes in Tips & Tricks in every language (Coupons). */
+  couponCode?: string;
   /** The SKU needs a hero image and its family one (full SKUs). */
   images?: boolean;
-  /** The request describes a label to feature, so the SKU needs a label image. */
+  /** The request describes a label to feature, so the SKU needs a Nutritional Facts image. */
   label?: boolean;
 }
 
@@ -80,10 +104,11 @@ export function readCmsCheck(json?: string | null): CmsCheck | null {
   try { return CmsCheckSchema.parse(JSON.parse(json || "null")); } catch { return null; }
 }
 
-/** Text as people compare it: quotes, dashes, spaces and the trademark marks the CMS and a Word file often disagree on do not count. */
+/** Text as people compare it: quotes, dashes, spaces, invisible characters and the trademark marks the CMS and a Word file often disagree on do not count. */
 export function normalizeText(value: string | null | undefined): string {
   return (value ?? "")
     .normalize("NFC")
+    .replace(/[​-‍﻿⁠]/g, "")
     .replace(/[‘’‚′]/g, "'")
     .replace(/[“”„″]/g, '"')
     .replace(/[‐-―]/g, "-")
@@ -93,7 +118,7 @@ export function normalizeText(value: string | null | undefined): string {
     .trim();
 }
 
-/** A stamp's identity: the product service reports the NEW! stamp as "NEW" on a SKU and "NEW! " on a family, so case, a trailing ! and spaces do not count. */
+/** A stamp's identity: the CMS reports the NEW! stamp as "NEW! " on a family and "NEW" elsewhere, so case, a trailing ! and spaces do not count. */
 const stampKey = (name: string) => normalizeText(name).toLowerCase().replace(/!+$/, "").trim();
 const show = (value: string) => (value.length > 90 ? `${value.slice(0, 87)}…` : value);
 const sameAmount = (a: number, b: number) => Math.abs(a - b) < 0.005;
@@ -102,131 +127,127 @@ const mismatch = (message: string): CmsStepResult => ({ outcome: "mismatch", mes
 const missing = (message: string): CmsStepResult => ({ outcome: "missing", message });
 const unchecked = (message: string): CmsStepResult => ({ outcome: "unchecked", message });
 
-/** The market whose product record carries a culture's copy: Spanish US is read from the US product, French Canadian from the Canadian one. */
-export const marketCultureOf = (culture: string) => ({ enUS: "enUS", esUS: "enUS", enCA: "enCA", frCA: "enCA", esMX: "esMX" }[culture] ?? culture);
+/** The market a language belongs to: Spanish US is the US market, French Canadian the Canadian one. */
+export const marketCultureOf = (culture: string): CmsMarket => (({ enUS: "enUS", esUS: "enUS", enCA: "enCA", frCA: "enCA", esMX: "esMX" } as Record<string, CmsMarket>)[culture] ?? "enUS");
+const MARKET_NAME: Record<string, string> = { enUS: "the US", enCA: "Canada", esMX: "Mexico" };
+const SHOWN_KINDS: Record<string, string> = { ProductHeroImage: "SKU hero image", ProductGlamourImage: "SKU glamour image" };
+
+/** Where the CMS serves its images from (the paths in the content are relative to it). */
+export const cmsImageUrl = (path: string) => `${(process.env.NEXT_PUBLIC_CMS_IMAGE_BASE_URL ?? "https://cdnsc1.melaleuca.com").replace(/\/$/, "")}/${path.replace(/^\//, "")}`;
+
+/**
+ * The pictures worth showing beside a row, most useful first: the SKU's hero image, its family's hero image, then its glamour shots (the
+ * label picture is not one to browse). The first language that has pictures stands for all: Canada reuses the US images. The same path is
+ * never listed twice.
+ */
+export function previewImages(cms: CmsSnapshot): CmsImage[] {
+  const out: CmsImage[] = [];
+  const add = (label: string, path: string | undefined) => { if (path && !out.some((i) => i.path === path)) out.push({ label, path }); };
+  const items = (Object.values(cms.content?.media ?? {}).find((list) => list && list.length) ?? []).slice().sort((a, b) => a.sortOrder - b.sortOrder);
+  const labelled = (type: string) => { const list = items.filter((m) => m.type === type); list.forEach((m, i) => add(list.length > 1 ? `${SHOWN_KINDS[type]} ${i + 1}` : SHOWN_KINDS[type], m.path)); };
+  labelled("ProductHeroImage");
+  for (const image of cms.family?.images ?? []) if (/hero/i.test(image.type)) add("Family image", image.path);
+  labelled("ProductGlamourImage");
+  return out;
+}
 
 /** Compare what the request says with what the CMS holds, per build step. Steps the CMS cannot tell us about are left out. */
 export function verifyCms(expected: CmsExpectation, cms: CmsSnapshot): Record<string, CmsStepResult> {
   const steps: Record<string, CmsStepResult> = {};
-  const product = (culture: string) => cms.products[marketCultureOf(culture)];
-  const failed = (culture: string) => cms.errors[`product.${marketCultureOf(culture)}`];
-  const found = Object.entries(cms.products).filter((e): e is [string, CmsProduct] => e[1] !== null);
-  const anyError = Object.values(cms.errors)[0];
+  const content = cms.content;
   const notFound = "This SKU is not in the CMS yet.";
+  const nothing = (): CmsStepResult => (cms.errors.content ? unchecked(cms.errors.content) : missing(notFound));
 
-  if (expected.kind !== "sku") steps.incrementalSku = found.length ? match("The SKU exists in the CMS.") : anyError ? unchecked(anyError) : missing(notFound);
+  if (expected.kind !== "sku") steps.incrementalSku = content ? match("The SKU exists in the CMS.") : nothing();
 
   if (expected.hidden) {
-    if (!found.length) steps.hidden = anyError ? unchecked(anyError) : missing(notFound);
+    if (!content) steps.hidden = nothing();
     else {
-      const visible = found.filter(([, p]) => !p.isHidden).map(([culture]) => culture);
-      steps.hidden = visible.length ? mismatch(`Not hidden in the CMS (${visible.join(", ")}).`) : match("Hidden in the CMS.");
+      const flags = expected.markets.map((m) => [m, content.flags[m as CmsMarket]] as const);
+      const none = flags.filter(([, f]) => !f).map(([m]) => MARKET_NAME[m] ?? m);
+      const visible = flags.filter(([, f]) => f && !f.hidden).map(([m]) => MARKET_NAME[m] ?? m);
+      steps.hidden = visible.length ? mismatch(`Not hidden in the CMS (${visible.join(", ")}).`) : none.length ? missing(`No record for ${none.join(", ")} in the CMS yet.`) : match("Hidden in the CMS.");
     }
   }
 
   for (const [culture, want] of Object.entries(expected.copy)) {
     const key = `copy.${culture}`;
-    const fromFamily = cms.family?.cultures[culture];
-    const p = product(culture);
-    // The family holds every language at once; a product record is the fallback for the market's own language.
-    const have = fromFamily ?? (p && culture === marketCultureOf(culture) ? { title: p.title, description: p.description } : null);
-    if (!have) {
-      steps[key] = cms.errors.family ?? failed(culture) ? unchecked(cms.errors.family ?? failed(culture)) : missing(cms.family || p ? "No copy for this language in the CMS yet." : notFound);
-      continue;
-    }
+    if (!content) { steps[key] = nothing(); continue; }
+    const name = content.names[culture] ?? "";
     // A SKU record can exist in the CMS with nothing written on it yet: that is not built yet, not a difference.
-    if (!normalizeText(have.title)) { steps[key] = missing("No title in the CMS yet."); continue; }
+    if (!normalizeText(name)) { steps[key] = missing("No title in the CMS yet."); continue; }
     const problems: string[] = [];
-    if (normalizeText(have.title) !== normalizeText(want.title)) problems.push(`Title: CMS "${show(have.title)}", request "${show(want.title)}".`);
-    if (want.description !== undefined && normalizeText(have.description) !== normalizeText(want.description)) problems.push(normalizeText(have.description) ? `Short description: CMS "${show(have.description)}", request "${show(want.description)}".` : "Short description: not in the CMS yet.");
+    if (normalizeText(name) !== normalizeText(want.title)) problems.push(`Title: CMS "${show(name)}", request "${show(want.title)}".`);
+    const option = content.optionNames[culture] ?? "";
+    if (normalizeText(option) !== normalizeText(name)) problems.push(`Product Option Name "${show(option)}" should equal the Product Name.`);
+    if (want.description !== undefined) {
+      const short = content.short[culture] ?? "";
+      if (!normalizeText(short)) problems.push("Short description: not in the CMS yet.");
+      else if (normalizeText(short) !== normalizeText(want.description)) problems.push(`Short description: CMS "${show(short)}", request "${show(want.description)}".`);
+    }
     steps[key] = problems.length ? mismatch(problems.join(" ")) : match();
   }
 
-  if (expected.longDescription) {
-    const p = product(expected.longDescription.culture);
-    const key = "longDescription";
-    if (!p) steps[key] = failed(expected.longDescription.culture) ? unchecked(failed(expected.longDescription.culture)) : missing(notFound);
-    else if (!normalizeText(p.longDescription)) steps[key] = missing("The CMS has no long description yet.");
-    else steps[key] = normalizeText(p.longDescription) === normalizeText(expected.longDescription.text) ? match() : mismatch("The long description in the CMS differs from the request.");
-  }
-
   for (const [key, want] of Object.entries(expected.savings)) {
-    const p = cms.products[want.from];
     if (want.amount === null) continue;
-    if (!p) { steps[key] = cms.errors[`product.${want.from}`] ? unchecked(cms.errors[`product.${want.from}`]) : missing(notFound); continue; }
-    const have = [p.packSavings, p.percentSavings].filter((n): n is number => typeof n === "number" && n > 0);
-    steps[key] = !have.length ? missing("No savings set in the CMS yet.") : have.some((n) => sameAmount(n, want.amount!)) ? match()
-      : mismatch(`Savings: CMS ${have[0]}, request ${want.amount}.`);
+    if (!content) { steps[key] = nothing(); continue; }
+    const have = content.packSavings[want.from];
+    const percent = content.percentSavings[want.from];
+    steps[key] = typeof percent === "number" && percent > 0 ? mismatch(`Pack Savings Percent is filled (${percent}); it stays empty. Savings go in Pack Savings.`)
+      : typeof have !== "number" || have <= 0 ? missing("No Pack Savings in the CMS yet.")
+      : sameAmount(have, want.amount) ? match() : mismatch(`Savings: CMS ${have}, request ${want.amount}.`);
   }
 
-  const reference = found[0]?.[1];
-  if (expected.stamps?.length) {
-    if (!reference) steps.stamp = anyError ? unchecked(anyError) : missing(notFound);
+  if (expected.couponCode !== undefined) {
+    if (!content) steps.couponCode = nothing();
     else {
-      const have = new Set(reference.stamps.map(stampKey));
-      const absent = expected.stamps.filter((s) => !have.has(stampKey(s)));
-      steps.stamp = absent.length ? (reference.stamps.length ? mismatch(`CMS stamp: ${reference.stamps.join(", ")}. Request: ${expected.stamps.join(", ")}.`) : missing(`No stamp in the CMS yet (request: ${expected.stamps.join(", ")}).`)) : match();
+      const have = Object.keys(expected.copy).map((c) => [c, normalizeText(content.tips[c])] as const);
+      const empty = have.filter(([, v]) => !v).map(([c]) => c);
+      const wrong = have.filter(([, v]) => v && v !== normalizeText(expected.couponCode)).map(([c, v]) => `${c} "${v}"`);
+      steps.couponCode = wrong.length ? mismatch(`Tips & Tricks: ${wrong.join(", ")}; the request says "${expected.couponCode}".`)
+        : empty.length === have.length ? missing("No coupon code in Tips & Tricks yet.")
+        : empty.length ? missing(`Tips & Tricks is empty for ${empty.join(", ")}.`) : match();
+    }
+  }
+
+  if (expected.stamps?.length) {
+    if (!content) steps.stamp = nothing();
+    else {
+      const have = content.stamps[(expected.markets[0] ?? "enUS") as CmsMarket] ?? [];
+      const keys = new Set(have.map(stampKey));
+      const absent = expected.stamps.filter((s) => !keys.has(stampKey(s)));
+      steps.stamp = absent.length ? (have.length ? mismatch(`CMS stamp: ${have.join(", ")}. Request: ${expected.stamps.join(", ")}.`) : missing(`No stamp in the CMS yet (request: ${expected.stamps.join(", ")}).`)) : match();
     }
   }
 
   if (expected.facets?.length) {
-    if (!reference) steps.facets = anyError ? unchecked(anyError) : missing(notFound);
-    else if (!reference.facets.length) steps.facets = missing("No facets set in the CMS yet.");
+    if (!content) steps.facets = nothing();
     else {
-      const have = new Set(reference.facets.map((f) => normalizeText(f.refiner).toLowerCase()));
-      const absent = expected.facets.flatMap((f) => f.values.filter((v) => !have.has(normalizeText(v).toLowerCase())).map((v) => `${f.name}: ${v}`));
-      steps.facets = absent.length ? mismatch(`Not in the CMS: ${absent.join("; ")}.`) : match();
+      const have = content.facets[(expected.markets[0] ?? "enUS") as CmsMarket] ?? [];
+      if (!have.length) steps.facets = missing("No facets set in the CMS yet.");
+      else {
+        const refiners = new Set(have.flatMap((f) => f.refiners.map((r) => normalizeText(r).toLowerCase())));
+        const absent = expected.facets.flatMap((f) => f.values.filter((v) => !refiners.has(normalizeText(v).toLowerCase())).map((v) => `${f.name}: ${v}`));
+        steps.facets = absent.length ? mismatch(`Not in the CMS: ${absent.join("; ")}.`) : match();
+      }
     }
   }
 
   if (expected.images) {
     // The family's hero image is what a family page shows.
     if (cms.errors.family) steps.familyImage = unchecked(cms.errors.family);
-    else if (!cms.family) steps.familyImage = missing(found.length ? "The SKU has no family in the CMS yet." : notFound);
+    else if (!cms.family) steps.familyImage = content ? missing("The SKU has no family in the CMS yet.") : nothing();
     else steps.familyImage = cms.family.heroImage ? match("The family has a hero image in the CMS.") : missing("The family has no hero image in the CMS yet.");
-    // The SKU's own images come from its product record. Most SKUs use the US images in Canada, so the US record stands for all.
-    const imageProduct = cms.products.enUS ?? found[0]?.[1];
-    if (!imageProduct) {
-      const why = anyError ? unchecked(anyError) : missing(notFound);
-      steps.productImage = why;
-      if (expected.label) steps.ingredientLabel = why;
-    } else {
-      const types = imageProduct.imageTypes;
-      const familyImage = cms.family?.skuImages[expected.sku];
-      steps.productImage = types.includes("ProductHeroImage") ? match("The SKU has a hero image in the CMS.")
-        : missing(`The SKU has no hero image in the CMS yet${familyImage ? " (the family has one attached)" : ""}.`);
-      if (expected.label) steps.ingredientLabel = types.includes("ProductLabelImage") ? match("The SKU has a label image in the CMS.") : missing("The SKU has no label image in the CMS yet.");
+    // The SKU's own pictures. Canada reuses the US pictures, so the first language that has any stands for all.
+    if (!content) { steps.productImage = nothing(); if (expected.label) steps.ingredientLabel = steps.productImage; }
+    else {
+      const items = Object.values(content.media).find((list) => list && list.length) ?? [];
+      const glamour = items.filter((m) => m.type === "ProductGlamourImage").length;
+      steps.productImage = items.some((m) => m.type === "ProductHeroImage") ? match(`The SKU has a hero image and ${glamour} glamour ${glamour === 1 ? "image" : "images"}.`) : missing("The SKU has no hero image in the CMS yet.");
+      if (expected.label) steps.ingredientLabel = items.some((m) => m.type === "ProductNutritionalFactsImage") ? match("The SKU has a Nutritional Facts (label) image.") : missing("The SKU has no Nutritional Facts (label) image in the CMS yet.");
     }
   }
   return steps;
-}
-
-/** Where the CMS images are served from (the paths in the product records are relative to it). */
-export const cmsImageUrl = (path: string) => `${(process.env.NEXT_PUBLIC_CMS_IMAGE_BASE_URL ?? "https://cdnsc1.melaleuca.com").replace(/\/$/, "")}/${path.replace(/^\//, "")}`;
-
-const SIZE_PREFERENCE = ["MediumClear", "Large", "ExtraLarge", "SmallClear"];
-const SHOWN_KINDS: Record<string, string> = { ProductHeroImage: "SKU image", ProductGlamourImage: "SKU glamour image" };
-
-/**
- * The pictures worth showing beside a row, most useful first: the SKU's own hero images (each "Other" entry is a separate picture;
- * the sized variants are renditions of one older picture, so one of them stands for the set), then its family's hero image, then
- * glamour shots. The same path is never listed twice.
- */
-export function previewImages(cms: CmsSnapshot): CmsImage[] {
-  const product = cms.products.enUS ?? Object.values(cms.products).find((p): p is CmsProduct => p !== null);
-  const out: CmsImage[] = [];
-  const add = (label: string, path: string | undefined) => { if (path && !out.some((i) => i.path === path)) out.push({ label, path }); };
-  const kind = (type: string) => {
-    const media = (product?.media ?? []).filter((m) => m.type === type);
-    const others = media.filter((m) => m.size === "Other");
-    others.forEach((m, i) => add(others.length > 1 ? `${SHOWN_KINDS[type]} ${i + 1}` : SHOWN_KINDS[type], m.path));
-    const sized = media.filter((m) => m.size !== "Other");
-    add(SHOWN_KINDS[type], SIZE_PREFERENCE.map((size) => sized.find((m) => m.size === size)).find(Boolean)?.path ?? sized[0]?.path);
-  };
-  kind("ProductHeroImage");
-  for (const image of cms.family?.images ?? []) if (/hero/i.test(image.type)) add("Family image", image.path);
-  kind("ProductGlamourImage");
-  return out;
 }
 
 export function cmsStatus(steps: Record<string, CmsStepResult>): CmsCheck["status"] {

@@ -41,3 +41,9 @@ export function applyAutoCheckoffs(
   }
   return { checkoffs, ticked, cleared };
 }
+
+/**
+ * The Family ID to put in a SKU's Family ID cell from what the CMS reports: only when the cell is empty and the SKU is in exactly one
+ * family. A value a person entered is never replaced (the attention list says when it differs from the CMS).
+ */
+export const familyIdToFill = (current: string, familyIds: number[]): string | null => (!current.trim() && familyIds.length === 1 ? String(familyIds[0]) : null);

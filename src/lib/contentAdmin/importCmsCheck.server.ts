@@ -62,5 +62,5 @@ export const cmsExpectationFingerprint = (expected: CmsExpectation) => createHas
 
 export function buildCmsCheck(expected: CmsExpectation, snapshot: CmsSnapshot, actorEmail: string): CmsCheck {
   const steps = verifyCms(expected, snapshot);
-  return { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail, fingerprint: cmsExpectationFingerprint(expected), images: previewImages(snapshot), steps };
+  return { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail, fingerprint: cmsExpectationFingerprint(expected), images: previewImages(snapshot), familyIds: snapshot.familyIds, steps };
 }

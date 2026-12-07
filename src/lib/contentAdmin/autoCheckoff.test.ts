@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_INITIALS, applyAutoCheckoffs, isAutoStep } from "./autoCheckoff";
+import { AUTO_INITIALS, applyAutoCheckoffs, familyIdToFill, isAutoStep } from "./autoCheckoff";
 import type { Checkoff } from "./buildSheet";
 import type { CmsStepResult } from "./cmsCheck";
 
@@ -50,4 +50,12 @@ test("an automatic tick is refreshed while the CMS matches, and taken back when 
   assert.deepEqual(Object.keys(result.checkoffs).sort(), ["copy.enUS", "stamp"]);
   assert.deepEqual([result.checkoffs["copy.enUS"].actorEmail, result.checkoffs["copy.enUS"].fingerprint, result.checkoffs["copy.enUS"].sourceUpdatedAt, result.checkoffs.stamp.actorEmail], ["checker@example.com", "a", SOURCE, "old@example.com"], "a matching step is refreshed to the current request; an unreadable one is left as it was");
   assert.deepEqual([result.ticked, result.cleared.sort()], [[], ["copy.enCA", "savings.enUS"]]);
+});
+
+test("the Family ID cell is filled from the CMS only when it is empty and the SKU is in exactly one family", () => {
+  assert.equal(familyIdToFill("", [4460]), "4460");
+  assert.equal(familyIdToFill("  ", [4460]), "4460");
+  assert.equal(familyIdToFill("4373", [4460]), null, "a value a person entered is never replaced");
+  assert.equal(familyIdToFill("", []), null, "the SKU is in no family yet");
+  assert.equal(familyIdToFill("", [1, 2]), null, "more than one: a person chooses");
 });

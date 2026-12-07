@@ -5,7 +5,7 @@ import { canCmsCheck, cmsCheckCounts, cmsCheckLabel, cmsImageUrl, cmsStatus, nor
 const content = (over: Partial<CmsContent> = {}): CmsContent => ({
   names: {}, optionNames: {}, analytics: {}, short: {}, tips: {}, unitTitles: {}, packSavings: {}, percentSavings: {}, flags: {}, stamps: {}, facets: {}, media: {}, ...over,
 });
-const snapshot = (c: CmsContent | null, over: Partial<CmsSnapshot> = {}): CmsSnapshot => ({ sku: "78975", content: c, family: null, errors: {}, ...over });
+const snapshot = (c: CmsContent | null, over: Partial<CmsSnapshot> = {}): CmsSnapshot => ({ sku: "78975", content: c, family: null, familyIds: [], errors: {}, ...over });
 const outcomes = (steps: ReturnType<typeof verifyCms>) => Object.fromEntries(Object.entries(steps).map(([k, v]) => [k, v.outcome]));
 
 // What the CMS holds for the coupon SKU 78975, as the content endpoint returns it.
@@ -156,7 +156,7 @@ test("the pictures shown beside a row: the SKU's hero first, then its family's, 
 
 test("labels and eligibility", () => {
   const steps = verifyCms(couponWants, snapshot(coupon()));
-  const check = { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail: "a@b.c", fingerprint: "x", images: [], steps };
+  const check = { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail: "a@b.c", fingerprint: "x", images: [], familyIds: [], steps };
   assert.equal(cmsCheckLabel({ cmsCheck: null, cmsCheckStale: false }), "Not checked against the CMS");
   assert.equal(cmsCheckLabel({ cmsCheck: check, cmsCheckStale: false }), "Matches the CMS");
   assert.equal(cmsCheckLabel({ cmsCheck: check, cmsCheckStale: true }), "CMS check out of date");

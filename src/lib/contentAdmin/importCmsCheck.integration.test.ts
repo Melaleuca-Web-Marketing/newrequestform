@@ -8,6 +8,7 @@ import { parseImportFile } from "../import/parseFile";
 import { couponFile, couponMxFile, type CouponBlock } from "../import/testCouponWorkbook";
 import { incrementalFile } from "../import/testIncrementalWorkbook";
 import { euIncrementalDocx, skuTableDocx } from "../import/testDocx";
+import { attentionItems } from "./attention";
 import { cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
 import type { CmsContent, CmsSnapshot } from "./cmsCheck";
 
@@ -77,7 +78,7 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     packSavings: { enUS: 3.25, esUS: 3.25, enCA: 4.25, frCA: 4.25 }, percentSavings: {},
     flags: { enUS: { hidden: true, force: false, isCoupon: false }, enCA: { hidden: true, force: false, isCoupon: false } }, stamps: {}, facets: {}, media: {}, ...over,
   });
-  const built = (over: Partial<CmsContent> = {}): CmsSnapshot => ({ sku: "100", content: content(over), family: null, errors: {} });
+  const built = (over: Partial<CmsContent> = {}): CmsSnapshot => ({ sku: "100", content: content(over), family: null, familyIds: [], errors: {} });
   const asked: { sku: string; markets: string[]; fresh?: boolean; family?: boolean }[] = [];
   const reading = (snapshot: CmsSnapshot) => async (sku: string, markets: string[], o: { fresh?: boolean; family?: boolean }) => { asked.push({ sku, markets, fresh: o.fresh, family: o.family }); return snapshot; };
 
@@ -133,6 +134,17 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     assert.equal((await current("100")).cmsCheckStale, false, "the redemption limit is not read from the CMS");
     await coupons([{ sku: 100, code: "GHIJKL", titles: renamed }]);
     assert.equal((await current("100")).cmsCheckStale, true, "a new code has to be in Tips & Tricks");
+
+    // A full SKU: the family the CMS has it in goes in the Family ID cell when it is empty, and a person's value is never replaced.
+    await accept(await stage(await skuTableDocx({ markets: ["United States", "Canada"], rows: { sku: "700" } }), "700.docx"));
+    let full = await current("700");
+    assert.equal(full.build.familyId, "");
+    const inFamily = (ids: number[]) => reading({ ...built(), sku: "700", familyIds: ids });
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4460]) }))!;
+    assert.equal(full.build.familyId, "4460");
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4461]) }))!;
+    assert.equal(full.build.familyId, "4460", "a value already in the cell is not replaced");
+    assert.ok(attentionItems(full).some((i) => /Family ID 4460 differs from the CMS.*4461/.test(i.text)));
 
     // Nothing to compare for a cancelled coupon or a request in markets the service does not cover.
     await coupons([{ sku: 200, code: "CANCEL", struck: true }]);

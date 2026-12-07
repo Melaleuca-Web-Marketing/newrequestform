@@ -106,7 +106,7 @@ const sku = (over: Partial<ContentSku> = {}): ContentSku => ({
   cancelled: false, tracking: { blocker: "" }, build: BuildDetailsInput.parse({}), precheck: null, precheckStale: false, validation: null, validationStale: false,
   cmsCheck: null, cmsCheckStale: false, ...over,
 } as unknown as ContentSku);
-const check = (steps: CmsCheck["steps"]): CmsCheck => ({ status: "MISMATCH", checkedAt: new Date().toISOString(), actorEmail: "a@b.c", fingerprint: "x", images: [], steps });
+const check = (steps: CmsCheck["steps"]): CmsCheck => ({ status: "MISMATCH", checkedAt: new Date().toISOString(), actorEmail: "a@b.c", fingerprint: "x", images: [], familyIds: [], steps });
 const passed = { status: "PASSED" as const, checkedAt: new Date().toISOString(), actorEmail: "a@b.c", fingerprint: "x", findings: [] };
 
 test("everything that needs attention on a row is one list, worst first in colour", () => {
@@ -149,4 +149,14 @@ test("steps are named for people and grouped by the CMS page they are entered on
     "Product Family", "SKU page · country-wide", "SKU page · localized", "SKU page · localized", "SKU page · stamp", "SKU page · media", "Facets & Refiners", "Go live",
   ]);
   assert.ok(["Product Family", "SKU page · localized", "Facets & Refiners"].every((p) => PAGE_ORDER.includes(p)));
+});
+
+test("a Family ID that differs from the family the CMS has the SKU in is flagged, and one that agrees or is empty is not", () => {
+  const withCheck = (familyId: string, familyIds: number[], stale = false) => sku({ build: BuildDetailsInput.parse({ familyId }), cmsCheck: { ...check({}), familyIds }, cmsCheckStale: stale });
+  assert.deepEqual(attentionItems(withCheck("4460", [4460])), []);
+  assert.deepEqual(attentionItems(withCheck("", [4460])), [], "an empty cell is filled by the next check, not flagged");
+  assert.deepEqual(attentionItems(withCheck("4460", [])), [], "the CMS has no family to compare with");
+  const items = attentionItems(withCheck("4373", [4460]));
+  assert.deepEqual(items.map((i) => [i.level, i.text]), [["amber", "Family ID 4373 differs from the CMS, which has this SKU in family 4460."]]);
+  assert.deepEqual(attentionItems(withCheck("4373", [4460], true)).filter((i) => /Family ID/.test(i.text)), [], "not while the check is out of date");
 });

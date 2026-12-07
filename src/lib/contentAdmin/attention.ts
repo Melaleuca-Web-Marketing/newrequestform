@@ -40,6 +40,10 @@ export function attentionItems(item: ContentSku): AttentionItem[] {
       if (pending) out.push({ level: "info", text: `${pending} ${pending === 1 ? "step is" : "steps are"} not built in the CMS yet.` });
     }
   }
+  const entered = item.build.familyId.trim();
+  if (entered && item.cmsCheck && !item.cmsCheckStale && item.cmsCheck.familyIds.length && !item.cmsCheck.familyIds.includes(Number(entered))) {
+    out.push({ level: "amber", text: `Family ID ${entered} differs from the CMS, which has this SKU in family ${item.cmsCheck.familyIds.join(", ")}.` });
+  }
   return out;
 }
 

@@ -60,6 +60,8 @@ export interface CmsSnapshot {
   content: CmsContent | null;
   /** The family the SKU belongs to; null when it has none (or the SKU does not exist). */
   family: CmsFamily | null;
+  /** The ids of the families the SKU is in (a SKU is in at most one); empty when it has none or the family was not asked for. */
+  familyIds: number[];
   /** What could not be read, keyed "content" / "family": a step that depends on it is not checked, rather than called a mismatch. */
   errors: Record<string, string>;
 }
@@ -95,6 +97,8 @@ export const CmsCheckSchema = z.object({
   fingerprint: z.string(),
   /** The pictures to show beside the row, so a check result carries what the dashboard needs for its thumbnail. */
   images: z.array(z.object({ label: z.string(), path: z.string() })).default([]),
+  /** The family the SKU was found in, so the Family ID cell can be filled and checked. */
+  familyIds: z.array(z.number()).default([]),
   steps: z.record(z.string(), z.object({ outcome: z.enum(["match", "mismatch", "missing", "unchecked"]), message: z.string() })),
 });
 export type CmsCheck = z.infer<typeof CmsCheckSchema>;

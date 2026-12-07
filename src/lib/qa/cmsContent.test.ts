@@ -72,7 +72,7 @@ test("a SKU is read with one content call, plus the family id and the family whe
   const snapshot = await getCmsSnapshot("60291", ["enUS", "esUS", "enCA", "frCA"]);
   assert.equal(calls.length, 3, "the content (every country and language at once), the product's family id, and the family");
   assert.ok(calls[0].startsWith("/v1/products/60291/content") || calls[1].startsWith("/v1/products/60291/content"));
-  assert.deepEqual([snapshot.content?.names.enUS, snapshot.family?.heroImage, snapshot.errors], ["Coco & Lala Gut Health Soft Chews", true, {}]);
+  assert.deepEqual([snapshot.content?.names.enUS, snapshot.family?.heroImage, snapshot.familyIds, snapshot.errors], ["Coco & Lala Gut Health Soft Chews", true, [4365], {}]);
 
   await getCmsSnapshot("60291", ["enUS", "enCA"]);
   assert.equal(calls.length, 3, "a second look inside the cache window makes no calls");

@@ -130,7 +130,7 @@ const fetchFamily = (id: number, country: string, fresh: boolean) =>
  * is not asked about. Something that could not be read is recorded in `errors` instead of throwing, so the rest of the sheet is still checked.
  */
 export async function getCmsSnapshot(sku: string, markets: string[], { fresh = false, family = true }: { fresh?: boolean; family?: boolean } = {}): Promise<CmsSnapshot> {
-  const snapshot: CmsSnapshot = { sku, content: null, family: null, errors: {} };
+  const snapshot: CmsSnapshot = { sku, content: null, family: null, familyIds: [], errors: {} };
   const wanted = [...new Set(markets.filter((m): m is CmsMarket => m in FAMILY_COUNTRY))];
   if (!wanted.length) return snapshot;
   const [content, ids] = await Promise.allSettled([fetchContent(sku, fresh), family ? fetchFamilyIds(sku, wanted[0], fresh) : Promise.resolve([] as number[])]);
@@ -138,6 +138,7 @@ export async function getCmsSnapshot(sku: string, markets: string[], { fresh = f
   else snapshot.errors.content = content.reason instanceof Error ? content.reason.message : "Unable to read the CMS.";
   if (ids.status === "rejected") snapshot.errors.family = ids.reason instanceof Error ? ids.reason.message : "Unable to read the CMS.";
   else if (ids.value.length) {
+    snapshot.familyIds = ids.value;
     try { snapshot.family = await fetchFamily(ids.value[0], FAMILY_COUNTRY[wanted[0]], fresh); }
     catch (error) { snapshot.errors.family = error instanceof Error ? error.message : "Unable to read the CMS."; }
   }

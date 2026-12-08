@@ -252,6 +252,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2" aria-label="Sprint overview">
+        <span className="text-xs font-medium text-muted-foreground">Filter</span>
         {chips.map((chip) => <button key={chip.label} type="button" aria-pressed={chip.active} onClick={chip.apply} className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors ${chip.active ? "border-foreground bg-muted" : "hover:bg-muted/60"}`}><span className="font-semibold tabular-nums">{chip.count}</span><span className="text-muted-foreground">{chip.label}</span></button>)}
         <span className="ml-auto text-xs text-muted-foreground">{filtered.length} shown</span>
       </div>

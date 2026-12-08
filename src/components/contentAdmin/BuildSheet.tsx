@@ -25,7 +25,11 @@ type Props = {
 };
 const th = "border-r border-cyan-500 px-3 py-2.5 text-center align-middle font-semibold whitespace-normal";
 const td = "border-r border-b border-border px-3 py-3 align-top text-center";
-type Column = { id: string; label: string; width?: number; render: (item: ContentSku) => React.ReactNode };
+/** `empty`: the cell says nothing for this row ("—"), so a column that is empty for every row can be hidden. `fit`: a narrower width when the rows give the column little to show. */
+type Column = { id: string; label: string; width?: number; render: (item: ContentSku) => React.ReactNode; empty?: (item: ContentSku) => boolean; fit?: (items: ContentSku[]) => number | undefined };
+const COMPACT_KEY = "_compact";
+const SHOW_EMPTY_KEY = "_showEmpty";
+const AWAITING_WIDTH = 170;
 /** A run of related columns that can be collapsed to a single progress cell, so the sheet is not 4,800px of everything at once. */
 type Group = { id: string; label: string; columns: Column[]; steps: string[]; summary?: (item: ContentSku) => React.ReactNode; defaultOpen: boolean };
 const COLLAPSED_WIDTH = 130;
@@ -95,8 +99,8 @@ export function Step({ item, step, label, disabled, initials, onCheckoff }: {
   const review = cms && cmsFindingReview(item.cmsCheck, step);
   return <span className="inline-flex items-center gap-1"><button type="button" disabled={disabled} title={description} aria-label={"Update " + label + " for SKU " + item.sku} onClick={() => { setStatus(checked ? checked.status : "DONE"); setError(""); setOpen(true); }}
     className={"min-h-8 min-w-16 rounded border px-2 text-xs transition-colors disabled:opacity-50 " + (stale ? "border-amber-400 bg-amber-50 text-amber-900" : checked?.auto ? "border-sky-200 bg-sky-50 text-sky-800 dark:bg-sky-950 dark:text-sky-200" : checked?.status === "DONE" ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : "border-transparent hover:border-input hover:bg-muted")}>
-    {checked ? checked.status === "NA" ? "N/A · " + checked.initials : checked.initials : <span className="text-muted-foreground">Pending</span>}{stale && <span className="block">Recheck</span>}
-  </button>{review ? <span className="text-xs font-medium text-muted-foreground" title={`${review.decision === "EXCEPTION" ? "Exception accepted" : "Manually confirmed"} by ${review.actorEmail}. ${review.reason}`}>Reviewed</span> : cms && <CmsMark result={cms} />}</span>;
+    {checked ? checked.status === "NA" ? "N/A · " + checked.initials : checked.initials : <span className={cms?.outcome === "missing" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}>{cms?.outcome === "missing" ? "Not built" : "To do"}</span>}{stale && <span className="block">Recheck</span>}
+  </button>{review ? <span className="text-xs font-medium text-muted-foreground" title={`${review.decision === "EXCEPTION" ? "Exception accepted" : "Manually confirmed"} by ${review.actorEmail}. ${review.reason}`}>Reviewed</span> : cms && !(cms.outcome === "missing" && !checked) && <CmsMark result={cms} />}</span>;
 }
 
 const CMS_MARKS = {
@@ -119,11 +123,11 @@ export function useAuthorInitials() {
 }
 
 /** "3/6" with a small bar; green once every step is done. */
-export function Progress({ done, total, className = "" }: { done: number; total: number; className?: string }) {
+export function Progress({ done, total, className = "", bar = true }: { done: number; total: number; className?: string; bar?: boolean }) {
   if (!total) return <span className="text-muted-foreground">—</span>;
   const complete = done === total;
   return <span className={`inline-flex items-center gap-2 text-xs tabular-nums ${complete ? "font-medium text-emerald-700 dark:text-emerald-300" : ""} ${className}`} title={`${done} of ${total} steps checked off`}>
-    <span className="h-1.5 w-12 overflow-hidden rounded-full bg-muted" aria-hidden><span className={`block h-full ${complete ? "bg-emerald-500" : "bg-primaryCol"}`} style={{ width: `${(done / total) * 100}%` }} /></span>{done}/{total}
+    {bar && <span className="h-1.5 w-12 overflow-hidden rounded-full bg-muted" aria-hidden><span className={`block h-full ${complete ? "bg-emerald-500" : "bg-primaryCol"}`} style={{ width: `${(done / total) * 100}%` }} /></span>}{done}/{total}
   </span>;
 }
 
@@ -140,8 +144,16 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
     "Translation Submission Date": ["translationSubmitted"], "Translation Deadline": ["translationDeadline"], "Translation Received": ["translationReceived"], "Sitecore URL path": ["urlPath"],
   };
   const editValue = (item: ContentSku, value: React.ReactNode, label: string) => <EditableBuildCell item={item} label={label} fields={cellFields[label]} disabled={disabled} onSave={onSave}>{value}</EditableBuildCell>;
-  const copy = (locale: keyof typeof COPY_LOCALES): Column => ({ id: `copy.${locale}`, label: COPY_LOCALES[locale], width: 280, render: (i) => i.origin === "import" && !requiredSteps(i).includes(`copy.${locale}`) ? <span className="text-xs text-muted-foreground" title="This SKU is not built in this language">—</span> : <div className="space-y-2">{i.copy?.[locale] ? <CopyCell block={i.copy[locale]} us={locale === "enCA" ? i.copy.enUS : undefined} what={`${COPY_LOCALES[locale]} (SKU ${i.sku})`} /> : i.origin === "import" && <p className="text-left text-xs text-muted-foreground">Comes from the translation of the English copy.</p>}{step(i, `copy.${locale}`, COPY_LOCALES[locale])}</div> });
-  const saving = (locales: string[], label: string, currency: string): Column => ({ id: `savings.${locales.join(".")}`, label, width: locales.length > 1 ? 210 : 140, render: (i) => { const shown = i.origin === "import" ? locales.filter((l) => Object.hasOwn(i.source.savings, l)) : locales; if (!shown.length) return <span className="text-xs text-muted-foreground" title="This request has no savings here">—</span>; return <div className="space-y-1">{shown.map((locale) => <div key={locale} className="flex flex-wrap items-center justify-between gap-1"><span className="whitespace-nowrap text-xs tabular-nums">{locales.length > 1 ? `${locale}: ` : ""}{Object.hasOwn(i.source.savings, locale) ? `${currency} ${i.source.savings[locale]}` : "Not supplied"}</span>{step(i, `savings.${locale}`, `${locale} savings`)}</div>)}</div>; } });
+  const compact = open[COMPACT_KEY] ?? true;
+  const showEmpty = open[SHOW_EMPTY_KEY] ?? false;
+  const copy = (locale: keyof typeof COPY_LOCALES): Column => ({ id: `copy.${locale}`, label: COPY_LOCALES[locale], width: 280,
+    empty: (i) => i.origin === "import" && !requiredSteps(i).includes(`copy.${locale}`),
+    // A language that only comes from the translation has no copy to show yet, so its column is narrow until the translation arrives.
+    fit: (all) => all.every((i) => !i.copy?.[locale]) ? AWAITING_WIDTH : undefined,
+    render: (i) => i.origin === "import" && !requiredSteps(i).includes(`copy.${locale}`) ? <span className="text-xs text-muted-foreground" title="This SKU is not built in this language">—</span> : <div className="space-y-2">{i.copy?.[locale] ? <CopyCell block={i.copy[locale]} us={locale === "enCA" ? i.copy.enUS : undefined} what={`${COPY_LOCALES[locale]} (SKU ${i.sku})`} compact={compact} /> : i.origin === "import" && <p className="text-left text-xs text-muted-foreground" title="Comes from the translation of the English copy.">Awaiting translation</p>}{step(i, `copy.${locale}`, COPY_LOCALES[locale])}</div> });
+  const saving = (locales: string[], label: string, currency: string): Column => ({ id: `savings.${locales.join(".")}`, label, width: locales.length > 1 ? 210 : 140,
+    empty: (i) => i.origin === "import" && !locales.some((l) => Object.hasOwn(i.source.savings, l)),
+    render: (i) => { const shown = i.origin === "import" ? locales.filter((l) => Object.hasOwn(i.source.savings, l)) : locales; if (!shown.length) return <span className="text-xs text-muted-foreground" title="This request has no savings here">—</span>; return <div className="space-y-1">{shown.map((locale) => <div key={locale} className="flex flex-wrap items-center justify-between gap-1"><span className="whitespace-nowrap text-xs tabular-nums">{locales.length > 1 ? `${locale}: ` : ""}{Object.hasOwn(i.source.savings, locale) ? `${currency} ${i.source.savings[locale]}` : "Not supplied"}</span>{step(i, `savings.${locale}`, `${locale} savings`)}</div>)}</div>; } });
   const simple = (id: string, label: string, value?: (item: ContentSku) => React.ReactNode, width?: number): Column => ({ id, label, width, render: (i) => <div className="space-y-1">{value && <div className="text-xs">{value(i)}</div>}{step(i, id, label)}</div> });
   const stampLabel = (raw: string) => ({ LIMITED_TIME: "LTO", NEW: "New", BLACK_WEEK: "Black Week", NONE: "None" }[raw] ?? raw.replace(/_/g, " ")) || "No stamp requested";
   // An imported request has no API precheck or manual issue review yet, so those cells say nothing rather than "Not checked" on every row.
@@ -240,20 +252,33 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
     },
   ];
 
-  const isOpen = (g: Group) => open[g.id] ?? g.defaultOpen;
   const setSections = writeSections;
+  const preferences = { [COMPACT_KEY]: compact, [SHOW_EMPTY_KEY]: showEmpty };
+  const columnsOf = (g: Group) => showEmpty || !items.length ? g.columns : g.columns.filter((c) => !(c.empty && items.every(c.empty)));
+  const hiddenCount = groups.reduce((total, g) => total + g.columns.length - columnsOf(g).length, 0);
+  const isOpen = (g: Group) => (open[g.id] ?? g.defaultOpen) && columnsOf(g).length > 0;
   const toggle = (g: Group) => setSections({ ...open, [g.id]: !isOpen(g) });
   const shown = groups.filter((g) => g.columns.length);
-  const widths = shown.flatMap((g) => (isOpen(g) ? g.columns.map((c) => c.width ?? 130) : [COLLAPSED_WIDTH]));
+  const widthOf = (c: Column) => c.fit?.(items) ?? c.width ?? 130;
+  const widths = shown.flatMap((g) => (isOpen(g) ? columnsOf(g).map(widthOf) : [COLLAPSED_WIDTH]));
   const left = 110 + 300;
+  /** Steps done across every SKU in view, so a section header says how far along the whole sheet is. */
+  const groupTotal = (g: Group) => {
+    if (!g.steps.length || !items.length) return null;
+    const all = items.map((item) => stepProgress(item, g.steps));
+    const done = all.reduce((sum, p) => sum + p.done, 0), total = all.reduce((sum, p) => sum + p.total, 0);
+    return total ? <span className="ml-2 text-xs font-normal tabular-nums text-white/85" title={`${done} of ${total} steps checked off across the SKUs in view`}>{done}/{total}</span> : null;
+  };
 
   return <div>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-2 text-xs text-muted-foreground">
       <span>Sections</span>
-      <button type="button" className="hover:text-foreground hover:underline" onClick={() => setSections(Object.fromEntries(shown.map((g) => [g.id, true])))}>Expand all</button>
-      <button type="button" className="hover:text-foreground hover:underline" onClick={() => setSections(Object.fromEntries(shown.map((g) => [g.id, false])))}>Collapse all</button>
-      <span className="ml-auto">Closed sections show how many of their steps are done.</span>
-      <div className="w-full"><CmsLegend items={items} /></div>
+      <button type="button" className="hover:text-foreground hover:underline" onClick={() => setSections({ ...preferences, ...Object.fromEntries(shown.map((g) => [g.id, true])) })}>Expand all</button>
+      <button type="button" className="hover:text-foreground hover:underline" onClick={() => setSections({ ...preferences, ...Object.fromEntries(shown.map((g) => [g.id, false])) })}>Collapse all</button>
+      <span aria-hidden>·</span>
+      <button type="button" aria-pressed={compact} className={`hover:text-foreground hover:underline ${compact ? "font-semibold text-foreground" : ""}`} title="Shorter rows: copy shows one line per field." onClick={() => setSections({ ...open, [COMPACT_KEY]: !compact })}>Compact rows</button>
+      {(hiddenCount > 0 || showEmpty) && <button type="button" aria-pressed={showEmpty} className="hover:text-foreground hover:underline" title="Columns with no content for any SKU in view (for example savings a request does not have)." onClick={() => setSections({ ...open, [SHOW_EMPTY_KEY]: !showEmpty })}>{showEmpty ? "Hide empty columns" : `${hiddenCount} empty ${hiddenCount === 1 ? "column" : "columns"} hidden · Show`}</button>}
+      <div className="w-full" title="Closed sections show how many of their steps are done."><CmsLegend items={items} /></div>
     </div>
     <div className="max-h-[70vh] overflow-auto" role="region" aria-label="SKU build spreadsheet" tabIndex={0}>
       <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: left + widths.reduce((total, w) => total + w, 0), minWidth: "100%" }}>
@@ -262,12 +287,12 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
           <tr className="h-11">
             <th rowSpan={2} className={`${th} sticky left-0 top-0 z-40 bg-[#0f9fcb]`}>Open Stock SKU</th>
             <th rowSpan={2} className={`${th} sticky left-[110px] top-0 z-40 bg-[#0f9fcb] text-left shadow-[3px_0_0_0_#94a3b8]`}>Product Name</th>
-            {shown.map((g) => <th key={g.id} colSpan={isOpen(g) ? g.columns.length : 1} rowSpan={isOpen(g) ? 1 : 2} className={`${th} sticky top-0 z-30 bg-[#0f9fcb] text-left`}>
-              <button type="button" aria-expanded={isOpen(g)} onClick={() => toggle(g)} className="inline-flex items-center gap-1 font-semibold hover:underline">{isOpen(g) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{g.label}</button>
+            {shown.map((g) => <th key={g.id} colSpan={isOpen(g) ? columnsOf(g).length : 1} rowSpan={isOpen(g) ? 1 : 2} className={`${th} sticky top-0 z-30 bg-[#0f9fcb] text-left`}>
+              <button type="button" aria-expanded={isOpen(g)} onClick={() => toggle(g)} className="inline-flex items-center gap-1 font-semibold hover:underline">{isOpen(g) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{g.label}</button>{groupTotal(g)}
             </th>)}
             <th rowSpan={2} aria-hidden className="sticky top-0 z-30 bg-[#0f9fcb]" />
           </tr>
-          <tr>{shown.filter(isOpen).flatMap((g) => g.columns.map((c) => <th key={c.id} className={`${th} sticky top-11 z-30 bg-[#0f9fcb]`}>{c.label}</th>))}</tr>
+          <tr>{shown.filter(isOpen).flatMap((g) => columnsOf(g).map((c) => <th key={c.id} className={`${th} sticky top-11 z-30 bg-[#0f9fcb]`}>{c.label}</th>))}</tr>
         </thead>
         <tbody>{items.map((item, index) => {
           const progress = stepProgress(item);
@@ -281,8 +306,8 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}{item.tracking.sprintOverride ? " (override)" : ""}{item.submissionStatus === "DRAFT" ? " · Draft" : ""}</span><Progress done={progress.done} total={progress.total} /></div>
             </td>
             {shown.map((g) => isOpen(g)
-              ? g.columns.map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)
-              : <td key={g.id} className={td}>{g.steps.length ? <Progress done={stepProgress(item, g.steps).done} total={stepProgress(item, g.steps).total} /> : g.summary?.(item) ?? muted("—")}</td>)}
+              ? columnsOf(g).map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)
+              : <td key={g.id} className={td}>{g.steps.length ? <Progress bar={false} done={stepProgress(item, g.steps).done} total={stepProgress(item, g.steps).total} /> : g.summary?.(item) ?? muted("—")}</td>)}
             <td aria-hidden className="border-b border-border" />
           </tr>;
         })}</tbody>

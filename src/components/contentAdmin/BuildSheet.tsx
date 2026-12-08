@@ -30,6 +30,9 @@ type Column = { id: string; label: string; width?: number; render: (item: Conten
 const COMPACT_KEY = "_compact";
 const SHOW_EMPTY_KEY = "_showEmpty";
 const AWAITING_WIDTH = 170;
+const LIVE_WIDTH = 96;
+const EDGE_SHADOW = "shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.35)]";
+const liveState = (item: ContentSku) => item.checkoffs.liveSku?.status === "DONE" ? <span className="font-medium text-emerald-700 dark:text-emerald-300">Live</span> : item.checkoffs.liveSku?.status === "NA" ? "N/A" : <span className="text-muted-foreground">Not live</span>;
 /** A run of related columns that can be collapsed to a single progress cell, so the sheet is not 4,800px of everything at once. */
 type Group = { id: string; label: string; columns: Column[]; steps: string[]; summary?: (item: ContentSku) => React.ReactNode; defaultOpen: boolean };
 const COLLAPSED_WIDTH = 130;
@@ -98,9 +101,9 @@ export function Step({ item, step, label, disabled, initials, onCheckoff }: {
   const cms = !item.cmsCheckStale ? item.cmsCheck?.steps[step] : undefined;
   const review = cms && cmsFindingReview(item.cmsCheck, step);
   return <span className="inline-flex items-center gap-1"><button type="button" disabled={disabled} title={description} aria-label={"Update " + label + " for SKU " + item.sku} onClick={() => { setStatus(checked ? checked.status : "DONE"); setError(""); setOpen(true); }}
-    className={"min-h-8 min-w-16 rounded border px-2 text-xs transition-colors disabled:opacity-50 " + (stale ? "border-amber-400 bg-amber-50 text-amber-900" : checked?.auto ? "border-sky-200 bg-sky-50 text-sky-800 dark:bg-sky-950 dark:text-sky-200" : checked?.status === "DONE" ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : "border-transparent hover:border-input hover:bg-muted")}>
-    {checked ? checked.status === "NA" ? "N/A · " + checked.initials : checked.initials : <span className={cms?.outcome === "missing" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}>{cms?.outcome === "missing" ? "Not built" : "To do"}</span>}{stale && <span className="block">Recheck</span>}
-  </button>{review ? <span className="text-xs font-medium text-muted-foreground" title={`${review.decision === "EXCEPTION" ? "Exception accepted" : "Manually confirmed"} by ${review.actorEmail}. ${review.reason}`}>Reviewed</span> : cms && !(cms.outcome === "missing" && !checked) && <CmsMark result={cms} />}</span>;
+    className={"min-h-8 min-w-12 rounded border px-2 text-xs transition-colors disabled:opacity-50 " + (stale ? "border-amber-400 bg-amber-50 text-amber-900" : checked?.auto ? "border-sky-200 bg-sky-50 text-sky-800 dark:bg-sky-950 dark:text-sky-200" : checked?.status === "DONE" ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : "border-transparent hover:border-input hover:bg-muted")}>
+    {stale ? null : checked ? <>{checked.auto ? "CMS" : checked.status === "NA" ? "N/A" : <span aria-hidden className="font-semibold">✓</span>}<span className="sr-only"> {checked.initials}</span></> : <span className={cms?.outcome === "missing" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}>{cms?.outcome === "missing" ? "Not built" : "To do"}</span>}{stale && <span className="block">Recheck<span className="sr-only"> {checked?.initials}</span></span>}
+  </button>{review ? <span className="text-xs font-medium text-muted-foreground" title={`${review.decision === "EXCEPTION" ? "Exception accepted" : "Manually confirmed"} by ${review.actorEmail}. ${review.reason}`}>Reviewed</span> : cms && !(cms.outcome === "missing" && !checked) && !(cms.outcome === "match" && checked?.auto) && <CmsMark result={cms} />}</span>;
 }
 
 const CMS_MARKS = {
@@ -281,8 +284,8 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
       <div className="w-full" title="Closed sections show how many of their steps are done."><CmsLegend items={items} /></div>
     </div>
     <div className="max-h-[70vh] overflow-auto" role="region" aria-label="SKU build spreadsheet" tabIndex={0}>
-      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: left + widths.reduce((total, w) => total + w, 0), minWidth: "100%" }}>
-        <colgroup><col style={{ width: 110 }} /><col style={{ width: 300 }} />{widths.map((w, i) => <col key={i} style={{ width: w }} />)}<col /></colgroup>
+      <table className="table-fixed border-separate border-spacing-0 text-sm" style={{ width: left + LIVE_WIDTH + widths.reduce((total, w) => total + w, 0), minWidth: "100%" }}>
+        <colgroup><col style={{ width: 110 }} /><col style={{ width: 300 }} />{widths.map((w, i) => <col key={i} style={{ width: w }} />)}<col style={{ width: LIVE_WIDTH }} /></colgroup>
         <thead className="bg-[#0f9fcb] text-white">
           <tr className="h-11">
             <th rowSpan={2} className={`${th} sticky left-0 top-0 z-40 bg-[#0f9fcb]`}>Open Stock SKU</th>
@@ -290,7 +293,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
             {shown.map((g) => <th key={g.id} colSpan={isOpen(g) ? columnsOf(g).length : 1} rowSpan={isOpen(g) ? 1 : 2} className={`${th} sticky top-0 z-30 bg-[#0f9fcb] text-left`}>
               <button type="button" aria-expanded={isOpen(g)} onClick={() => toggle(g)} className="inline-flex items-center gap-1 font-semibold hover:underline">{isOpen(g) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{g.label}</button>{groupTotal(g)}
             </th>)}
-            <th rowSpan={2} aria-hidden className="sticky top-0 z-30 bg-[#0f9fcb]" />
+            <th rowSpan={2} className={`${th} sticky right-0 top-0 z-40 bg-[#0f9fcb] ${EDGE_SHADOW}`}>Live</th>
           </tr>
           <tr>{shown.filter(isOpen).flatMap((g) => columnsOf(g).map((c) => <th key={c.id} className={`${th} sticky top-11 z-30 bg-[#0f9fcb]`}>{c.label}</th>))}</tr>
         </thead>
@@ -308,7 +311,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
             {shown.map((g) => isOpen(g)
               ? columnsOf(g).map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)
               : <td key={g.id} className={td}>{g.steps.length ? <Progress bar={false} done={stepProgress(item, g.steps).done} total={stepProgress(item, g.steps).total} /> : g.summary?.(item) ?? muted("—")}</td>)}
-            <td aria-hidden className="border-b border-border" />
+            <td className={`${td} sticky right-0 z-20 text-xs ${index % 2 ? "bg-muted" : "bg-card"} ${EDGE_SHADOW}`}>{liveState(item)}</td>
           </tr>;
         })}</tbody>
       </table>

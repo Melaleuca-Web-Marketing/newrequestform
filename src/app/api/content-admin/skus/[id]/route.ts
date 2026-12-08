@@ -3,7 +3,7 @@ import prisma from "../../../../../../lib/prisma";
 import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
 import { activeSkuWhere, saveTrackingChanges, skuInclude, TrackingConflict, validateContentSku } from "@/lib/contentAdmin/data.server";
 import { TrackingInput } from "@/lib/contentAdmin/types";
-import { applyCheckoff, CheckoffInput, readCheckoffs } from "@/lib/contentAdmin/buildSheet";
+import { applyCheckoff, changedDescriptionCheckoffs, CheckoffInput, readBuildDetails, readCheckoffs } from "@/lib/contentAdmin/buildSheet";
 import { precheckSku } from "@/lib/contentAdmin/precheck.server";
 
 export const runtime = "nodejs";
@@ -28,12 +28,16 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (!Number.isInteger(version) || version !== (item.contentTracking?.version ?? 0)) return NextResponse.json({ error: "Tracking changed. Reload the dashboard before saving." }, { status: 409 });
   const result = validate ? await validateContentSku(item) : null;
   const fields = parsed?.success ? parsed.data : null;
+  const reset = fields?.build ? changedDescriptionCheckoffs(readBuildDetails(item.contentTracking?.buildDetailsJson), fields.build) : [];
+  const checkoffs = reset.length ? readCheckoffs(item.contentTracking?.checkoffsJson) : null;
+  if (checkoffs) for (const key of reset) delete checkoffs[key];
   const changes = fields ? {
     sprintMonth: fields.sprintOverride ? fields.sprintMonth : null, sprintOverride: fields.sprintOverride,
     owner: fields.owner, cmsStatus: fields.cmsStatus, cmsUrl: fields.cmsUrl,
     translationStatus: fields.translationStatus, translationUrl: fields.translationUrl,
     testingStatus: fields.testingStatus, testUrl: fields.testUrl, blocker: fields.blocker, notes: fields.notes,
     ...(fields.build ? { buildDetailsJson: JSON.stringify(fields.build) } : {}),
+    ...(checkoffs ? { checkoffsJson: JSON.stringify(checkoffs) } : {}),
   } : checkoff?.success ? {
     checkoffsJson: JSON.stringify(applyCheckoff(readCheckoffs(item.contentTracking?.checkoffsJson), checkoff.data, access.email, item.updatedAt.toISOString())),
   } : precheck ? { precheckJson: JSON.stringify(await precheckSku(item, access.email)) } : { validationJson: JSON.stringify(result), validatedSourceAt: item.updatedAt };

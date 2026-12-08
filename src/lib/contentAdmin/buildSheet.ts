@@ -10,6 +10,14 @@ export const BUILD_STEPS = {
   categoryList: "Category list", sortOrder: "Sort order", longDescription: "Long description / PDP",
   ingredientLabel: "Ingredient label", liveSku: "Live SKU",
 } as const;
+export const MARKET_DESCRIPTION_STEPS = {
+  "pdp.us": "US designed PDP",
+  "tld.enCA": "en-CA text long description",
+  "tld.frCA": "fr-CA text long description",
+} as const;
+export const DESCRIPTION_MODES = {
+  REQUEST: "From request", TEXT: "Text / HTML", PDP: "Designed PDP", US_PDP_CA_TLD: "US PDP / CA TLD",
+} as const;
 /**
  * The checklist for an Incremental (a hidden promo SKU shown in the cart). The product title in each language reuses the
  * copy.<culture> steps, and the last step reuses liveSku; these two are the steps unique to Incrementals.
@@ -21,6 +29,7 @@ export const STEP_KEYS = [
   ...Object.keys(COPY_LOCALES).map((locale) => `copy.${locale}`),
   ...["enUS", "enCA", "esMX", "enGB", "enIE", "nlNL", "deDE", "ltLT", "plPL"].map((locale) => `savings.${locale}`),
   ...Object.keys(BUILD_STEPS),
+  ...Object.keys(MARKET_DESCRIPTION_STEPS),
   ...Object.keys(INCREMENTAL_STEPS),
   ...Object.keys(COUPON_STEPS),
 ] as [string, ...string[]];
@@ -38,8 +47,12 @@ export const BuildDetailsInput = z.object({
   fskus: z.string().trim().max(2000).default(""),
   defaultCategory: z.string().trim().max(50).regex(/^\d*$/, "Use a numeric category ID.").default(""),
   categoryList: ids.default(""),
-  descriptionMode: z.enum(["REQUEST", "TEXT", "PDP"]).default("REQUEST"),
+  descriptionMode: z.enum(["REQUEST", "TEXT", "PDP", "US_PDP_CA_TLD"]).default("REQUEST"),
   pdpStory: z.string().trim().max(500).default(""),
+  pdpDesignUrl: z.string().trim().max(2000).refine((value) => {
+    if (!value) return true;
+    try { return /^https?:\/\//i.test(value) && Boolean(new URL(value).hostname); } catch { return false; }
+  }, "Enter a full http or https design link.").default(""),
   translationJob: z.string().trim().max(500).default(""),
   translationSubmitted: day.default(""),
   translationDeadline: day.default(""),
@@ -47,6 +60,22 @@ export const BuildDetailsInput = z.object({
   urlPath: z.string().trim().max(2000).refine((v) => !v || (/^\/(?!\/)/.test(v) && !/[\r\n]/.test(v)), "Enter a Sitecore path beginning with a single /.").default(""),
 });
 export type BuildDetails = z.infer<typeof BuildDetailsInput>;
+
+export function descriptionSteps(mode: BuildDetails["descriptionMode"], cultures: readonly string[]): string[] {
+  if (mode !== "US_PDP_CA_TLD") return ["longDescription"];
+  const us = cultures.some((culture) => culture === "enUS" || culture === "esUS");
+  const ca = cultures.some((culture) => culture === "enCA" || culture === "frCA");
+  const other = cultures.some((culture) => !["enUS", "esUS", "enCA", "frCA"].includes(culture));
+  return [
+    ...(us ? ["pdp.us"] : []), ...(ca ? ["tld.enCA", "tld.frCA"] : []),
+    ...(other || (!us && !ca) ? ["longDescription"] : []),
+  ];
+}
+
+export function changedDescriptionCheckoffs(previous: BuildDetails, next: BuildDetails): string[] {
+  if (previous.pdpDesignUrl === next.pdpDesignUrl) return [];
+  return next.descriptionMode === "TEXT" || next.descriptionMode === "US_PDP_CA_TLD" ? ["pdp.us"] : ["pdp.us", "longDescription"];
+}
 
 export const effectiveStamps = (requested: string[], override: string) => override ? [override] : requested;
 export type Checkoff = {

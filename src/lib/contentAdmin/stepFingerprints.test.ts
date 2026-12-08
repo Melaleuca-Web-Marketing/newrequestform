@@ -44,7 +44,15 @@ test("a change only moves the fingerprints of the steps that depend on it", () =
   assert.deepEqual(changed(request({ launchDate: "2027-02-01" })), ["liveSku"]);
   const longer = request();
   longer.variants[0] = { ...longer.variants[0], longDescriptionHtml: "<p>Different</p>" };
-  assert.deepEqual(changed(longer), ["copy.enCA", "copy.enUS", "copy.esUS", "copy.frCA", "longDescription"], "a change to the English copy sends the translations back for another look");
+  assert.deepEqual(changed(longer), ["copy.enCA", "copy.enUS", "copy.esUS", "copy.frCA", "longDescription", "tld.enCA", "tld.frCA"], "changed shared text also affects Canadian French when sourced from English");
+  const french: SkuRequest["variants"][number] = { ...longer.variants[0], id: "frCA", cultures: ["frCA"], longDescriptionHtml: "<p>Texte français</p>" };
+  const localized = request({ variants: [...request().variants, french] });
+  const first = stepFingerprints(localized);
+  localized.variants[1] = { ...localized.variants[1], longDescriptionHtml: "<p>Texte mis à jour</p>" };
+  const revised = stepFingerprints(localized);
+  assert.equal(revised["pdp.us"], first["pdp.us"]);
+  assert.equal(revised["tld.enCA"], first["tld.enCA"]);
+  assert.notEqual(revised["tld.frCA"], first["tld.frCA"]);
 });
 
 test("savings follow the cultures of the market that the request has copy for", () => {

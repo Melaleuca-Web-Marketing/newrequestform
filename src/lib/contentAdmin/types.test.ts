@@ -56,6 +56,25 @@ test("validation labels distinguish unchecked, outdated, errors, and warnings", 
   assert.equal(validationLabel(item), "Not checked");
 });
 
+test("mixed PDP and TLD tracking counts the US and two Canadian deliverables independently", () => {
+  const item = ready();
+  item.build.descriptionMode = "US_PDP_CA_TLD";
+  item.markets.push("enCA");
+  item.tracking.translationStatus = "NOT_REQUIRED";
+  item.checkoffs["copy.enCA"] = item.checkoffs["copy.enUS"];
+  const steps = ["pdp.us", "tld.enCA", "tld.frCA"];
+  assert.deepEqual(requiredSteps(item).filter((key) => steps.includes(key)), steps);
+  assert.equal(requiredSteps(item).includes("longDescription"), false);
+  assert.deepEqual(stepProgress(item, steps), { done: 0, total: 3 });
+  for (const key of steps.slice(0, 2)) item.checkoffs[key] = item.checkoffs.longDescription;
+  assert.equal(isBuildComplete(item), false);
+  item.checkoffs["tld.frCA"] = item.checkoffs.longDescription;
+  assert.equal(isBuildComplete(item), true);
+  assert.deepEqual(requiredSteps({ ...item, markets: ["enUS"] }).filter((key) => steps.includes(key)), ["pdp.us"]);
+  assert.deepEqual(requiredSteps({ ...item, markets: ["frCA"] }).filter((key) => steps.includes(key)), ["tld.enCA", "tld.frCA"]);
+  assert.equal(requiredSteps({ ...item, markets: ["enGB"] }).includes("longDescription"), true);
+});
+
 test("tracking input validates calendar months, workflow values, and safe links", () => {
   const form = ready().tracking;
   assert.equal(TrackingInput.safeParse(form).success, true);

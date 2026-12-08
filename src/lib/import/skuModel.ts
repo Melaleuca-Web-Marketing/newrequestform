@@ -57,6 +57,8 @@ export interface SkuVariant {
   label: string;
   cultures: Culture[];
   productName: string;
+  /** The most recent correction to this imported name. The uploaded file and original name are retained. */
+  productNameCorrection?: { original: string; updatedBy: string; updatedAt: string };
   /** The abbreviated description shown near the top of the product page. */
   shortDescription: string;
   longDescriptionHtml: string;

@@ -1,16 +1,19 @@
 import { NextResponse } from "next/server";
 import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
 import { CheckoffInput } from "@/lib/contentAdmin/buildSheet";
+import { CmsReviewInput } from "@/lib/contentAdmin/cmsCheck";
 import { TrackingInput } from "@/lib/contentAdmin/types";
 import {
   ImportSourceChanged,
   ImportTrackingConflict,
   CmsCheckNotApplicable,
+  CmsFindingChanged,
   PrecheckNotApplicable,
   getImportBuildItem,
   runImportCmsCheck,
   runImportPrecheck,
   recordImportCheckoff,
+  recordImportCmsReview,
   saveImportTracking,
 } from "@/lib/contentAdmin/importBuild.server";
 
@@ -25,6 +28,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const body = await req.json().catch(() => null);
 
   try {
+    if (body?.action === "cms-review") {
+      const input = CmsReviewInput.safeParse(body);
+      if (!input.success) return NextResponse.json({ error: input.error.issues[0]?.message ?? "Invalid CMS review." }, { status: 400 });
+      const item = await recordImportCmsReview(id, input.data, access.email);
+      if (!item) return NextResponse.json({ error: "Build row not found." }, { status: 404 });
+      return NextResponse.json({ item });
+    }
     if (body?.action === "checkoff") {
       const input = CheckoffInput.safeParse(body);
       if (!input.success) return NextResponse.json({ error: "Invalid build checkoff." }, { status: 400 });
@@ -66,6 +76,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (!item) return NextResponse.json({ error: "Build row not found." }, { status: 404 });
     return NextResponse.json({ item });
   } catch (error) {
+    if (error instanceof CmsFindingChanged) return NextResponse.json({ error: "The CMS finding changed. Run Verify against CMS before reviewing it again." }, { status: 409 });
     if (error instanceof PrecheckNotApplicable) return NextResponse.json({ error: "The SKU API has nothing to check for this request: it is cancelled, or only in markets the API does not cover." }, { status: 422 });
     if (error instanceof CmsCheckNotApplicable) return NextResponse.json({ error: "There is nothing to compare with the CMS for this request: it is cancelled, has no SKU number yet, or is only in markets the product service does not cover." }, { status: 422 });
     if (error instanceof ImportSourceChanged) return NextResponse.json({ error: "The request changed. Refresh and review it before checking off this step." }, { status: 409 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { Input } from "@/components/ui/input";
-import { ISSUE_TYPES, categoryWarning, type BuildDetails } from "@/lib/contentAdmin/buildSheet";
+import { DESCRIPTION_MODES, ISSUE_TYPES, categoryWarning, type BuildDetails } from "@/lib/contentAdmin/buildSheet";
 import type { ContentSku } from "@/lib/contentAdmin/types";
 
 const selectClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
@@ -24,9 +24,10 @@ export default function BuildDetailsFields({ value, item, disabled, onChange }: 
       <label className="space-y-1 text-sm">Category list<Input placeholder="Include the default category" maxLength={2000} value={value.categoryList} onChange={(e) => field("categoryList", e.target.value)} /></label>
       {categoryWarning(value) && <p role="status" className="text-sm text-amber-800 dark:text-amber-300 sm:col-span-2">{categoryWarning(value)}</p>}
       <p className="text-xs text-muted-foreground sm:col-span-2">Sort order is checked off after placement in each relevant category: LTO first, then New, then standard groupings.</p>
-      <label className="space-y-1 text-sm">Long-description approach<select className={selectClass} value={value.descriptionMode} onChange={(e) => field("descriptionMode", e.target.value as BuildDetails["descriptionMode"])}><option value="REQUEST">From request ({item.source.isPdpRequested ? "Designed PDP" : "Text / HTML"})</option><option value="TEXT">Basic text / HTML</option><option value="PDP">Designed PDP</option></select></label>
+      <label className="space-y-1 text-sm">Long-description approach<select className={selectClass} value={value.descriptionMode} onChange={(e) => field("descriptionMode", e.target.value as BuildDetails["descriptionMode"])}>{Object.entries(DESCRIPTION_MODES).map(([mode, label]) => <option key={mode} value={mode}>{mode === "REQUEST" ? `${label} (${item.source.isPdpRequested ? DESCRIPTION_MODES.PDP : DESCRIPTION_MODES.TEXT})` : label}</option>)}</select></label>
       <label className="space-y-1 text-sm">Designed PDP user story<Input placeholder={item.source.pdpStory || "Separate PDP task number or link"} maxLength={500} value={value.pdpStory} onChange={(e) => field("pdpStory", e.target.value)} /></label>
-      <p className="text-xs text-muted-foreground sm:col-span-2">Selecting PDP identifies the designed content approach. Check off Long Description only when that work is complete.</p>
+      <label className="space-y-1 text-sm sm:col-span-2">PDP design link<Input type="url" placeholder="https://xd.adobe.com/view/…" maxLength={2000} value={value.pdpDesignUrl} onChange={(e) => field("pdpDesignUrl", e.target.value)} /></label>
+      {value.descriptionMode === "US_PDP_CA_TLD" && <p className="text-xs text-muted-foreground sm:col-span-2">Use the design for the US PDP. Track text long descriptions separately for Canadian English and Canadian French.</p>}
       <label className="space-y-1 text-sm sm:col-span-2">Translation request / Smartling job<Input maxLength={500} value={value.translationJob} onChange={(e) => field("translationJob", e.target.value)} /></label>
       <label className="space-y-1 text-sm">Translation submission date<Input type="date" value={value.translationSubmitted} onChange={(e) => field("translationSubmitted", e.target.value)} /></label>
       <label className="space-y-1 text-sm">Translation deadline<Input type="date" value={value.translationDeadline} onChange={(e) => field("translationDeadline", e.target.value)} /></label>

@@ -54,7 +54,7 @@ SKU page sections: **Country-Wide Product Information**, **Localized Product Inf
 | Item Off-Sale Title / Message | SKU page, localized | Limited Time SKUs only (section 13) |
 | Stamp | SKU page and Family, localized | Section 3 |
 | Coupon code | **Tips & Tricks** (a legacy field), same value in every culture | Observed 78975: `SEIBLT` in US and Canada. See section 13 |
-| Configurable / FSKU, BOM, Product quantity, Compass Admin Programming | Kit and channel details are managed outside this CMS page. **Configurable options are set in Facets & Refiners**, as a manual build | Section 6 |
+| Configurable / FSKU, BOM, Product quantity, Compass Admin Programming | Kit and channel details are managed outside this CMS page. For a shared-family selector, set the refiner on each SKU and configure the selector in the product family's **Family Options** | Section 6 |
 | Image SKU(s) / image note | Product Media Items on the SKU page and the Family image | Section 5 |
 
 Ignore form notes about "Download Content Page Name" and "Off-Sale dates 2 months"; the off-sale dates are set by the campaign.
@@ -116,7 +116,9 @@ Order of work for a SKU: **Family first** (when it is new), then the SKU page. W
 
 - **SKU page, Product Media Items:** Hero Image (sort 1) and Nutritional Facts (sort 2, usually the label). "Allow Multiple Hero Images" is typically on. Alt text = the product name for that market. A SKU may also have Glamour images (observed on 78940: one Glamour and one Hero).
 - **File naming:** hero `global/products/<sku>h-01-<culture>.png` (EU: `…h-01-engb.png`, one shared hero across markets; NA observed: `global/products/78975h-01-enus.png`, `…/69462h-01-enus.png`, `…/78940h-02-enus.png`). Per-market labels (EU): `global/products/260_nlNl.gif` (`enGb`, `nlNl`, `deDe`, `plPl`, `ltLt`; IE uses the `engb` files). `h-02` to `h-09` are additional hero/glamour pictures; a trailing `_code` with no `h-N` is a label (from the content-qa-tester project).
-- Make sure the label row's **type is Nutritional Facts**, not Hero Image.
+- Use the **Nutritional Facts** media type for label images.
+- **Bundle labels in the US, Canada, and Mexico:** if the pack can contain different SKUs, leave Nutritional Facts media empty on the bundle SKU. The **Smart Ingredient** links at the bottom of the product detail page take customers to the individual SKUs, where they can read each label. If a multipack contains only copies of the same item, add that item's label to the multipack SKU as Nutritional Facts.
+- **Bundle labels in Europe:** add the component label images to the bundle SKU as Nutritional Facts, including when the pack contains different SKUs.
 - **NA images:** every US SKU going live needs an image. **Mexico** may use the es-US image or its own, SKU by SKU (confirmed; the files Design supplies decide). **Canada uses the US image** unless the packaging is Canada-specific, in which case a Canada image is supplied (observed 78975: the US page has the hero image; the Canada page has no media row). An image added for a culture and SKU defaults to the US image. When images are supplied for every culture (for example a limited-time offer with a different banner per language), add each culture's image separately.
 - **Family images:** a single Hero Image row, sort 1, same hero path, alt text = the family name.
 - **Alt text on an existing Family image row does not save when edited in place.** Delete the image row, click Add Image (the alt text auto-fills from the family name), re-enter the image path, save, and reload to verify.
@@ -125,15 +127,72 @@ Order of work for a SKU: **Family first** (when it is new), then the SKU page. W
 
 ## 6. Facets and refiners
 
-- Facet and refiner **IDs differ by market**. Match by **name**, never by ID.
+- Look up facets and refiners by name in each country, then verify the IDs in that country's catalog. For **Pet Care** under **Product Store Master-Category**, use the lowest available **Pet Care** refiner ID when the name appears more than once. The US facet lists **308** and **2737**, so select **308**. The Canadian facet lists **471**.
 - Names used: Brand, Category, Product Type, Collection, Health Interest, Dietary Need, Age/Gender Specific, Form, Application, Aroma, Fragrance. The CMS shows them as `<id> - Product Store Master-<name>` with a refiner count (observed 78940: Category, Brand, Product Type and one campaign facet, one refiner each).
 - **Duplicate look-alike facets exist** (for example Product Type 219 vs 1761; Dietary Need 214 vs 1763). Check which one the market's existing SKUs use.
 - On existing SKUs the facets are usually already correct; check them against the request rather than re-adding.
 - **If the request does not say which facets and refiners to use:** for a **bundle or limited-time SKU**, open its component SKUs in the CMS and use their facets and refiners; for a **brand-new ongoing SKU**, use judgement. Every SKU should have at least **Product Type, Category, Brand**.
-- **Facets and refiners usually need a manual build** (confirmed). The team sets them up in English and has them translated. This is also where **configurable options** are set. `TODO: confirm` the exact steps and the request columns they come from (Configurable/FSKU, BOM, Product quantity).
+- **Facets and refiners usually need a manual build** (confirmed). The team sets them up in English and has them translated.
 - **Hidden SKUs (Incrementals, Coupons) have no facets** (observed 69462, 78975).
 - **Add Facet** dialog drops the first text typed. Click the Select Facet field twice before typing.
 - Some markets lack a refiner (for example LT's Age/Gender facet has only Men and Women). Skip it and note it.
+
+### Creating refiners for a shared facet
+
+1. Open [Facets & Refiners Management](https://ctuscms.melaleuca.net/FacetsRefinersManagement) and select the country. On the **Facets** tab, find the existing facet and check its current refiner associations and localized descriptions. For the Bandanas, reuse **Family Logo-Size**. Its English label is **Size**.
+2. On the **Refiners** tab, search for the intended internal description to check for an existing record. Choose **Create New Refiner**. Enter the unique **Internal Description** in Step 1 and the shopper-facing **Localized Descriptions** in Step 3. **Step 2 (Facets & Sort Orders)** is optional. Save with **Create Refiner** and record the assigned ID.
+3. Return to the **Facets** tab and select the shared facet. Use **Add Refiners** to associate the new records, then **Save Changes**. For the Bandanas, add Small and Large after the existing apparel refiners to preserve their order. If the picker cannot find a newly created record, open the management page in a fresh browser tab and check the country again. Reopen the facet after saving and verify both associations.
+
+For a new facet, use **Create New Facet** on the **Facets** tab. Enter the internal description in Step 1 and the shopper labels in Step 3. You can save the facet before creating its refiners, then link them using **Add Refiners**. Use a product-specific internal name and short shopper labels, as in **Family Coco & Lala Soft Chews - Variety**.
+
+**Bandana records created and verified in CMS.** The full internal descriptions are **Family Logo Size-Bandana Small** and **Family Logo Size-Bandana Large**. The shopper labels are **Small** and **Large** in English, **Pequeña** and **Grande** in US Spanish, and **Petit** and **Grand** in Canadian French.
+
+| Market | Family Logo-Size facet ID | Bandana Small refiner ID | Bandana Large refiner ID |
+|---|---:|---:|---:|
+| United States | 752 | 7072 | 7073 |
+| Canada | 753 | 7070 | 7071 |
+
+### Configuring a size selector for SKUs in one family
+
+1. On each size SKU, open **Facets & Refiners** for the country and add the shared facet with only the refiner for that SKU's size. Choose **Add** in the dialog, then **Save Changes** on the SKU page. Expand the saved facet to verify its one refiner.
+2. In **Product Families**, confirm that all size SKUs are listed in **SKUs in Family**. Keep the shared family name without the size suffix and use the size-specific product name on each SKU.
+3. Reload the family page after saving the SKU facets. On the Bandana family, **Family Options** appeared after that reload. In the same country, choose **Add Facet** and select the shared facet. Leave **Is Filter** unchecked and set **Selection Control** to **Option** for both **Product Details Page** and **Shelf**.
+4. Use **Add Refiner** once per size. For the Bandanas, the menu offered the two refiners assigned to the family’s SKUs. Add Small first and Large second, then expand the facet with its chevron and confirm **Small = 1** and **Large = 2**. The family's order is independent of the shared facet's order in Management. Click **Save Changes** and reopen the family to verify the saved facet, both refiners, and both display controls. When the header says **No Selectable Facets** and the configured facet appears below it, the family has used all available facets.
+5. Repeat the SKU assignments and family setup for each applicable country. After the configuration is available on the storefront, select each size and verify the product detail page shows the corresponding SKU.
+
+**Bandana example verified in CMS:** [Family **4471 — Coco & Lala™ Pet Bandana**](https://ctuscms.melaleuca.net/ProductFamily/4471) has SKU **11560** for Small and SKU **11561** for Large. The US and Canadian family options both use the country-specific refiners above, with **Option** on the product detail page and shelf. Storefront verification is pending.
+
+**Verified reference:** US SKU **11378** (Ladies Momentum Polo: Small) has facet **752** with the apparel **Small** refiner **4008**. Family **4245** contains SKUs **11378–11382** and offers **Small, Medium, Large, XL, 2 XL** in that order. On the live page, selecting **Large** switched the item from **11378** to **11380**. [Ladies Momentum Polo product page](https://www.melaleuca.com/productstore/logo-gear/ladies-momentum-polo11378)
+
+### Assigning one facet and refiner to a SKU list
+
+1. In **Facets & Refiners Management**, select the country and check that the refiner is associated with the desired facet. Open **Bulk Product Assignment**, choose **Enter a Sku List**, paste the comma-separated SKUs, and click **Submit**.
+2. In **Assign** mode, select the active facet and refiner for that country. Click **Proceed to Confirmation** and compare the listed SKUs and both IDs to the intended assignment. Click **Apply Facet Refiner to Skus** and check for **Bulk SKU Facet Refiner saved successfully**.
+3. Repeat for the other country. Verify the saved assignment on the SKU pages or in the refiner's **Associated Products** table.
+
+The following assignments were verified for SKUs **11559, 11560, 11561, 60291, 60292, 60293, 63086, 63908, and 64300** in both markets.
+
+| Facet and refiner | US facet / refiner IDs | Canada facet / refiner IDs |
+|---|---:|---:|
+| Product Store Master-Brand → Coco & Lala | 342 / 7078 | 353 / 7079 |
+| Product Store Master-Category → Pet Care | 347 / 308 | 354 / 471 |
+
+### Configuring choices for an FSKU bundle
+
+1. Assign the family facet and the matching refiner to each selectable single SKU. Assign the same facet with all eligible refiners to the bundle SKU. Use the pack's actual choices. For example, the Complete Pet Wellness Bundle includes both Soft Chews as fixed items and offers a choice of Bandana size.
+2. On the bundle's product family page, open **FSkus Options** and expand the entry for the bundle SKU and its FSKU. The Shakeables reference has the same facet and eligible refiners here, with **Is Filter** unchecked and **Selection Control** set to **Image** for **Product Details Page** and **Shelf**. The family rows set the choice order and reference each corresponding single SKU's hero image, with localized alt and hover text.
+3. Once the configuration is available on the storefront, verify each choice and any supported combination. For a mix-and-match 2-pack, check two of the same variety and one of each.
+
+**Verified reference in the US CMS.** **63981 — Koala Pals™ Shakeables 2-Pack** uses **Family Shakeables - Flavor** (**1229**) with Rich Milk Chocolate (**5900**), Smooth Strawberry (**5903**), and Cookies & Cream (**6714**). Single SKU **60123** uses only **5900** on that facet. The bundle family lists the three choices in that order under **FSkus Options → F2294**. [Shakeables 2-Pack family](https://ctuscms.melaleuca.net/ProductFamily/3606)
+
+**Coco & Lala SKU assignments verified in CMS.** The Soft Chews facet is **Family Coco & Lala Soft Chews - Variety**. Its shopper labels are **Variety**, **Variedad**, and **Variété**. Single SKU **60291** uses Gut Health, and **60292** uses Hip & Joint. Soft Chews 2-Pack **63908** has both refiners. Complete Pet Wellness Bundle **64300** has both Bandana size refiners from the Family Logo-Size table above. The family **FSkus Options** setup for **63908** and **64300** is pending.
+
+| Market | Soft Chews Variety facet ID | Gut Health refiner ID | Hip & Joint refiner ID |
+|---|---:|---:|---:|
+| United States | 1531 | 7074 | 7075 |
+| Canada | 1532 | 7076 | 7077 |
+
+The temporary US Spanish labels for the refiners are **Salud intestinal** and **Cadera y articulaciones**. The temporary Canadian French labels are **Santé intestinale** and **Hanches et articulations**.
 
 ## 7. Building a market that has no data yet
 
@@ -234,13 +293,13 @@ A SKU going live at a special event (launch, convention) is also Hidden until go
 - **Before launch** (not on launch day itself), swap the holds for the permanent setup: turn Hidden off, turn the Force Product Detail Page Flag off (`TODO: confirm` that it is turned off), and replace the Hidden Event category with the permanent categories, setting the real Default Category and Default Category URL.
 - Anything the request does not say (Item Off-Sale wording, facets, recommended products, media not yet supplied) is left blank until it is confirmed.
 
-None of the Black Week SKUs were configurable. For a configurable SKU (options are set in Facets & Refiners, a manual build), the earlier work document describes adding a "Family"/"Promo" facet to the SKU and again to the Product Family under its FSkus Options, with "Image" for both product details page and shelf. `TODO: confirm` and get an example before building one.
+See section 6 for shared-family size selectors and the Shakeables example of **FSkus Options**. `TODO: verify` how the request's BOM and product quantity map to the FSKU choices.
 
 ## 14. Work around the SKU build (separate tasks)
 
 - **Validation before build:** the SKU Validation dashboard shows, for a list of SKUs, whether they have valid web sales channels, price and points. Compass Admin (Tools > Product Details) shows the same per SKU. A SKU is ready to build if it has valid sales channels and is live; confirm price and product points are set. If its channels are already live, check with the category department before changing anything. (The product service's `GlobalProductInformation` call returns the same availability, price and points per country.)
 - **Category sort order:** newly built SKUs are added automatically at the bottom of the category sort order. Rearranging the Sort Order Family list (Product Category Management, https://ctuscms.melaleuca.net/ProductCategories) is a **separate task** done before go-live. It applies to Open Stock SKUs, not to Coupons or Promotions.
-- **After the build:** the daily push brings the family into Sitecore. The product detail page, the text long description (a Rich Text component on the Detail Page item) and any ingredient label are built in **Sitecore**, not in the CMS.
+- **After the build:** the daily push brings the family into Sitecore. Build the product detail page and its Rich Text long description in **Sitecore**. Follow section 5 for CMS label media and the Smart Ingredient links used on North American product detail pages for bundles that can contain different SKUs.
 
 ## 15. North America and Mexico (details)
 

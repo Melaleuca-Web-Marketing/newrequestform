@@ -1,4 +1,4 @@
-import { BUILD_STEPS, COPY_LOCALES, COUPON_STEPS, INCREMENTAL_STEPS } from "./buildSheet";
+import { BUILD_STEPS, COPY_LOCALES, COUPON_STEPS, INCREMENTAL_STEPS, MARKET_DESCRIPTION_STEPS } from "./buildSheet";
 
 const SAVINGS_LABELS: Record<string, string> = {
   enUS: "US savings", esUS: "US Spanish savings", enCA: "Canada savings", frCA: "Canada French savings", esMX: "Mexico savings",
@@ -12,7 +12,7 @@ export function stepLabel(key: string): string {
     return `${COPY_LOCALES[locale as keyof typeof COPY_LOCALES] ?? locale} copy`;
   }
   if (key.startsWith("savings.")) return SAVINGS_LABELS[key.slice(8)] ?? key.slice(8);
-  const all: Record<string, string> = { ...BUILD_STEPS, ...INCREMENTAL_STEPS, ...COUPON_STEPS };
+  const all: Record<string, string> = { ...BUILD_STEPS, ...INCREMENTAL_STEPS, ...COUPON_STEPS, ...MARKET_DESCRIPTION_STEPS };
   return all[key] ?? key;
 }
 

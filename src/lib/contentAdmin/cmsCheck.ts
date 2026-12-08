@@ -13,7 +13,7 @@ export type CmsMarket = "enUS" | "enCA" | "esMX";
 export type CmsByCulture<T> = Partial<Record<string, T>>;
 
 export interface CmsMarketFlags {
-  hidden: boolean;
+  hidden: boolean | null;
   /** The Force Product Detail Page Flag: lets a hidden SKU still generate its detail page item after a push. */
   force: boolean;
   isCoupon: boolean;
@@ -24,11 +24,17 @@ export interface CmsMediaItem {
   path: string;
   sortOrder: number;
 }
-export interface CmsFacet {
-  /** The facet's name without the "Product Store Master-" prefix, e.g. "Category". */
-  name: string;
-  refiners: string[];
-}
+const cmsFacetEntry = z.object({ id: z.number().nullable(), name: z.string(), label: z.string().optional() });
+const cmsFacetSchema = cmsFacetEntry.extend({ refiners: z.array(cmsFacetEntry) });
+export type CmsFacet = z.infer<typeof cmsFacetSchema>;
+const cmsFamilyCategorySchema = z.object({
+  id: z.number().int(), name: z.string(), sortOrder: z.number().int().nullable(), isDefault: z.boolean(),
+});
+const cmsMarketCategoriesSchema = z.object({
+  categories: z.array(cmsFamilyCategorySchema).nullable(), message: z.string().optional(),
+});
+export type CmsFamilyCategory = z.infer<typeof cmsFamilyCategorySchema>;
+export type CmsFamilyCategories = Partial<Record<CmsMarket, z.infer<typeof cmsMarketCategoriesSchema>>>;
 /** What the CMS holds for a SKU, as the content endpoint returns it. */
 export interface CmsContent {
   names: CmsByCulture<string>;
@@ -53,6 +59,7 @@ export interface CmsFamily {
   images: { type: string; path: string }[];
   /** The image path attached to each SKU in the family. */
   skuImages: Record<string, string>;
+  categories?: CmsFamilyCategory[];
 }
 export interface CmsSnapshot {
   sku: string;
@@ -62,6 +69,8 @@ export interface CmsSnapshot {
   family: CmsFamily | null;
   /** The ids of the families the SKU is in (a SKU is in at most one); empty when it has none or the family was not asked for. */
   familyIds: number[];
+  /** Family category assignments read separately in each country. */
+  familyCategories?: CmsFamilyCategories;
   /** What could not be read, keyed "content" / "family": a step that depends on it is not checked, rather than called a mismatch. */
   errors: Record<string, string>;
 }
@@ -93,6 +102,17 @@ export interface CmsExpectation {
 
 export interface CmsImage { label: string; path: string }
 
+const CmsReviewSchema = z.object({
+  decision: z.enum(["CONFIRMED", "EXCEPTION"]),
+  reason: z.string(), actorEmail: z.string(), at: z.string().datetime(), evidence: z.string(),
+});
+export const CmsReviewInput = z.object({
+  action: z.literal("cms-review"), version: z.number().int().nonnegative(),
+  key: z.string().min(1).max(80), evidence: z.string().regex(/^[a-f0-9]{32}$/),
+  decision: z.enum(["CONFIRMED", "EXCEPTION", "REOPEN"]), reason: z.string().trim().max(1000),
+}).refine((input) => input.decision !== "EXCEPTION" || Boolean(input.reason), { path: ["reason"], message: "Enter a reason for the exception." });
+export type CmsReviewAction = z.infer<typeof CmsReviewInput>;
+
 export const CmsCheckSchema = z.object({
   status: z.enum(["MATCH", "MISMATCH", "INCOMPLETE"]),
   checkedAt: z.string().datetime(),
@@ -102,13 +122,31 @@ export const CmsCheckSchema = z.object({
   images: z.array(z.object({ label: z.string(), path: z.string() })).default([]),
   /** The family the SKU was found in, so the Family ID cell can be filled and checked. */
   familyIds: z.array(z.number()).default([]),
-  steps: z.record(z.string(), z.object({ outcome: z.enum(["match", "mismatch", "missing", "unchecked"]), message: z.string() })),
+  familyCategories: z.object({ enUS: cmsMarketCategoriesSchema.optional(), enCA: cmsMarketCategoriesSchema.optional(), esMX: cmsMarketCategoriesSchema.optional() }).optional(),
+  /** The saved SKU toggle by market. Null means the CMS did not return a boolean. */
+  skuHidden: z.object({ enUS: z.boolean().nullable().optional(), enCA: z.boolean().nullable().optional(), esMX: z.boolean().nullable().optional() }).optional(),
+  /** Absent on older checks. Null for a market means the service returned no facet data for it. */
+  skuFacets: z.object({
+    markets: z.object({ enUS: z.array(cmsFacetSchema).nullable().optional(), enCA: z.array(cmsFacetSchema).nullable().optional(), esMX: z.array(cmsFacetSchema).nullable().optional() }),
+    message: z.string().optional(),
+  }).optional(),
+  steps: z.record(z.string(), z.object({ outcome: z.enum(["match", "mismatch", "missing", "unchecked"]), message: z.string(), evidence: z.string().optional() })),
+  reviews: z.record(z.string(), CmsReviewSchema).optional(),
 });
 export type CmsCheck = z.infer<typeof CmsCheckSchema>;
 export type CmsStepResult = CmsCheck["steps"][string];
 
 export function readCmsCheck(json?: string | null): CmsCheck | null {
   try { return CmsCheckSchema.parse(JSON.parse(json || "null")); } catch { return null; }
+}
+
+export function reviewableCmsFinding(step: CmsStepResult | undefined): boolean {
+  return Boolean(step?.evidence && (step.outcome === "mismatch" || step.outcome === "missing"));
+}
+
+export function cmsFindingReview(check: CmsCheck | null | undefined, key: string) {
+  const review = check?.reviews?.[key];
+  return review && reviewableCmsFinding(check?.steps[key]) && review.evidence === check?.steps[key].evidence ? review : undefined;
 }
 
 /** Normalize layout and punctuation differences. Keep trademark symbols when comparing product names. */
@@ -173,9 +211,9 @@ export function verifyCms(expected: CmsExpectation, cms: CmsSnapshot): Record<st
     if (!content) steps.hidden = nothing();
     else {
       const flags = expected.markets.map((m) => [m, content.flags[m as CmsMarket]] as const);
-      const none = flags.filter(([, f]) => !f).map(([m]) => MARKET_NAME[m] ?? m);
-      const visible = flags.filter(([, f]) => f && !f.hidden).map(([m]) => MARKET_NAME[m] ?? m);
-      steps.hidden = visible.length ? mismatch(`Not hidden in the CMS (${visible.join(", ")}).`) : none.length ? missing(`No record for ${none.join(", ")} in the CMS yet.`) : match("Hidden in the CMS.");
+      const none = flags.filter(([, f]) => f?.hidden == null).map(([m]) => MARKET_NAME[m] ?? m);
+      const visible = flags.filter(([, f]) => f?.hidden === false).map(([m]) => MARKET_NAME[m] ?? m);
+      steps.hidden = visible.length ? mismatch(`Not hidden in the CMS (${visible.join(", ")}).`) : none.length ? missing(`No Hidden toggle value for ${none.join(", ")} in the CMS.`) : match("Hidden in the CMS.");
     }
   }
 
@@ -261,7 +299,7 @@ export function verifyCms(expected: CmsExpectation, cms: CmsSnapshot): Record<st
       const have = content.facets[(expected.markets[0] ?? "enUS") as CmsMarket] ?? [];
       if (!have.length) steps.facets = missing("No facets set in the CMS yet.");
       else {
-        const refiners = new Set(have.flatMap((f) => f.refiners.map((r) => normalizeText(r).toLowerCase())));
+        const refiners = new Set(have.flatMap((f) => f.refiners.flatMap((r) => [r.name, r.label].filter(Boolean).map((name) => normalizeText(name).toLowerCase()))));
         const absent = expected.facets.flatMap((f) => f.values.filter((v) => !refiners.has(normalizeText(v).toLowerCase())).map((v) => `${f.name}: ${v}`));
         steps.facets = absent.length ? mismatch(`Not in the CMS: ${absent.join("; ")}.`) : match();
       }
@@ -293,20 +331,24 @@ export function cmsStatus(steps: Record<string, CmsStepResult>): CmsCheck["statu
 
 type CmsItem = { cmsCheck: CmsCheck | null; cmsCheckStale: boolean };
 export function cmsCheckCounts(item: CmsItem) {
-  const results = Object.values(item.cmsCheck?.steps ?? {});
+  const entries = Object.entries(item.cmsCheck?.steps ?? {});
+  const results = entries.filter(([key]) => !cmsFindingReview(item.cmsCheck, key)).map(([, result]) => result);
   return {
     differ: results.filter((s) => s.outcome === "mismatch").length,
     pending: results.filter((s) => s.outcome === "missing").length,
     unchecked: results.filter((s) => s.outcome === "unchecked").length,
-    total: results.length,
+    total: entries.length,
   };
 }
 export function cmsCheckLabel(item: CmsItem) {
   if (!item.cmsCheck) return "Not checked against the CMS";
   if (item.cmsCheckStale) return "CMS check out of date";
   const { differ, pending, unchecked } = cmsCheckCounts(item);
+  const reviewed = Object.keys(item.cmsCheck.reviews ?? {}).filter((key) => cmsFindingReview(item.cmsCheck, key)).length;
   if (unchecked) return `CMS check incomplete (${unchecked} ${unchecked === 1 ? "step" : "steps"} not checked)`;
-  return differ ? `${differ} ${differ === 1 ? "step differs" : "steps differ"} from the CMS` : pending ? `${pending} ${pending === 1 ? "step" : "steps"} not built in the CMS yet` : "Matches the CMS";
+  return differ ? `${differ} ${differ === 1 ? "step differs" : "steps differ"} from the CMS`
+    : pending ? `${pending} ${pending === 1 ? "step" : "steps"} not built in the CMS yet`
+    : reviewed ? `${reviewed} CMS ${reviewed === 1 ? "finding" : "findings"} reviewed` : "Matches the CMS";
 }
 
 /** Whether the CMS check applies to a row: an imported request in a market the product service covers (not EU/VIP), not cancelled, with a SKU number. */

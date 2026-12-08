@@ -1,6 +1,7 @@
 import { z } from "zod";
 import prisma from "../../../lib/prisma";
 import { ensureImportTracking } from "@/lib/contentAdmin/importBuild.server";
+import { validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
 
 export const ROW_STATUSES = ["STAGED", "ACCEPTED", "REJECTED"] as const;
 export const RowStatusInput = z.object({
@@ -11,16 +12,73 @@ export const RowStatusInput = z.object({
 });
 export type RowStatusInput = z.infer<typeof RowStatusInput>;
 
+export const ProductNameCorrectionInput = z.object({
+  action: z.literal("correct-product-name"),
+  expectedUpdatedAt: z.string().datetime(),
+  variantId: z.string().min(1).max(200),
+  productName: z.string().trim().min(1, "Enter a product name.").max(500).regex(/^[^\r\n]*$/, "Enter the name on one line."),
+});
+type ProductNameCorrectionInput = z.infer<typeof ProductNameCorrectionInput>;
+
 /** The row changed since the reviewer loaded it. */
 export class RowConflict extends Error {}
 /** The change is not allowed (e.g. accepting a superseded version). */
 export class RowBlocked extends Error {}
 
-async function newerVersion(row: { entityType: string; entityKey: string; sprintMonth: string; version: number }) {
-  return prisma.importRow.findFirst({
+async function newerVersion(row: { entityType: string; entityKey: string; sprintMonth: string; version: number }, client: Pick<typeof prisma, "importRow"> = prisma) {
+  return client.importRow.findFirst({
     where: { entityType: row.entityType, entityKey: row.entityKey, sprintMonth: row.sprintMonth, version: { gt: row.version } },
     orderBy: { version: "desc" },
     select: { version: true },
+  });
+}
+
+/** Correct one localized block on the current import while preserving its uploaded source and acceptance. */
+export async function correctImportedProductName(id: number, input: ProductNameCorrectionInput, actorEmail: string) {
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.importRow.findUnique({ where: { id } });
+    if (!row) return null;
+    if (row.updatedAt.toISOString() !== input.expectedUpdatedAt) throw new RowConflict("This request changed. Refresh before editing it.");
+    if (row.entityType !== "SKU" || row.status === "REJECTED") throw new RowBlocked("Product names can be corrected on staged or accepted SKU imports.");
+    if (await newerVersion(row, tx)) throw new RowBlocked("A newer version exists. Open it to correct the product name.");
+
+    const parsed = JSON.parse(row.parsedJson) as SkuRequest;
+    const variant = parsed.variants.find((entry) => entry.id === input.variantId);
+    if (!variant) throw new RowBlocked("That localized copy block could not be found.");
+    const issues = JSON.parse(row.issuesJson) as ParseIssue[];
+    const summary = { id: row.id, status: row.status, updatedAt: row.updatedAt.toISOString(), label: row.entityLabel, errorCount: row.errorCount, warningCount: row.warningCount };
+    if (variant.productName === input.productName) return { row: summary, parsed, issues };
+
+    const updatedAt = new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1));
+    variant.productNameCorrection = {
+      original: variant.productNameCorrection?.original ?? variant.productName,
+      updatedBy: actorEmail,
+      updatedAt: updatedAt.toISOString(),
+    };
+    variant.productName = input.productName;
+
+    const field = `productName.${variant.id}`;
+    const nextIssues = [
+      ...issues.filter((issue) => issue.field !== field),
+      ...validateSkuRequest(parsed).filter((issue) => issue.field === field),
+    ];
+    const label = parsed.variants[0]?.productName || parsed.title;
+    const errorCount = nextIssues.filter((issue) => issue.severity === "error").length;
+    const warningCount = nextIssues.filter((issue) => issue.severity === "warning").length;
+    const saved = await tx.importRow.updateMany({
+      where: { id, updatedAt: row.updatedAt },
+      data: { parsedJson: JSON.stringify(parsed), entityLabel: label, issuesJson: JSON.stringify(nextIssues), errorCount, warningCount, updatedAt },
+    });
+    if (!saved.count) throw new RowConflict("This request changed. Refresh before editing it.");
+
+    if (row.status === "ACCEPTED") {
+      // A check started against the previous name must finish before the edit or fail its version check.
+      await tx.importTracking.updateMany({
+        where: { entityType: row.entityType, entityKey: row.entityKey, sprintMonth: row.sprintMonth },
+        data: { version: { increment: 1 } },
+      });
+    }
+    return { row: { ...summary, updatedAt: updatedAt.toISOString(), label, errorCount, warningCount }, parsed, issues: nextIssues };
   });
 }
 

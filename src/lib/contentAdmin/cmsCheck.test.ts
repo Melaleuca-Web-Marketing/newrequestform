@@ -173,9 +173,10 @@ test("Pack Savings goes in Pack Savings: a filled percent is a difference, and s
 
 test("facets are matched by name, whatever the IDs", () => {
   const wants = { ...skuWants, images: false, label: false, stamps: undefined, facets: [{ name: "Brand", values: ["Sei Bella"] }, { name: "Product Type", values: ["Treatment"] }] };
-  const facets = { enUS: [{ name: "Category", refiners: ["Beauty"] }, { name: "Brand", refiners: ["Sei Bella"] }, { name: "Product Type", refiners: ["Treatment", "Tratamiento"] }] };
+  const brand = { id: 342, name: "Product Store Master-Brand", refiners: [{ id: 10, name: "Sei Bella" }] };
+  const facets = { enUS: [{ id: 347, name: "Product Store Master-Category", refiners: [{ id: 11, name: "Beauty" }] }, brand, { id: 343, name: "Product Store Master-Product Type", refiners: [{ id: 12, name: "Skin Treatment", label: "Treatment" }] }] };
   assert.equal(verifyCms(wants, snapshot(launched({ facets }))).facets.outcome, "match");
-  const absent = verifyCms(wants, snapshot(launched({ facets: { enUS: [{ name: "Brand", refiners: ["Sei Bella"] }] } }))).facets;
+  const absent = verifyCms(wants, snapshot(launched({ facets: { enUS: [brand] } }))).facets;
   assert.equal(absent.outcome, "mismatch");
   assert.match(absent.message, /Product Type: Treatment/);
   assert.equal(verifyCms(wants, snapshot(launched())).facets.outcome, "missing");

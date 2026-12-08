@@ -14,7 +14,7 @@ test("build fields preserve separate PDP, translation milestones, issue types, a
 });
 
 test("rejects invalid calendar dates, IDs, protocols, and unknown checkoff fields", () => {
-  for (const value of [{ translationSubmitted: "2026-02-30" }, { translationDeadline: "2026-13-01" }, { familyId: "abc" }, { defaultCategory: "cat" }, { categoryList: "369, cat" }, { urlPath: "javascript:alert(1)" }, { urlPath: "//external.example/path" }]) {
+  for (const value of [{ translationSubmitted: "2026-02-30" }, { translationDeadline: "2026-13-01" }, { familyId: "abc" }, { defaultCategory: "cat" }, { categoryList: "369, cat" }, { urlPath: "javascript:alert(1)" }, { urlPath: "//external.example/path" }, { pdpDesignUrl: "javascript:alert(1)" }, { pdpDesignUrl: "https:relative" }]) {
     assert.equal(BuildDetailsInput.safeParse(value).success, false);
   }
   assert.equal(CheckoffInput.safeParse({ action: "checkoff", version: 0, key: "unknown", status: "DONE", initials: "JT", sourceUpdatedAt: "2026-11-16T12:00:00Z" }).success, false);

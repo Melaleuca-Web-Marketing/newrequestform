@@ -61,6 +61,13 @@ export function stepFingerprints(request: SkuRequest, stampOverride = ""): Recor
   out.defaultCategory = hash(request.categories);
   out.categoryList = hash(request.categories);
   out.longDescription = hash(request.variants.map((v) => [v.id, v.longDescriptionHtml]));
+  if (out["copy.enUS"] || out["copy.esUS"]) out["pdp.us"] = hash(request.sku);
+  if (out["copy.enCA"] || out["copy.frCA"]) {
+    const enCA = request.variants.find((v) => v.cultures.includes("enCA"))?.longDescriptionHtml ?? "";
+    const frCA = request.variants.find((v) => v.cultures.includes("frCA"))?.longDescriptionHtml;
+    out["tld.enCA"] = hash(enCA);
+    out["tld.frCA"] = hash(frCA || enCA);
+  }
   out.liveSku = hash([request.launchDate, request.offSaleDate ?? null]);
   return out;
 }

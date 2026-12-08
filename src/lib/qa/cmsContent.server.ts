@@ -1,4 +1,4 @@
-import type { CmsContent, CmsFacet, CmsFamily, CmsMarket, CmsMediaItem, CmsSnapshot } from "@/lib/contentAdmin/cmsCheck";
+import type { CmsContent, CmsFacet, CmsFamily, CmsFamilyCategories, CmsMarket, CmsMediaItem, CmsSnapshot } from "@/lib/contentAdmin/cmsCheck";
 import { productApiGet } from "./skuSetup.server";
 import { createTtlCache } from "./ttlCache.server";
 
@@ -51,6 +51,12 @@ function perCulture<T>(entries: unknown, pick: (entry: Upstream) => T | null): R
 }
 const perMarket = (value: unknown): Upstream[] => list(value).filter((entry) => COUNTRY_MARKET[text(entry.country)]);
 
+function facetEntry(entry: Upstream, market: CmsMarket) {
+  const translations = perCulture(entry.cultures, (c) => text(c.text).trim() || null);
+  const label = translations[market];
+  return { id: num(entry.id), name: text(entry.name).trim() || label || "", ...(label ? { label } : {}) };
+}
+
 export function readContent(json: Upstream): CmsContent {
   const content: CmsContent = {
     names: perCulture(json.productNames, (e) => text(e.text)),
@@ -66,16 +72,16 @@ export function readContent(json: Upstream): CmsContent {
   const legacy = (json.legacyProductInformation ?? {}) as Upstream;
   for (const t of list(legacy.productImportTransitions)) {
     const market = COUNTRY_MARKET[text(t.countryName)];
-    if (market) content.flags[market] = { hidden: t.isHidden === true, force: t.forceProductDetailPageFlag === true, isCoupon: t.isCoupon === true };
+    if (market) content.flags[market] = { hidden: typeof t.isHidden === "boolean" ? t.isHidden : null, force: t.forceProductDetailPageFlag === true, isCoupon: t.isCoupon === true };
   }
   for (const entry of perMarket(json.selectedStamps)) content.stamps[COUNTRY_MARKET[text(entry.country)]] = list(entry.stamps).map((s) => text(s.name)).filter(Boolean);
   for (const entry of perMarket(json.selectedFacets)) {
-    content.facets[COUNTRY_MARKET[text(entry.country)]] = list(entry.facets).map((facet): CmsFacet => {
-      const english = list(facet.cultures).find((c) => /^en-/i.test(text(c.culture)));
-      const name = text(english?.text) || text(facet.name).replace(/^.*?-/, "");
-      const refiners = list(facet.refiners).flatMap((r) => [text(r.name), text(list(r.cultures).find((c) => /^en-/i.test(text(c.culture)))?.text)]).map((s) => s.trim()).filter(Boolean);
-      return { name: name.trim(), refiners: [...new Set(refiners)] };
-    });
+    const market = COUNTRY_MARKET[text(entry.country)];
+    if (!Array.isArray(entry.facets)) continue;
+    content.facets[market] = list(entry.facets).map((facet): CmsFacet => ({
+      ...facetEntry(facet, market),
+      refiners: list(facet.refiners).map((refiner) => facetEntry(refiner, market)),
+    }));
   }
   for (const entry of list(json.mediaItemsCulture)) {
     const culture = APP_CULTURES[text(entry.culture).toLowerCase()];
@@ -94,7 +100,13 @@ export function readFamily(json: Upstream): CmsFamily {
   }
   const skuImages: CmsFamily["skuImages"] = {};
   for (const s of list(json.skus)) if (text(s.sku) && text(s.imagePath)) skuImages[text(s.sku)] = text(s.imagePath);
-  return { heroImage, images, skuImages };
+  const categories = Array.isArray(json.familyCategories) ? list(json.familyCategories).flatMap((row) => {
+    const id = num(row?.categoryId);
+    if (id === null || !Number.isSafeInteger(id) || id <= 0) return [];
+    const order = num(row.sortOrder);
+    return [{ id, name: text(row.categoryName).trim(), isDefault: row.isDefaultCategory === true, sortOrder: Number.isSafeInteger(order) ? order : null }];
+  }) : undefined;
+  return { heroImage, images, skuImages, ...(categories ? { categories } : {}) };
 }
 
 /** The family ids from the family-ids endpoint the CMS pages call: { "<sku>": [id] }, or {} when the SKU is in no family. (The content endpoint's own family list is always empty.) */
@@ -116,23 +128,43 @@ const fetchFamily = (id: number, country: string, fresh: boolean) =>
     return json ? readFamily(json) : null;
   });
 
+async function fetchMarketFamily(sku: string, market: CmsMarket, fresh: boolean) {
+  const result: { ids: number[]; family: CmsFamily | null; error?: string } = { ids: [], family: null };
+  try {
+    result.ids = await fetchFamilyIds(sku, market, fresh);
+    if (result.ids.length) result.family = await fetchFamily(result.ids[0], FAMILY_COUNTRY[market], fresh);
+  } catch (error) {
+    result.error = error instanceof Error ? error.message : "Unable to read the CMS family.";
+  }
+  return result;
+}
+
 /**
- * Read a SKU's content (one call that covers every country and language) and, when `family` is set, its family (two more calls: the family
- * id from the family-ids endpoint, then the family). `markets` are cultures like enUS; a request only in markets the service does not cover
- * is not asked about. Something that could not be read is recorded in `errors` instead of throwing, so the rest of the sheet is still checked.
+ * Read a SKU's content once and, when `family` is set, resolve its family in each requested country. The first country still supplies
+ * the family image and IDs used by the existing checks. Category assignments and read failures are specific to each market.
  */
 export async function getCmsSnapshot(sku: string, markets: string[], { fresh = false, family = true }: { fresh?: boolean; family?: boolean } = {}): Promise<CmsSnapshot> {
   const snapshot: CmsSnapshot = { sku, content: null, family: null, familyIds: [], errors: {} };
   const wanted = [...new Set(markets.filter((m): m is CmsMarket => m in FAMILY_COUNTRY))];
   if (!wanted.length) return snapshot;
-  const [content, ids] = await Promise.allSettled([fetchContent(sku, fresh), family ? fetchFamilyIds(sku, wanted[0], fresh) : Promise.resolve([] as number[])]);
-  if (content.status === "fulfilled") snapshot.content = content.value;
-  else snapshot.errors.content = content.reason instanceof Error ? content.reason.message : "Unable to read the CMS.";
-  if (ids.status === "rejected") snapshot.errors.family = ids.reason instanceof Error ? ids.reason.message : "Unable to read the CMS.";
-  else if (ids.value.length) {
-    snapshot.familyIds = ids.value;
-    try { snapshot.family = await fetchFamily(ids.value[0], FAMILY_COUNTRY[wanted[0]], fresh); }
-    catch (error) { snapshot.errors.family = error instanceof Error ? error.message : "Unable to read the CMS."; }
+  const [content, families] = await Promise.all([
+    fetchContent(sku, fresh).then((value) => ({ value }), (error: unknown) => ({ error })),
+    family ? Promise.all(wanted.map(async (market) => [market, await fetchMarketFamily(sku, market, fresh)] as const)) : Promise.resolve([]),
+  ]);
+  if ("value" in content) snapshot.content = content.value;
+  else snapshot.errors.content = content.error instanceof Error ? content.error.message : "Unable to read the CMS.";
+  if (families.length) {
+    const primary = families[0][1];
+    snapshot.familyIds = primary.ids;
+    snapshot.family = primary.family;
+    if (primary.error) snapshot.errors.family = primary.error;
+    const categoryReads: CmsFamilyCategories = {};
+    for (const [market, result] of families) {
+      const categories = result.family?.categories ?? null;
+      const message = result.error || (!result.ids.length ? "No CMS family assigned." : "Category data unavailable.");
+      categoryReads[market] = { categories, ...(categories === null ? { message } : {}) };
+    }
+    snapshot.familyCategories = categoryReads;
   }
   return snapshot;
 }

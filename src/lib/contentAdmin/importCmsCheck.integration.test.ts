@@ -10,6 +10,7 @@ import { incrementalFile } from "../import/testIncrementalWorkbook";
 import { euIncrementalDocx, skuTableDocx } from "../import/testDocx";
 import { attentionItems } from "./attention";
 import { cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
+import { cmsCheckCounts, cmsFindingReview, CmsReviewInput } from "./cmsCheck";
 import type { CmsContent, CmsSnapshot } from "./cmsCheck";
 import type { TranslationJob } from "./translation";
 
@@ -70,8 +71,8 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
   execFileSync(process.execPath, [resolve("node_modules/prisma/build/index.js"), "db", "push", "--schema", "prisma/schema.generated.prisma"], { env: process.env, stdio: "pipe" });
   const { default: prisma } = await import("../../../lib/prisma");
   const { stageImportFiles, getBatchRows } = await import("../import/stage.server");
-  const { setRowStatus } = await import("../import/review.server");
-  const { getImportBuildItems, runImportCmsCheck, recordImportCheckoff, saveImportTracking, ImportTrackingConflict, CmsCheckNotApplicable } = await import("./importBuild.server");
+  const { correctImportedProductName, ProductNameCorrectionInput, RowConflict, setRowStatus } = await import("../import/review.server");
+  const { getImportBuildItems, runImportCmsCheck, recordImportCheckoff, recordImportCmsReview, saveImportTracking, ImportTrackingConflict, CmsCheckNotApplicable, CmsFindingChanged } = await import("./importBuild.server");
   const { CheckoffInput } = await import("./buildSheet");
   const options = { profile: "AUTO", uploadedBy: "tester@example.com", uploadsDir: join(dir, "uploads"), sprintMonth: "2026-12" };
   const stage = async (data: Buffer, fileName: string) => (await getBatchRows((await stageImportFiles([{ fileName, data }], options)).batchId))!;
@@ -126,6 +127,28 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     assert.deepEqual(Object.keys(item.checkoffs).sort(), ["copy.enCA", "copy.enUS", "copy.esUS", "copy.frCA", "couponCode", "incrementalSku", "savings.enUS"]);
     assert.equal(item.checkoffs["copy.enUS"].initials, "JT");
 
+    const reviewInput = (key: string, decision: "CONFIRMED" | "EXCEPTION" | "REOPEN", reason = "") => ({
+      action: "cms-review" as const, version: item.tracking.version, evidence: item.cmsCheck!.steps[key].evidence!, key, decision, reason,
+    });
+    const savings = "savings.enCA";
+    assert.equal(CmsReviewInput.safeParse(reviewInput(savings, "EXCEPTION")).success, false);
+    item = (await recordImportCmsReview(item.id, CmsReviewInput.parse(reviewInput(savings, "EXCEPTION", "Approved Canadian promotion amount.")), "reviewer@example.com"))!;
+    assert.equal(item.cmsCheck?.steps[savings].outcome, "mismatch");
+    assert.equal(cmsCheckCounts(item).differ, 1);
+    assert.equal(cmsFindingReview((await current("100")).cmsCheck, savings)?.actorEmail, "reviewer@example.com");
+    assert.equal(item.checkoffs[savings], undefined);
+    const mismatched = (amount: number) => reading(built({ packSavings: { enUS: 3.25, enCA: amount }, flags: { enCA: { hidden: false, force: false, isCoupon: false } } }));
+    item = (await runImportCmsCheck(item.id, item.tracking.version, "tester@example.com", { read: mismatched(3.25) }))!;
+    assert.equal(cmsFindingReview(item.cmsCheck, savings)?.decision, "EXCEPTION");
+    const oldEvidence = reviewInput(savings, "CONFIRMED").evidence;
+    item = (await runImportCmsCheck(item.id, item.tracking.version, "tester@example.com", { read: mismatched(3.5) }))!;
+    assert.equal(cmsFindingReview(item.cmsCheck, savings), undefined);
+    await assert.rejects(recordImportCmsReview(item.id, { ...reviewInput(savings, "CONFIRMED"), evidence: oldEvidence }, "reviewer@example.com"), CmsFindingChanged);
+    item = (await recordImportCmsReview(item.id, CmsReviewInput.parse(reviewInput(savings, "CONFIRMED")), "reviewer@example.com"))!;
+    assert.equal(cmsFindingReview(item.cmsCheck, savings)?.decision, "CONFIRMED");
+    item = (await recordImportCmsReview(item.id, CmsReviewInput.parse(reviewInput(savings, "REOPEN")), "reviewer@example.com"))!;
+    assert.equal(cmsFindingReview(item.cmsCheck, savings), undefined);
+
     // A CMS difference warns but never decides whether the row is done: that stays with the checklist and the SKU API.
     const { isBuildComplete } = await import("./types");
     assert.equal(isBuildComplete(item), false, "no steps are initialled yet, whatever the CMS says");
@@ -148,9 +171,19 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     let full = await current("700");
     assert.equal(full.build.familyId, "");
     const inFamily = (ids: number[]) => reading({ ...built(), sku: "700", familyIds: ids });
-    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4460]) }))!;
+    const assigned = { id: 342, name: "Product Store Master-Brand", refiners: [{ id: 7078, name: "Coco & Lala" }] };
+    const familyCategories = { enUS: { categories: [{ id: 415, name: "Hidden Event", isDefault: true, sortOrder: 28 }] }, enCA: { categories: [{ id: 415, name: "Hidden Event", isDefault: true, sortOrder: 63 }] } };
+    const withFacets = { ...built({ facets: { enUS: [assigned], enCA: [] }, flags: { enUS: { hidden: true, force: false, isCoupon: false }, enCA: { hidden: false, force: false, isCoupon: false } } }), sku: "700", familyIds: [4460], familyCategories };
+    full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: reading(withFacets) }))!;
     assert.equal(full.build.familyId, "4460");
+    assert.deepEqual((await current("700")).cmsCheck?.skuFacets?.markets, { enUS: [assigned], enCA: [] });
+    assert.deepEqual((await current("700")).cmsCheck?.familyCategories, familyCategories);
+    assert.deepEqual((await current("700")).cmsCheck?.skuHidden, { enUS: true, enCA: false });
+    assert.equal(full.cmsCheck?.steps.hidden, undefined, "the saved toggle is available even when Hidden is not a checklist comparison");
+    assert.deepEqual([full.build.defaultCategory, full.build.categoryList], ["", ""], "CMS display data does not overwrite tracking fields");
+    assert.equal(full.cmsCheck?.steps.facets, undefined, "saved assignments are visible even when the request specifies no facets");
     full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4461]) }))!;
+    assert.deepEqual(full.cmsCheck?.skuFacets?.markets, { enUS: null, enCA: null }, "a later read with no assignment data replaces the previous snapshot");
     assert.equal(full.build.familyId, "4460", "a value already in the cell is not replaced");
     assert.ok(attentionItems(full).some((i) => /Family ID 4460 differs from the CMS.*4461/.test(i.text)));
 
@@ -196,6 +229,36 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     assert.deepEqual([full.checkoffs["copy.esUS"]?.auto, full.checkoffs["copy.frCA"]?.auto], [true, true], "the Spanish and French steps tick themselves");
     full = (await runImportCmsCheck(full.id, full.tracking.version, "tester@example.com", { read: inFamily([4460]) }))!;
     assert.equal(full.tracking.translationStatus, "RECEIVED", "a later check that no longer sees the translation does not take it back");
+
+    // An accepted localized title correction reaches the dashboard without replacing the original upload.
+    const [correctionRow] = await stage(await skuTableDocx({ markets: ["United States", "Canada"], rows: { sku: "701", name: ["Test Chews", "Test Chews Canada"] } }), "701.docx");
+    await accept([correctionRow]);
+    let corrected = await current("701");
+    const original = await prisma.importRow.findUniqueOrThrow({ where: { id: correctionRow.id } });
+    corrected = (await runImportCmsCheck(corrected.id, corrected.tracking.version, "tester@example.com", {
+      read: reading({ ...built(), sku: "701" }),
+    }))!;
+    for (const key of ["copy.enUS", "copy.enCA"]) {
+      corrected = (await recordImportCheckoff(corrected.id, CheckoffInput.parse({
+        action: "checkoff", version: corrected.tracking.version, key, status: "DONE", initials: "JT", sourceUpdatedAt: corrected.sourceUpdatedAt,
+      }), "tester@example.com"))!;
+    }
+    const edit = ProductNameCorrectionInput.parse({
+      action: "correct-product-name", expectedUpdatedAt: corrected.sourceUpdatedAt, variantId: "enUS", productName: "Test™ Chews",
+    });
+    const result = (await correctImportedProductName(correctionRow.id, edit, "tester@example.com"))!;
+    assert.deepEqual([result.row.label, result.row.status], ["Test™ Chews", "ACCEPTED"]);
+    const stored = await prisma.importRow.findUniqueOrThrow({ where: { id: correctionRow.id } });
+    assert.deepEqual([stored.fileHash, stored.storagePath, stored.version], [original.fileHash, original.storagePath, original.version]);
+    assert.deepEqual(result.parsed.variants[0].productNameCorrection, { original: "Test Chews", updatedBy: "tester@example.com", updatedAt: result.row.updatedAt });
+    await assert.rejects(correctImportedProductName(correctionRow.id, edit, "tester@example.com"), RowConflict);
+
+    const refreshed = await current("701");
+    assert.deepEqual([refreshed.name, refreshed.copy?.enCA.name, refreshed.cmsCheckStale], ["Test™ Chews", "Test Chews Canada", true]);
+    assert.equal(refreshed.tracking.version, corrected.tracking.version + 1);
+    assert.notEqual(refreshed.checkoffs["copy.enUS"].sourceUpdatedAt, refreshed.sourceUpdatedAt);
+    assert.equal(refreshed.checkoffs["copy.enCA"].sourceUpdatedAt, refreshed.sourceUpdatedAt);
+    assert.equal(importCmsExpectation(stored)?.copy.enUS.title, "Test™ Chews");
 
     // Nothing to compare for a cancelled coupon or a request in markets the service does not cover.
     await coupons([{ sku: 200, code: "CANCEL", struck: true }]);

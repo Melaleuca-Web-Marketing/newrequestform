@@ -1,4 +1,4 @@
-import { cmsCheckCounts } from "./cmsCheck";
+import { cmsCheckCounts, cmsFindingReview } from "./cmsCheck";
 import { hasSkuConflict, skuIssueTypes } from "./precheck";
 import { stepLabel } from "./stepLabels";
 import { isOverdue, jobTime } from "./translation";
@@ -36,7 +36,7 @@ export function attentionItems(item: ContentSku): AttentionItem[] {
     if (item.cmsCheckStale) out.push({ level: "amber", text: "Expected CMS values changed. Check again." });
     else {
       const { differ, pending, unchecked } = cmsCheckCounts(item);
-      const steps = Object.entries(item.cmsCheck.steps);
+      const steps = Object.entries(item.cmsCheck.steps).filter(([key]) => !cmsFindingReview(item.cmsCheck, key));
       if (unchecked) out.push({ level: "amber", text: `The CMS check could not verify ${unchecked} ${unchecked === 1 ? "step" : "steps"}.` });
       if (differ) out.push({ level: "red", text: `${differ} ${differ === 1 ? "step differs" : "steps differ"} from the CMS: ${list(steps.filter(([, s]) => s.outcome === "mismatch").map(([k]) => stepLabel(k)))}.` });
       if (pending) out.push({ level: "info", text: `${pending} ${pending === 1 ? "step is" : "steps are"} not built in the CMS yet.` });

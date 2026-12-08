@@ -115,8 +115,8 @@ export default function ImportReview({ initialBatches, initialBatchId, initialRo
     }
   }
 
-  function onStatusChanged(change: { id: number; status: string; updatedAt: string }) {
-    setRows((previous) => previous.map((r) => (r.id === change.id ? { ...r, status: change.status, updatedAt: change.updatedAt } : r)));
+  function onStatusChanged(change: Pick<ImportRowSummary, "id" | "status" | "updatedAt"> & Partial<Pick<ImportRowSummary, "label" | "errorCount" | "warningCount" | "issues">>) {
+    setRows((previous) => previous.map((r) => (r.id === change.id ? { ...r, ...change } : r)));
     void loadBatches();
   }
 

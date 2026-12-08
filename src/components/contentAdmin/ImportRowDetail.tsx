@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AlertCircle, AlertTriangle, ChevronLeft, ChevronRight, Info, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { sanitizeRichTextHtml } from "@/lib/richText";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
 import { MARKET_INFO, SHORT_DESCRIPTION_GUIDELINE, isProvisionalKey, type ParseIssue, type SkuRequest } from "@/lib/import/skuModel";
@@ -157,7 +158,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   onClose: () => void;
   onStep: (delta: number) => void;
   onAdvance: () => void;
-  onStatusChanged: (change: { id: number; status: string; updatedAt: string }) => void;
+  onStatusChanged: (change: Pick<ImportRowSummary, "id" | "status" | "updatedAt"> & Partial<Pick<ImportRowSummary, "label" | "errorCount" | "warningCount" | "issues">>) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [detail, setDetail] = useState<RowDetail | null>(null);
@@ -166,6 +167,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   const [confirmErrors, setConfirmErrors] = useState(false);
   const [tab, setTab] = useState<"review" | "content">("review");
   const [variantId, setVariantId] = useState("");
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
@@ -191,7 +193,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   // Left/right arrows move through the list while reviewing.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (busy || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (busy || e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable=true]"))) return;
       if (e.key === "ArrowRight") onStep(1);
       if (e.key === "ArrowLeft") onStep(-1);
     }
@@ -217,6 +219,32 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
       if (status !== "STAGED") onAdvance();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Unable to save this review.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveProductName(e: React.FormEvent, currentVariantId: string) {
+    e.preventDefault();
+    if (!detail || busy || nameDraft === null) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/content-admin/imports/rows/${row.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "correct-product-name", expectedUpdatedAt: detail.updatedAt,
+          variantId: currentVariantId, productName: nameDraft,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to save the product name.");
+      setDetail({ ...detail, parsed: data.parsed, issues: data.issues, updatedAt: data.row.updatedAt });
+      onStatusChanged({ ...data.row, issues: data.issues });
+      setNameDraft(null);
+      toast.success("Product name corrected.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Unable to save the product name.");
     } finally {
       setBusy(false);
     }
@@ -248,6 +276,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   const longHtml = variant ? sanitizeRichTextHtml(variant.longDescriptionHtml) : "";
   const shortText = variant?.shortDescription ?? "";
   const noSku = isProvisionalKey(row.entityKey);
+  const canCorrectName = row.current && row.entityType === "SKU" && (status === "ACCEPTED" || status === "STAGED");
   const heading = row.label || (noSku ? "Request with no SKU yet" : `SKU ${row.entityKey}`);
 
   return (
@@ -293,7 +322,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
       {!isIncremental && (
         <div className="flex gap-6 border-b px-5" role="tablist" aria-label="Sections">
           {([["review", "Review"], ["content", "Content"]] as const).map(([key, label]) => (
-            <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`-mb-px border-b-2 py-3 text-sm transition-colors ${tab === key ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{label}</button>
+            <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => { setNameDraft(null); setTab(key); }} className={`-mb-px border-b-2 py-3 text-sm transition-colors ${tab === key ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{label}</button>
           ))}
         </div>
       )}
@@ -395,12 +424,29 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
             {p.variants.length > 1 && (
               <div className="inline-flex flex-wrap rounded-lg bg-muted p-0.5" role="group" aria-label="Language">
                 {p.variants.map((v) => (
-                  <button key={v.id} type="button" aria-pressed={variant.id === v.id} onClick={() => setVariantId(v.id)} className={`h-8 rounded-md px-3 text-sm transition-colors ${variant.id === v.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{v.label}</button>
+                  <button key={v.id} type="button" aria-pressed={variant.id === v.id} disabled={busy} onClick={() => { setNameDraft(null); setVariantId(v.id); }} className={`h-8 rounded-md px-3 text-sm transition-colors ${variant.id === v.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{v.label}</button>
                 ))}
               </div>
             )}
             <dl className="divide-y">
-              <Row label={<>Product name{marked(`productName.${variant.id}`)}</>}>{variant.productName || "—"}</Row>
+              <Row label={<>Product name{marked(`productName.${variant.id}`)}</>}>
+                {canCorrectName && nameDraft !== null ? (
+                  <form className="space-y-2" onSubmit={(e) => saveProductName(e, variant.id)}>
+                    <Input aria-label="Corrected product name" autoFocus maxLength={500} required disabled={busy} value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} />
+                    {variant.cultures.length > 1 && <p className="text-xs text-muted-foreground">Applies to {variant.label}.</p>}
+                    <div className="flex gap-2">
+                      <Button type="submit" size="sm" disabled={busy || !nameDraft.trim() || nameDraft.trim() === variant.productName}>Save product name</Button>
+                      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setNameDraft(null)}>Cancel</Button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>{variant.productName || "—"}</span>
+                    {canCorrectName && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setNameDraft(variant.productName)}>Edit product name</Button>}
+                  </div>
+                )}
+                {variant.productNameCorrection && <p className="mt-1 text-xs text-muted-foreground">Original import name: {variant.productNameCorrection.original || "—"}</p>}
+              </Row>
               {variant.miniTitle && <Row label="Mini title">{variant.miniTitle}</Row>}
               {variant.optionName && <Row label="Option name">{variant.optionName}</Row>}
               {variant.unit && <Row label={<>Size{marked(`unitOfMeasure.${variant.id}`)}</>}>{[variant.unit.value, variant.unit.title].filter(Boolean).join(" ") || "—"}</Row>}

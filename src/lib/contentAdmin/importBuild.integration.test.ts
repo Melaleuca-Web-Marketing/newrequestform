@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { skuTableDocx } from "../import/testDocx";
 import type { CheckoffAction } from "./buildSheet";
+import { requiredSteps } from "./types";
 
 test("accepted imports become build rows whose checkoffs survive revisions and flag only the steps that changed", async () => {
   const dir = await mkdtemp(join(tmpdir(), "import-build-test-"));
@@ -94,6 +95,20 @@ test("accepted imports become build rows whose checkoffs survive revisions and f
     [item] = await getImportBuildItems();
     assert.equal(item.importInfo?.version, 2);
     assert.equal(await prisma.importTracking.count(), 1);
+
+    const design = { ...item.build, descriptionMode: "US_PDP_CA_TLD", pdpDesignUrl: "https://xd.adobe.com/view/example/" };
+    await saveImportTracking(trackingId, item.tracking.version, { buildDetailsJson: JSON.stringify(design) });
+    [item] = await getImportBuildItems();
+    assert.equal(item.build.pdpDesignUrl, design.pdpDesignUrl);
+    for (const key of ["pdp.us", "tld.enCA", "tld.frCA"]) {
+      assert.ok(requiredSteps(item).includes(key));
+      item = (await recordImportCheckoff(trackingId, checkoff(item, key), "tester@example.com"))!;
+    }
+    await saveImportTracking(trackingId, item.tracking.version, { buildDetailsJson: JSON.stringify({ ...design, pdpDesignUrl: "https://xd.adobe.com/view/revised/" }) });
+    [item] = await getImportBuildItems();
+    assert.equal(item.checkoffs["pdp.us"], undefined);
+    assert.equal(current("tld.enCA"), true);
+    assert.equal(current("tld.frCA"), true);
   } finally {
     await prisma.$disconnect();
     if (previousUrl === undefined) delete process.env.DATABASE_URL;

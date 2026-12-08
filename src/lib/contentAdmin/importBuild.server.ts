@@ -3,7 +3,7 @@ import prisma from "../../../lib/prisma";
 import type { QaFinding, QaResult } from "@/lib/qa/types";
 import { richTextToPlainText } from "@/lib/richText";
 import type { ParseIssue, SkuRequest } from "@/lib/import/skuModel";
-import { applyCheckoff, effectiveStamps, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
+import { applyCheckoff, changedDescriptionCheckoffs, effectiveStamps, readBuildDetails, readCheckoffs, type CheckoffAction } from "./buildSheet";
 import { COUPON_ENTITIES, INCREMENTAL_ENTITIES, isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import { EU_VIP_ENTITY, isVipEntity } from "@/lib/import/euVipRequest";
 import { originalLinks } from "@/lib/import/original.server";
@@ -11,7 +11,7 @@ import { COUPON_SAVINGS_CULTURE, VIP_SAVINGS_CULTURE, couponFingerprints, increm
 import { importPrecheckFingerprint, importPrecheckInput } from "./importPrecheck.server";
 import { readPrecheck } from "./precheck";
 import { runPrecheck } from "./precheck.server";
-import { readCmsCheck, type CmsSnapshot } from "./cmsCheck";
+import { readCmsCheck, reviewableCmsFinding, type CmsReviewAction, type CmsSnapshot } from "./cmsCheck";
 import { buildCmsCheck, cmsExpectationFingerprint, cmsMarkets, importCmsExpectation } from "./importCmsCheck.server";
 import { getCmsSnapshot } from "@/lib/qa/cmsContent.server";
 import { getTranslationJobs } from "@/lib/qa/smartling.server";
@@ -409,13 +409,14 @@ export async function saveImportTracking(trackingId: number, version: number, ch
       select: { entityType: true, buildDetailsJson: true, checkoffsJson: true },
     });
     if (!current) throw new ImportTrackingConflict();
-    const nextOverride = readBuildDetails(data.buildDetailsJson).stampOverride;
-    if (current.entityType === "SKU" && nextOverride !== readBuildDetails(current.buildDetailsJson).stampOverride) {
-      // Both stamp and category sort order depend on the stamp selected for the build.
+    if (current.entityType === "SKU") {
+      const previous = readBuildDetails(current.buildDetailsJson);
+      const next = readBuildDetails(data.buildDetailsJson);
+      const reset = changedDescriptionCheckoffs(previous, next);
+      if (next.stampOverride !== previous.stampOverride) reset.push("stamp", "sortOrder");
       const checkoffs = readCheckoffs(current.checkoffsJson);
-      if (checkoffs.stamp || checkoffs.sortOrder) {
-        delete checkoffs.stamp;
-        delete checkoffs.sortOrder;
+      if (reset.some((key) => checkoffs[key])) {
+        for (const key of reset) delete checkoffs[key];
         data.checkoffsJson = JSON.stringify(checkoffs);
       }
     }
@@ -480,6 +481,22 @@ export async function runImportPrecheck(trackingId: number, version: number, act
 
 /** There is nothing to read from the CMS for this request (cancelled, no SKU number yet, or only in markets the product service does not cover). */
 export class CmsCheckNotApplicable extends Error {}
+export class CmsFindingChanged extends Error {}
+
+/** Record a decision on the current evidence without changing the result, the build checkoffs, or the CMS. */
+export async function recordImportCmsReview(trackingId: number, input: CmsReviewAction, actorEmail: string): Promise<ContentSku | null> {
+  const item = await getImportBuildItem(trackingId);
+  if (!item) return null;
+  if (input.version !== item.tracking.version) throw new ImportTrackingConflict();
+  const check = item.cmsCheck;
+  const step = check?.steps[input.key];
+  if (!check || item.cancelled || item.cmsCheckStale || !Object.hasOwn(check.steps, input.key) || !reviewableCmsFinding(step) || step?.evidence !== input.evidence) throw new CmsFindingChanged();
+  const reviews = { ...check.reviews };
+  if (input.decision === "REOPEN") delete reviews[input.key];
+  else reviews[input.key] = { decision: input.decision, reason: input.reason, at: new Date().toISOString(), actorEmail, evidence: input.evidence };
+  await saveImportTracking(trackingId, input.version, { cmsCheckJson: JSON.stringify({ ...check, reviews }) });
+  return getImportBuildItem(trackingId);
+}
 
 /**
  * Compare the built content in the CMS with an imported request and save the result on its tracking row. "fresh" skips the short-lived
@@ -502,6 +519,10 @@ export async function runImportCmsCheck(
   if (!expected) throw new CmsCheckNotApplicable();
   const snapshot = await read(expected.sku, cmsMarkets(expected), { fresh, family: Boolean(expected.images) });
   const check = buildCmsCheck(expected, snapshot, actorEmail);
+  const previous = readCmsCheck(tracking.cmsCheckJson);
+  const reviews = Object.fromEntries(Object.entries(previous?.reviews ?? {}).filter(([key, review]) =>
+    check.steps[key]?.outcome === "unchecked" || check.steps[key]?.evidence === review.evidence));
+  if (Object.keys(reviews).length) check.reviews = reviews;
   // The steps the CMS matches are ticked for the author (and a tick the CMS no longer backs is taken back); a person's own ticks are never touched.
   const { checkoffs } = applyAutoCheckoffs(readCheckoffs(tracking.checkoffsJson), check.steps, fingerprintsFor(row, build.stampOverride), row.updatedAt.toISOString(), actorEmail);
   // What the CMS shows also settles two cells: the family the SKU is in (when the Family ID cell is empty), and whether the translation has

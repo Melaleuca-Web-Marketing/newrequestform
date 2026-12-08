@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { QaResult } from "@/lib/qa/types";
-import { BUILD_STEPS, BuildDetailsInput, categoryWarning, type BuildDetails, type BuildSource, type Checkoff } from "./buildSheet";
+import { BUILD_STEPS, BuildDetailsInput, categoryWarning, descriptionSteps, type BuildDetails, type BuildSource, type Checkoff } from "./buildSheet";
 import { sprintMonthSchema } from "./sprints";
 import type { CouponDetails } from "@/lib/import/incrementalRequest";
 import { hasSkuConflict, type SkuPrecheck } from "./precheck";
@@ -140,7 +140,11 @@ export function requiredSteps(item: ContentSku): string[] {
     if (locales.has("enUS")) locales.add("esUS");
     if (locales.has("enCA")) locales.add("frCA");
   }
-  return [...Object.keys(BUILD_STEPS).filter((k) => k !== "liveSku"), ...[...locales].map((l) => `copy.${l}`), ...Object.keys(item.source.savings).map((l) => `savings.${l}`)];
+  return [
+    ...Object.keys(BUILD_STEPS).filter((key) => key !== "liveSku" && key !== "longDescription"),
+    ...descriptionSteps(item.build.descriptionMode, item.markets),
+    ...[...locales].map((l) => `copy.${l}`), ...Object.keys(item.source.savings).map((l) => `savings.${l}`),
+  ];
 }
 
 /** Every step shown on the row's checklist: the required ones, plus the final Live SKU confirmation for a full SKU. */

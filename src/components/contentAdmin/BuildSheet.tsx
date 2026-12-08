@@ -6,7 +6,9 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import EditableBuildCell, { type CellField } from "./EditableBuildCell";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
-import { COPY_LOCALES, categoryWarning, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
+import { COPY_LOCALES, DESCRIPTION_MODES, MARKET_DESCRIPTION_STEPS, categoryWarning, descriptionSteps, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
+import { stepLabel } from "@/lib/contentAdmin/stepLabels";
+import { canCmsCheck, cmsFindingReview } from "@/lib/contentAdmin/cmsCheck";
 import { requiredSteps, stepProgress, TRANSLATION_STATES, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
 import { hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/lib/contentAdmin/precheck";
 import { PrecheckNotes } from "./SkuPrecheckResults";
@@ -17,7 +19,7 @@ import AttentionBadge, { CmsLegend } from "./AttentionBadge";
 
 export type Region = "NA" | "EU" | "MX" | "ALL";
 type Props = {
-  items: ContentSku[]; disabled: boolean; region: Region; onEdit: (key: string) => void;
+  items: ContentSku[]; disabled: boolean; region: Region; onEdit: (key: string, tab?: "checks") => void;
   onCheckoff: (item: ContentSku, action: CheckoffAction) => Promise<ContentSku | null>;
   onSave: (item: ContentSku, form: TrackingForm) => Promise<ContentSku | null>;
 };
@@ -28,6 +30,33 @@ type Column = { id: string; label: string; width?: number; render: (item: Conten
 type Group = { id: string; label: string; columns: Column[]; steps: string[]; summary?: (item: ContentSku) => React.ReactNode; defaultOpen: boolean };
 const COLLAPSED_WIDTH = 130;
 const STORAGE_KEY = "contentAdmin.sheetSections";
+const DESCRIPTION_SHORT_LABELS: Record<string, string> = {
+  "pdp.us": "US PDP", "tld.enCA": "en-CA TLD", "tld.frCA": "fr-CA TLD",
+};
+const CMS_MARKETS = [["enUS", "US"], ["enCA", "CA"], ["esMX", "MX"]] as const;
+const CATEGORY_COLUMNS = { defaultCategory: "Default category", categoryList: "Category list", sortOrder: "Sort order" } as const;
+type CategoryColumn = keyof typeof CATEGORY_COLUMNS;
+
+function CmsCategoryValues({ item, column }: { item: ContentSku; column: CategoryColumn }) {
+  const result = item.cmsCheck?.familyCategories;
+  if (!result) return null;
+  return <ul className="space-y-0.5 text-left" aria-label={`CMS ${CATEGORY_COLUMNS[column]}`}>
+    {CMS_MARKETS.map(([key, market]) => {
+      const read = result[key];
+      if (!read) return null;
+      const categories = column === "defaultCategory" ? read.categories?.filter((category) => category.isDefault) : read.categories;
+      const values = categories?.map((category) => column === "sortOrder"
+        ? `${category.id}: ${category.sortOrder ?? "—"}` : `${category.id}${category.name ? ` ${category.name}` : ""}`) ?? [];
+      const label = `${market} · `;
+      const empty = read.categories === null ? read.message === "No CMS family assigned." ? "No family" : "Unavailable" : column === "defaultCategory" ? "No default" : "None";
+      if (values.length < 3) return <li key={key} className="break-words" title={read.message}><span className="font-medium">{label}</span>{values.length ? values.join(" · ") : empty}</li>;
+      return <li key={key}><details>
+        <summary className="cursor-pointer"><span className="font-medium">{label}</span>{values[0]} <span className="whitespace-nowrap text-muted-foreground">+{values.length - 1}</span></summary>
+        <ul className="space-y-0.5 pl-3">{values.map((value, index) => <li key={`${value}-${index}`}>{value}</li>)}</ul>
+      </details></li>;
+    })}
+  </ul>;
+}
 
 // Which sections an author left open is remembered in the browser. It is read as an external store so the first render
 // matches the server's (everything at its default) and the remembered layout applies right after.
@@ -63,10 +92,11 @@ export function Step({ item, step, label, disabled, initials, onCheckoff }: {
     {error && <p role="alert" className="text-red-700">{error}</p>}
   </form>;
   const cms = !item.cmsCheckStale ? item.cmsCheck?.steps[step] : undefined;
+  const review = cms && cmsFindingReview(item.cmsCheck, step);
   return <span className="inline-flex items-center gap-1"><button type="button" disabled={disabled} title={description} aria-label={"Update " + label + " for SKU " + item.sku} onClick={() => { setStatus(checked ? checked.status : "DONE"); setError(""); setOpen(true); }}
     className={"min-h-8 min-w-16 rounded border px-2 text-xs transition-colors disabled:opacity-50 " + (stale ? "border-amber-400 bg-amber-50 text-amber-900" : checked?.auto ? "border-sky-200 bg-sky-50 text-sky-800 dark:bg-sky-950 dark:text-sky-200" : checked?.status === "DONE" ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : "border-transparent hover:border-input hover:bg-muted")}>
     {checked ? checked.status === "NA" ? "N/A · " + checked.initials : checked.initials : <span className="text-muted-foreground">Pending</span>}{stale && <span className="block">Recheck</span>}
-  </button>{cms && <CmsMark result={cms} />}</span>;
+  </button>{review ? <span className="text-xs font-medium text-muted-foreground" title={`${review.decision === "EXCEPTION" ? "Exception accepted" : "Manually confirmed"} by ${review.actorEmail}. ${review.reason}`}>Reviewed</span> : cms && <CmsMark result={cms} />}</span>;
 }
 
 const CMS_MARKS = {
@@ -106,7 +136,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
   const cellFields: Record<string, CellField[]> = {
     "SKU validation issue": ["issueStatus"], "issue type": ["issueTypes"], "ADO user story": ["adoStory"], notes: ["notes"],
     "stamp override": ["stampOverride"], "family ID": ["familyId"], "configurable options": ["configurable", "fskus"], "default category": ["defaultCategory"],
-    "category list": ["categoryList"], "long description approach": ["descriptionMode", "pdpStory"], "translation request": ["translationJob"],
+    "category list": ["categoryList"], "long description approach": ["descriptionMode", "pdpStory", "pdpDesignUrl"], "translation request": ["translationJob"],
     "Translation Submission Date": ["translationSubmitted"], "Translation Deadline": ["translationDeadline"], "Translation Received": ["translationReceived"], "Sitecore URL path": ["urlPath"],
   };
   const editValue = (item: ContentSku, value: React.ReactNode, label: string) => <EditableBuildCell item={item} label={label} fields={cellFields[label]} disabled={disabled} onSave={onSave}>{value}</EditableBuildCell>;
@@ -143,22 +173,53 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
         simple("stamp", "Stamp", (i) => i.origin === "import"
           ? editValue(i, i.build.stampOverride ? <>{i.build.stampOverride} <span className="text-muted-foreground">(override)</span></> : stampLabel(i.source.stamp), "stamp override")
           : stampLabel(i.source.stamp)),
+        { id: "cmsHidden", label: "Hidden", width: 115, render: (i) => {
+          const values = i.cmsCheck?.skuHidden;
+          if (!values) return canCmsCheck(i) ? <button type="button" disabled={disabled} onClick={() => onEdit(i.key, "checks")} className="text-xs text-primaryCol underline" aria-label={`Check CMS Hidden toggle for SKU ${i.sku}`}>Check CMS</button> : muted("—");
+          return <ul className="space-y-0.5 text-left text-xs" aria-label="CMS Hidden toggle">{CMS_MARKETS.map(([key, market]) => {
+            const hidden = values[key];
+            return hidden === undefined ? null : <li key={key}><span className="font-medium">{market} · </span>{hidden === null ? muted("Unavailable") : hidden ? "On" : "Off"}</li>;
+          })}</ul>;
+        } },
         { id: "familyId", label: "Family ID", render: (i) => editValue(i, i.build.familyId, "family ID") },
-        simple("facets", "Facets / Refiners"),
+        simple("facets", "Facets / Refiners", (i) => canCmsCheck(i) && <button type="button" disabled={disabled} onClick={() => onEdit(i.key, "checks")} className="text-primaryCol underline disabled:opacity-50" aria-label={`View saved facets and refiners for SKU ${i.sku}`}>CMS assignments</button>),
         simple("configurable", "Configurable", (i) => editValue(i, i.build.configurable === "YES" ? i.build.fskus || "Yes · FSKUs pending" : i.build.configurable === "NO" ? "No" : "Unknown", "configurable options"), 180),
-        simple("defaultCategory", "Default Category", (i) => editValue(i, i.build.defaultCategory, "default category")),
-        simple("categoryList", "Category List", (i) => <>{editValue(i, i.build.categoryList, "category list")}{categoryWarning(i.build) && <span className="text-amber-800 dark:text-amber-300">Default missing</span>}</>, 190),
-        simple("sortOrder", "Sort Order", () => <span className="text-muted-foreground">LTO → New → Standard</span>, 155),
+        simple("defaultCategory", "Default Category", (i) => <>
+          <CmsCategoryValues item={i} column="defaultCategory" />
+          {!i.cmsCheck?.familyCategories && canCmsCheck(i) && <button type="button" disabled={disabled} onClick={() => onEdit(i.key, "checks")} className="text-primaryCol underline">Check CMS categories</button>}
+          {editValue(i, i.cmsCheck?.familyCategories ? <span className="text-muted-foreground">Tracking · {i.build.defaultCategory || "—"}</span> : i.build.defaultCategory, "default category")}
+        </>, 175),
+        simple("categoryList", "Category List", (i) => <>
+          <CmsCategoryValues item={i} column="categoryList" />
+          {editValue(i, i.cmsCheck?.familyCategories ? <span className="text-muted-foreground">Tracking · {i.build.categoryList || "—"}</span> : i.build.categoryList, "category list")}
+          {categoryWarning(i.build) && <span className="text-amber-800 dark:text-amber-300">Default missing from tracking</span>}
+        </>, 205),
+        simple("sortOrder", "Sort Order", (i) => i.cmsCheck?.familyCategories ? <CmsCategoryValues item={i} column="sortOrder" /> : <span className="text-muted-foreground">LTO → New → Standard</span>, 155),
       ],
     },
     {
-      id: "content", label: "Images & description", defaultOpen: false, steps: ["productImage", "familyImage", "longDescription", "ingredientLabel"],
+      id: "content", label: "Images & description", defaultOpen: false, steps: ["productImage", "familyImage", "longDescription", ...Object.keys(MARKET_DESCRIPTION_STEPS), "ingredientLabel"],
       columns: [
         simple("productImage", "Product Image"), simple("familyImage", "Family Image"),
-        simple("longDescription", "Long Description", (i) => {
-          const pdp = i.build.descriptionMode === "PDP" || (i.build.descriptionMode === "REQUEST" && i.source.isPdpRequested);
-          return editValue(i, pdp ? `PDP${i.build.pdpStory || i.source.pdpStory ? ` · ${i.build.pdpStory || i.source.pdpStory}` : " · story pending"}` : "Text / HTML", "long description approach");
-        }, 210),
+        { id: "longDescription", label: "Long Description / PDP", width: 250, render: (i) => {
+          const mode = i.build.descriptionMode === "REQUEST" ? (i.source.isPdpRequested ? "PDP" : "TEXT") : i.build.descriptionMode;
+          const story = i.build.pdpStory || i.source.pdpStory;
+          const approach = `${DESCRIPTION_MODES[mode]}${mode !== "TEXT" && story ? ` · ${story}` : ""}`;
+          const steps = descriptionSteps(i.build.descriptionMode, i.markets);
+          const split = mode === "US_PDP_CA_TLD";
+          return <div className="space-y-1 text-xs">
+            <div className="flex flex-wrap items-center gap-x-2">
+              <div className="min-w-0 flex-1 has-[form]:basis-full">{editValue(i, <span className="block truncate" title={approach}>{approach}</span>, "long description approach")}</div>
+              {i.build.pdpDesignUrl && <a className="shrink-0 text-primaryCol underline" href={i.build.pdpDesignUrl} target="_blank" rel="noopener noreferrer">Open PDP design</a>}
+            </div>
+            <div className={split ? "grid grid-cols-3 gap-1" : "flex"}>
+              {steps.map((key) => <div key={key} className={split ? `min-w-0 has-[form]:col-span-full ${key === "longDescription" ? "col-span-full" : ""}` : ""}>
+                {split && <div className="whitespace-nowrap text-muted-foreground" title={stepLabel(key)}>{DESCRIPTION_SHORT_LABELS[key] ?? stepLabel(key)}</div>}
+                {step(i, key, stepLabel(key))}
+              </div>)}
+            </div>
+          </div>;
+        } },
         simple("ingredientLabel", "Ingredient Label"),
       ],
     },

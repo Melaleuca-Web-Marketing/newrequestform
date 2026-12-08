@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isCouponEntity, isIncrementalEntity, offeredCultures, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import type { SkuRequest } from "@/lib/import/skuModel";
-import { cmsStatus, marketCultureOf, previewImages, verifyCms, type CmsCheck, type CmsExpectation, type CmsSnapshot } from "./cmsCheck";
+import { cmsStatus, marketCultureOf, previewImages, verifyCms, type CmsCheck, type CmsExpectation, type CmsMarket, type CmsSnapshot } from "./cmsCheck";
 import { COUPON_SAVINGS_CULTURE, savingsCultures } from "./stepFingerprints";
 import { effectiveStamps } from "./buildSheet";
 
@@ -66,7 +66,61 @@ export const cmsMarkets = (expected: CmsExpectation): string[] => expected.marke
 /** A saved result is out of date once the request changes what it expects of the CMS. */
 export const cmsExpectationFingerprint = (expected: CmsExpectation) => createHash("sha1").update(JSON.stringify(expected)).digest("hex").slice(0, 16);
 
+/** Scope a review to the full values behind its finding, including text that the UI's summary may abbreviate. */
+function findingValues(key: string, expected: CmsExpectation, snapshot: CmsSnapshot): unknown {
+  const content = snapshot.content;
+  if (key.startsWith("copy.")) {
+    const culture = key.slice(5);
+    const translated = expected.translated?.includes(culture) ?? false;
+    const source = culture === "frCA" ? "enCA" : "enUS";
+    return [expected.copy[culture], translated, content?.names[culture], content?.optionNames[culture], content?.short[culture],
+      ...(translated ? [content?.unitTitles[culture], content?.unitTitles[source]] : [])];
+  }
+  if (key.startsWith("savings.")) {
+    const want = expected.savings[key];
+    return [want, content?.packSavings[want.from], content?.percentSavings[want.from]];
+  }
+  const first = (expected.markets[0] ?? "enUS") as CmsMarket;
+  switch (key) {
+    case "stamp": {
+      const markets = expected.stampMarkets ?? [first];
+      return [expected.stamps, markets.map((market) => [market, content?.stamps[market as CmsMarket]])];
+    }
+    case "facets": return [expected.facets, first, content?.facets[first]];
+    case "hidden": return expected.markets.map((market) => [market, content?.flags[market as CmsMarket]?.hidden]);
+    case "couponCode": return [expected.couponCode, Object.keys(expected.copy).map((culture) => [culture, content?.tips[culture]])];
+    case "familyImage": return [snapshot.familyIds, snapshot.family?.heroImage, snapshot.family?.images.filter((image) => /hero/i.test(image.type))];
+    case "productImage":
+    case "ingredientLabel": {
+      const type = key === "productImage" ? "ProductHeroImage" : "ProductNutritionalFactsImage";
+      const items = Object.values(content?.media ?? {}).find((list) => list?.length) ?? [];
+      return items.filter((image) => image.type === type);
+    }
+    default: return null;
+  }
+}
+
 export function buildCmsCheck(expected: CmsExpectation, snapshot: CmsSnapshot, actorEmail: string): CmsCheck {
   const steps = verifyCms(expected, snapshot);
-  return { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail, fingerprint: cmsExpectationFingerprint(expected), images: previewImages(snapshot), familyIds: snapshot.familyIds, steps };
+  for (const [key, step] of Object.entries(steps)) {
+    if (step.outcome === "mismatch" || step.outcome === "missing") {
+      step.evidence = createHash("sha256").update(JSON.stringify([expected.sku, key, step.outcome, step.message, findingValues(key, expected, snapshot)])).digest("hex").slice(0, 32);
+    }
+  }
+  const markets = new Set(expected.markets);
+  const skuFacets: NonNullable<CmsCheck["skuFacets"]> = { markets: {} };
+  const skuHidden: NonNullable<CmsCheck["skuHidden"]> = {};
+  for (const market of ["enUS", "enCA", "esMX"] as const) {
+    const flags = snapshot.content?.flags[market];
+    if (flags || markets.has(market)) skuHidden[market] = flags?.hidden ?? null;
+  }
+  if (snapshot.content) {
+    for (const market of ["enUS", "enCA", "esMX"] as const) {
+      const facets = snapshot.content.facets[market];
+      if (facets || markets.has(market)) skuFacets.markets[market] = facets ?? null;
+    }
+  } else {
+    skuFacets.message = snapshot.errors.content || "The CMS returned no SKU content.";
+  }
+  return { status: cmsStatus(steps), checkedAt: new Date().toISOString(), actorEmail, fingerprint: cmsExpectationFingerprint(expected), images: previewImages(snapshot), familyIds: snapshot.familyIds, familyCategories: snapshot.familyCategories, skuFacets, skuHidden, steps };
 }

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import OriginalActions from "./OriginalActions";
-import BuildSheet, { Progress, type Region } from "./BuildSheet";
+import BuildSheet, { Progress, Step, useAuthorInitials, type Region } from "./BuildSheet";
 import IncrementalSheet from "./IncrementalSheet";
 import VipSheet from "./VipSheet";
 import CouponSheet from "./CouponSheet";
@@ -18,12 +18,13 @@ import BuildView from "./BuildView";
 import { AttentionSummary } from "./AttentionBadge";
 import { attentionItems } from "@/lib/contentAdmin/attention";
 import { canPrecheck, hasSkuConflict, precheckLabel } from "@/lib/contentAdmin/precheck";
-import { canCmsCheck, cmsCheckLabel } from "@/lib/contentAdmin/cmsCheck";
+import { canCmsCheck, cmsCheckLabel, type CmsReviewAction } from "@/lib/contentAdmin/cmsCheck";
 import BuildDetailsFields from "./BuildDetailsFields";
 import RequestSprintControl from "./RequestSprintControl";
 import { formatSprintMonth } from "@/lib/contentAdmin/sprints";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
-import type { CheckoffAction } from "@/lib/contentAdmin/buildSheet";
+import { descriptionSteps, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
+import { stepLabel } from "@/lib/contentAdmin/stepLabels";
 import {
   CMS_STATES, TRANSLATION_STATES, TESTING_STATES, incrementalRegion, isBuildComplete, stepProgress, validationLabel,
   type IncrementalRegion,
@@ -31,6 +32,7 @@ import {
 } from "@/lib/contentAdmin/types";
 
 const controlClass = "h-9 rounded-md border border-input bg-background px-3 text-sm";
+type TrackingUpdate = TrackingForm | { action: "validate" | "precheck" | "cms-check"; version: number; fresh?: boolean } | CheckoffAction | CmsReviewAction;
 const date = (value: string | null) => value ? new Date(`${value}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "Not supplied";
 type View = "all" | "validation" | "translation" | "testing" | "blocked" | "todo" | "cancelled" | "done";
 type Scope = "all" | "mine" | "unassigned";
@@ -73,7 +75,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   // Full SKUs and Incrementals have different checklists, so the sheet shows one kind at a time.
   const [kind, setKind] = useState<Kind>(() => (initialItems.some((i) => i.kind === "sku") || !initialItems.some((i) => i.kind === "incremental") ? "sku" : "incremental"));
   const [layout, setLayout] = useState<"sheet" | "summary">("sheet");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<{ key: string; tab?: "checks" } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [batchRunning, setBatchRunning] = useState(false);
   const [error, setError] = useState("");
@@ -85,7 +87,8 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     const x = author.trim().toLowerCase();
     return x.length > 1 && (x === meLocal || meName.includes(x) || (meLocal.length > 1 && x.includes(meLocal)));
   };
-  const selectedItem = items.find((i) => i.key === selected);
+  const selectedItem = items.find((i) => i.key === selected?.key);
+  const openSku = (key: string, tab?: "checks") => setSelected({ key, tab });
   const owners = [...new Set(items.map((i) => i.tracking.owner).filter(Boolean))].sort();
   const scoped = items.filter((item) =>
     (drafts || item.submissionStatus !== "DRAFT") &&
@@ -138,7 +141,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     finally { setBusy(null); }
   }
 
-  async function update(item: ContentSku, payload: TrackingForm | { action: "validate" | "precheck" | "cms-check"; version: number; fresh?: boolean } | CheckoffAction, quiet = false) {
+  async function update(item: ContentSku, payload: TrackingUpdate, quiet = false) {
     setBusy(item.key);
     try {
       const response = await fetch(`/api/content-admin/${item.origin === "import" ? "build" : "skus"}/${item.id}`, {
@@ -147,7 +150,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Unable to update tracking.");
       replace(data.item);
-      if (!quiet) toast.success("action" in payload ? payload.action === "checkoff" ? "Build checkoff saved." : payload.action === "precheck" ? precheckLabel(data.item) : payload.action === "cms-check" ? cmsCheckLabel(data.item) : "Content checks completed." : "Tracking saved.");
+      if (!quiet) toast.success("action" in payload ? payload.action === "checkoff" ? "Build checkoff saved." : payload.action === "precheck" ? precheckLabel(data.item) : payload.action === "cms-check" ? cmsCheckLabel(data.item) : payload.action === "cms-review" ? "CMS finding review saved." : "Content checks completed." : "Tracking saved.");
       return data.item as ContentSku;
     } catch (e) { if (!quiet) toast.error(e instanceof Error ? e.message : "Unable to update tracking."); return null; }
     finally { setBusy(null); }
@@ -253,7 +256,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
         <span className="ml-auto text-xs text-muted-foreground">{filtered.length} shown</span>
       </div>
       <div className="overflow-hidden rounded-b-xl">
-      {incrementals ? <IncrementalSheet items={filtered} disabled={working} onEdit={setSelected} onCheckoff={update} onSave={update} /> : vip ? <VipSheet items={filtered} disabled={working} onEdit={setSelected} onCheckoff={update} onSave={update} /> : coupons ? <CouponSheet items={filtered} disabled={working} onEdit={setSelected} onCheckoff={update} onSave={update} /> : layout === "sheet" ? <BuildSheet items={filtered} disabled={working} region={region} onEdit={setSelected} onCheckoff={update} onSave={update} /> : <div className="overflow-x-auto">
+      {incrementals ? <IncrementalSheet items={filtered} disabled={working} onEdit={openSku} onCheckoff={update} onSave={update} /> : vip ? <VipSheet items={filtered} disabled={working} onEdit={openSku} onCheckoff={update} onSave={update} /> : coupons ? <CouponSheet items={filtered} disabled={working} onEdit={openSku} onCheckoff={update} onSave={update} /> : layout === "sheet" ? <BuildSheet items={filtered} disabled={working} region={region} onEdit={openSku} onCheckoff={update} onSave={update} /> : <div className="overflow-x-auto">
         <table className="w-full min-w-[1080px] text-left text-sm">
           <thead className="bg-muted/40 text-xs text-muted-foreground"><tr>{["SKU / request", "Sprint / author", "Go live", "Progress", "Content checks", "CMS build", "Translation", "Testing", ""].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
           <tbody className="divide-y">{filtered.map((item) => <tr key={item.key} className="align-top hover:bg-muted/20">
@@ -265,26 +268,27 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
             <td className="px-4 py-4"><Pill tone={item.tracking.cmsStatus === "READY" ? "green" : "neutral"}>{CMS_STATES[item.tracking.cmsStatus]}</Pill></td>
             <td className="px-4 py-4"><Pill>{TRANSLATION_STATES[item.tracking.translationStatus]}</Pill></td>
             <td className="px-4 py-4"><Pill tone={item.tracking.testingStatus === "PASSED" ? "green" : item.tracking.testingStatus === "FAILED" ? "red" : "neutral"}>{TESTING_STATES[item.tracking.testingStatus]}</Pill></td>
-            <td className="px-4 py-4"><Button variant="outline" size="sm" disabled={batchRunning} onClick={() => setSelected(item.key)} aria-label={`Track SKU ${item.sku}`}>Track <ArrowUpRight className="ml-1 h-3 w-3" /></Button></td>
+            <td className="px-4 py-4"><Button variant="outline" size="sm" disabled={batchRunning} onClick={() => openSku(item.key)} aria-label={`Track SKU ${item.sku}`}>Track <ArrowUpRight className="ml-1 h-3 w-3" /></Button></td>
           </tr>)}</tbody>
         </table>
       </div>}
       </div>
       {!filtered.length && <div className="space-y-2 p-12 text-center"><h3 className="font-medium">{coupons ? "No Coupons match this view" : vip ? "No VIP SKUs match this view" : incrementals ? "No Incrementals match this view" : "No SKUs match this view"}</h3><p className="text-sm text-muted-foreground">Adjust the sprint, author or view filters.{!drafts && " To plan requests before they are received, turn on Drafts."}</p></div>}
     </section>
-    {selectedItem && <TrackingEditor key={selectedItem.key} item={selectedItem} busy={busy !== null} onClose={() => setSelected(null)} onUpdate={update} onRequestSaved={refresh} />}
+    {selectedItem && <TrackingEditor key={selectedItem.key} item={selectedItem} initialTab={selected?.tab} busy={busy !== null} onClose={() => setSelected(null)} onUpdate={update} onRequestSaved={refresh} />}
   </main>;
 }
 
-function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
-  item: ContentSku; busy: boolean; onClose: () => void;
-  onUpdate: (item: ContentSku, payload: TrackingForm | { action: "validate" | "precheck" | "cms-check"; version: number; fresh?: boolean } | CheckoffAction) => Promise<ContentSku | null>;
+function TrackingEditor({ item, initialTab, busy, onClose, onUpdate, onRequestSaved }: {
+  item: ContentSku; initialTab?: "checks"; busy: boolean; onClose: () => void;
+  onUpdate: (item: ContentSku, payload: TrackingUpdate) => Promise<ContentSku | null>;
   onRequestSaved: () => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [form, setForm] = useState(item.tracking);
   const [discardPending, setDiscardPending] = useState(false);
-  const [tab, setTab] = useState<"build" | "tracking" | "checks" | "handoff">(item.packet ? "build" : "tracking");
+  const [tab, setTab] = useState<"build" | "tracking" | "checks" | "handoff">(initialTab ?? (item.packet ? "build" : "tracking"));
+  const initials = useAuthorInitials();
   const dirty = JSON.stringify(form) !== JSON.stringify(item.tracking);
   useEffect(() => { dialog.current?.showModal(); }, []);
   function close() {
@@ -306,6 +310,11 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
   async function copy() {
     try { await navigator.clipboard.writeText(item.contentBundle); toast.success("SKU content copied."); }
     catch { toast.error("Copy was unavailable. Select the content bundle below to copy it."); }
+  }
+  async function saveStep(i: ContentSku, action: CheckoffAction | CmsReviewAction) {
+    const result = await onUpdate(i, action);
+    if (result) setForm(result.tracking);
+    return result;
   }
   return <dialog ref={dialog} aria-labelledby="tracking-title" onCancel={(e) => { e.preventDefault(); close(); }} className="m-auto max-h-[90vh] w-[min(960px,95vw)] overflow-auto rounded-xl border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/40">
     <div className="flex items-start justify-between gap-4 border-b p-5"><div><h2 id="tracking-title" className="text-xl font-semibold">{item.kind === "incremental" ? "Incremental " : item.kind === "vip" ? "EU VIP " : item.kind === "coupon" ? "Coupon " : ""}SKU {item.sku} · {item.name}{item.cancelled ? " (cancelled)" : ""}</h2><p className="mt-1 text-xs text-muted-foreground">{item.origin === "import" ? `Imported from ${item.requestTitle} (version ${item.importInfo?.version})` : `Request #${item.requestId}`} · {item.requester} · Go live {date(item.goLiveDate)}</p></div><Button type="button" variant="ghost" size="sm" aria-label="Close tracking" onClick={close} disabled={busy}><X className="h-4 w-4" /></Button></div>
@@ -340,12 +349,16 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
         </>}
         </fieldset>
       </details>
-      {item.kind === "sku" && <details className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">Build details: stamp, issues, family, categories, translation job</summary><div className="mt-4"><BuildDetailsFields item={item} value={form.build ?? item.build} disabled={busy} onChange={(build) => field("build", build)} /></div></details>}
+      {item.kind === "sku" && <details className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">Build details: stamp, issues, family, categories, PDP, translation job</summary><div className="mt-4"><BuildDetailsFields item={item} value={form.build ?? item.build} disabled={busy} onChange={(build) => field("build", build)} /></div></details>}
       <div className="flex flex-wrap items-center justify-between gap-3">{item.origin === "import" ? <div className="space-y-2"><Link href={`/content-admin/imports?row=${item.importInfo?.rowId}`} className="text-sm text-primaryCol underline">View the full parsed request</Link>{item.importInfo && <OriginalActions rowId={item.importInfo.rowId} sourceFile={item.requestTitle} hasOriginal url={item.importInfo.originalUrl} onLinkChanged={() => void onRequestSaved()} />}</div> : <Link href={`/workItems/openStock/${item.id}`} className="text-sm text-primaryCol underline">View source SKU request</Link>}<Button disabled={busy || !dirty} type="submit">{busy ? "Working…" : "Save tracking"}</Button></div>
     </form>
+    {item.kind === "sku" && (item.build.descriptionMode === "US_PDP_CA_TLD" || item.build.pdpDesignUrl) && <section className="space-y-3 border-t p-5" aria-label="PDP and text long descriptions">
+      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">PDP and text long descriptions</h3>{item.build.pdpDesignUrl && <a className="text-sm text-primaryCol underline" href={item.build.pdpDesignUrl} target="_blank" rel="noopener noreferrer">Open PDP design</a>}</div>
+      <ul className="grid gap-2 sm:grid-cols-3">{descriptionSteps(item.build.descriptionMode, item.markets).map((key) => <li key={key} className="rounded-md border p-3 text-sm"><div className="mb-1 font-medium">{stepLabel(key)}</div><Step item={item} step={key} label={stepLabel(key)} disabled={busy || dirty} initials={initials} onCheckoff={saveStep} /></li>)}</ul>
+    </section>}
     </div>
     <div role="tabpanel" id="panel-checks" aria-labelledby="tab-checks" hidden={tab !== "checks"}>
-    {canCmsCheck(item) && <section className="space-y-3 border-t p-5" aria-label="CMS check"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Check against the CMS</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("cms-check")} disabled={busy || dirty}>{busy ? "Working…" : "Verify against CMS"}</Button></div><CmsCheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
+    {canCmsCheck(item) && <section className="space-y-3 border-t p-5" aria-label="CMS check"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Check against the CMS</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("cms-check")} disabled={busy || dirty}>{busy ? "Working…" : "Verify against CMS"}</Button></div><CmsCheckResults item={item} disabled={busy || dirty} onReview={(action) => saveStep(item, action)} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks or reviewing findings.</p>}</section>}
     {(item.origin === "form" || (canPrecheck(item) && !item.cancelled)) && <section className="space-y-3 border-t p-5" aria-label="SKU API precheck"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">SKU API precheck</h3><Button type="button" variant="outline" size="sm" onClick={() => validate("precheck")} disabled={busy || dirty}>{busy ? "Working…" : "Precheck SKU"}</Button></div><SkuPrecheckResults item={item} />{dirty && <p className="text-xs text-muted-foreground">Save tracking changes before running checks.</p>}</section>}
     <section className="space-y-3 border-t p-5" aria-label="Content validation">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Content validation</h3><p className="mt-1 text-xs text-muted-foreground">Checks submitted copy, dates, units, paths, and required fields. Run the API precheck above for SKU setup, and spelling checks from the source form.</p></div>{item.origin === "form" && <Button variant="outline" size="sm" type="button" onClick={() => validate()} disabled={busy || dirty}><CheckCircle2 className="mr-2 h-4 w-4" />{busy ? "Working…" : "Run content checks"}</Button>}</div>
@@ -357,7 +370,7 @@ function TrackingEditor({ item, busy, onClose, onUpdate, onRequestSaved }: {
     </div>
     <div role="tabpanel" id="panel-handoff" aria-labelledby="tab-handoff" hidden={tab !== "handoff"}>
     <section className="space-y-3 border-t p-5" aria-label="Authoring tools"><div className="flex items-center justify-between"><h3 className="font-semibold">Content handoff</h3><Button type="button" variant="outline" size="sm" onClick={copy}><ClipboardCopy className="mr-2 h-4 w-4" />Copy SKU content</Button></div><p className="text-xs text-muted-foreground">Copy source content for CMS entry or translation preparation. Nothing is sent to an external system.</p>
-      <div className="flex flex-wrap gap-3 text-sm">{[["Open CMS record", item.tracking.cmsUrl], ["Open translation job", item.tracking.translationUrl], ["Open test evidence", item.tracking.testUrl]].filter(([, url]) => /^https?:\/\//i.test(url)).map(([label, url]) => <a key={label} className="text-primaryCol underline" href={url} target="_blank" rel="noopener noreferrer">{label}</a>)}</div>
+      <div className="flex flex-wrap gap-3 text-sm">{[["Open PDP design", item.build.pdpDesignUrl], ["Open CMS record", item.tracking.cmsUrl], ["Open translation job", item.tracking.translationUrl], ["Open test evidence", item.tracking.testUrl]].filter(([, url]) => /^https?:\/\//i.test(url)).map(([label, url]) => <a key={label} className="text-primaryCol underline" href={url} target="_blank" rel="noopener noreferrer">{label}</a>)}</div>
       <details><summary className="cursor-pointer text-sm">View content bundle</summary><pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-xs">{item.contentBundle}</pre></details></section>
     </div>
   </dialog>;

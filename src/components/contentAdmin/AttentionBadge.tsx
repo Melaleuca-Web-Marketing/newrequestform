@@ -12,7 +12,7 @@ const DOT = { red: "bg-red-600", amber: "bg-amber-500", info: "bg-slate-400" } a
  * The one indicator on a row: "Needs attention · N" (red or amber) with the reasons in its tooltip, or "Checks passed" when the SKU API
  * and the CMS check both pass. It replaces the separate API, CMS and content-warning badges. Clicking it opens the SKU.
  */
-export default function AttentionBadge({ item, onOpen }: { item: ContentSku; onOpen?: () => void }) {
+export default function AttentionBadge({ item, onOpen, className: extra = "ml-1" }: { item: ContentSku; onOpen?: () => void; className?: string }) {
   const items = attentionItems(item);
   const actionable = items.filter((i) => i.level !== "info");
   const level = worstLevel(actionable);
@@ -20,7 +20,7 @@ export default function AttentionBadge({ item, onOpen }: { item: ContentSku; onO
   const label = actionable.length ? `Needs attention · ${actionable.length}` : "Checks passed";
   const color = level ? COLORS[level === "info" ? "amber" : level] : COLORS.green;
   const title = (items.length ? items.map((i) => `• ${i.text}`).join("\n") : "The SKU API precheck passed and the CMS matches the request.") + (onOpen ? "\nClick to open." : "");
-  const className = `ml-1 rounded px-1.5 py-0.5 text-xs font-medium ${color}`;
+  const className = `${extra} rounded px-1.5 py-0.5 text-xs font-medium ${color}`;
   return onOpen
     ? <button type="button" onClick={onOpen} title={title} className={`${className} hover:opacity-80`}>{label}</button>
     : <span title={title} className={className}>{label}</span>;

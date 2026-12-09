@@ -28,11 +28,11 @@ export default function OwnerPicker({ item, disabled, onSave }: {
   }
 
   const tone = owner
-    ? "border-primaryCol/40 bg-primaryCol/10 text-foreground hover:bg-primaryCol/20"
+    ? "border-border bg-muted/40 text-foreground hover:bg-muted"
     : "border-dashed border-amber-500 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-200";
   return <label className={`relative inline-flex max-w-full items-center gap-1.5 rounded-full border py-0.5 pl-1 pr-2 text-xs font-medium transition-colors focus-within:outline focus-within:outline-2 focus-within:outline-primaryCol ${tone} ${disabled || saving ? "opacity-60" : "cursor-pointer"}`}>
     {owner
-      ? <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primaryCol text-[10px] font-semibold text-white">{ownerInitials(owner)}</span>
+      ? <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-500 text-[10px] font-semibold text-white">{ownerInitials(owner)}</span>
       : <UserPlus aria-hidden className="ml-0.5 h-4 w-4 shrink-0" />}
     <span className="truncate">{saving ? "Saving…" : owner || "Assign author"}</span>
     <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 opacity-70" />

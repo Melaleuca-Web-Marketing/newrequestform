@@ -8,7 +8,7 @@ import EditableBuildCell, { type CellField } from "./EditableBuildCell";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import { COPY_LOCALES, DESCRIPTION_MODES, MARKET_DESCRIPTION_STEPS, categoryWarning, descriptionSteps, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
 import { stepLabel } from "@/lib/contentAdmin/stepLabels";
-import { canCmsCheck, cmsFindingReview } from "@/lib/contentAdmin/cmsCheck";
+import { canCmsCheck, cmsCheckCounts, cmsFindingReview } from "@/lib/contentAdmin/cmsCheck";
 import { requiredSteps, stepProgress, TRANSLATION_STATES, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
 import { hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/lib/contentAdmin/precheck";
 import { PrecheckNotes } from "./SkuPrecheckResults";
@@ -130,9 +130,13 @@ export function useAuthorInitials() {
 }
 
 /** "3/6" with a small bar; green once every step is done. */
-export function Progress({ done, total, className = "", bar = true }: { done: number; total: number; className?: string; bar?: boolean }) {
+export function Progress({ done, total, className = "", bar = true, labeled = false }: { done: number; total: number; className?: string; bar?: boolean; labeled?: boolean }) {
   if (!total) return <span className="text-muted-foreground">—</span>;
   const complete = done === total;
+  if (labeled) return <span className={`inline-flex items-center gap-2 text-xs tabular-nums ${className}`} title={`${done} of ${total} steps checked off`}>
+    <span className="h-2 w-24 overflow-hidden rounded-full bg-muted" aria-hidden><span className={`block h-full ${complete ? "bg-emerald-500" : done ? "bg-primaryCol" : "bg-muted-foreground/30"}`} style={{ width: `${(done / total) * 100}%` }} /></span>
+    <span className={complete ? "font-medium text-emerald-700 dark:text-emerald-300" : "text-foreground"}>{done} of {total} steps</span>
+  </span>;
   return <span className={`inline-flex items-center gap-2 text-xs tabular-nums ${complete ? "font-medium text-emerald-700 dark:text-emerald-300" : ""} ${className}`} title={`${done} of ${total} steps checked off`}>
     {bar && <span className="h-1.5 w-12 overflow-hidden rounded-full bg-muted" aria-hidden><span className={`block h-full ${complete ? "bg-emerald-500" : "bg-primaryCol"}`} style={{ width: `${(done / total) * 100}%` }} /></span>}{done}/{total}
   </span>;
@@ -310,24 +314,32 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCmsCheck
         <tbody>{items.map((item, index) => {
           const progress = stepProgress(item);
           return <tr key={item.key} className={index % 2 ? "bg-muted/20" : "bg-card"}>
-            <td className={`${td} sticky left-0 z-20 bg-card font-semibold`}><span>{item.sku}</span>{item.cmsCheck?.images.length ? <div className="mt-2 flex justify-center"><CmsThumbnail images={item.cmsCheck.images} label={`SKU ${item.sku}`} /></div> : null}</td>
+            <td className={`${td} sticky left-0 z-20 bg-card`}><span className="text-xs font-medium tabular-nums text-muted-foreground">{item.sku}</span>{item.cmsCheck?.images.length ? <div className="mt-2 flex justify-center"><CmsThumbnail images={item.cmsCheck.images} label={`SKU ${item.sku}`} size={64} quietPager /></div> : null}</td>
             <td className={`${td} sticky left-[110px] z-20 bg-card text-left shadow-[3px_0_0_0_#94a3b8]`}>
-              <button type="button" className="text-left font-medium hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
-              <AttentionBadge item={item} onOpen={() => onEdit(item.key)} />{mixed && item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}
+              <button type="button" className="text-left text-sm font-semibold hover:underline disabled:opacity-50" disabled={disabled} onClick={() => onEdit(item.key)} aria-label={`Track SKU ${item.sku}`}>{item.name}</button>
+              {mixed && item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}
               {item.importInfo?.aiExtracted && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">AI</span>}
               {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Progress done={progress.done} total={progress.total} labeled />
+                <AttentionBadge item={item} onOpen={() => onEdit(item.key)} className="" />
+              </div>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 <OwnerPicker item={item} disabled={disabled} onSave={onSave} />
                 {onCmsCheck && canCmsCheck(item) && (() => {
                   const running = checking === item.key;
                   const when = item.cmsCheck ? `Last checked ${new Date(item.cmsCheck.checkedAt).toLocaleString()}${item.cmsCheckStale ? ", before the request changed" : ""}.` : "Not checked yet.";
-                  return <button type="button" disabled={disabled || checking !== null} onClick={() => void checkCms(item)} title={`Compare this SKU with the CMS now. ${when}`} aria-label={`Check SKU ${item.sku} against the CMS`}
-                    className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs transition-colors disabled:opacity-60 ${item.cmsCheckStale ? "border-amber-400 bg-amber-50 text-amber-900" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
+                  const counts = cmsCheckCounts(item);
+                  const dot = !item.cmsCheck ? "bg-slate-300" : item.cmsCheckStale ? "bg-amber-500" : counts.differ ? "bg-red-600" : counts.pending || counts.unchecked ? "bg-amber-500" : "bg-emerald-500";
+                  const state = !item.cmsCheck ? "never checked" : item.cmsCheckStale ? "request changed since the last check" : counts.differ ? "differs from the request" : counts.pending || counts.unchecked ? "not fully built or checked" : "matches the request";
+                  return <button type="button" disabled={disabled || checking !== null} onClick={() => void checkCms(item)} title={`Compare this SKU with the CMS now. ${when} Last result: ${state}.`} aria-label={`Check SKU ${item.sku} against the CMS`}
+                    className="inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60">
                     <RefreshCw aria-hidden className={`h-3 w-3 ${running ? "animate-spin" : ""}`} />{running ? "Checking…" : item.cmsCheckStale ? "Recheck CMS" : "Check CMS"}
+                    {!running && <span aria-hidden className={`h-2 w-2 rounded-full ${dot}`} />}
                   </button>;
                 })()}
               </div>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">{(item.tracking.sprintOverride || item.submissionStatus === "DRAFT") && <span>{[item.tracking.sprintOverride ? `Sprint ${item.sprintMonth || "override"}` : "", item.submissionStatus === "DRAFT" ? "Draft" : ""].filter(Boolean).join(" · ")}</span>}<Progress done={progress.done} total={progress.total} /></div>
+              {(item.tracking.sprintOverride || item.submissionStatus === "DRAFT") && <div className="mt-1.5 text-xs text-muted-foreground">{[item.tracking.sprintOverride ? `Sprint ${item.sprintMonth || "override"}` : "", item.submissionStatus === "DRAFT" ? "Draft" : ""].filter(Boolean).join(" · ")}</div>}
             </td>
             {shown.map((g) => isOpen(g)
               ? columnsOf(g).map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)

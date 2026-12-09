@@ -2,6 +2,10 @@ import { z } from "zod";
 import prisma from "../../../lib/prisma";
 import { ensureImportTracking } from "@/lib/contentAdmin/importBuild.server";
 import { validateSkuRequest, type ParseIssue, type SkuRequest } from "./skuModel";
+import {
+  INCREMENTAL_CULTURES, INCREMENTAL_ENTITY, INCREMENTAL_MARKET_ORDER, INCREMENTAL_MX_ENTITY, MARKET_CULTURES, offeredCultures, titleSavingsAmount, validateIncremental,
+  type IncrementalCulture, type IncrementalMarket, type IncrementalRequest,
+} from "./incrementalRequest";
 
 export const ROW_STATUSES = ["STAGED", "ACCEPTED", "REJECTED"] as const;
 export const RowStatusInput = z.object({
@@ -19,6 +23,17 @@ export const ProductNameCorrectionInput = z.object({
   productName: z.string().trim().min(1, "Enter a product name.").max(500).regex(/^[^\r\n]*$/, "Enter the name on one line."),
 });
 type ProductNameCorrectionInput = z.infer<typeof ProductNameCorrectionInput>;
+
+const CorrectableCulture = z.enum(INCREMENTAL_CULTURES);
+export const IncrementalCorrectionInput = z.object({
+  action: z.literal("correct-incremental"),
+  expectedUpdatedAt: z.string().datetime(),
+  /** The markets the SKU is offered in (US and Canada requests only). */
+  markets: z.array(z.enum(["US", "CA"])).min(1, "Choose at least one market.").optional(),
+  /** The customer-facing title to use for each language named. */
+  titles: z.record(CorrectableCulture, z.string().trim().max(500).regex(/^[^\r\n]*$/, "Enter each title on one line.")).optional(),
+}).refine((input) => input.markets !== undefined || (input.titles !== undefined && Object.keys(input.titles).length > 0), { message: "Nothing to correct." });
+type IncrementalCorrectionInput = z.infer<typeof IncrementalCorrectionInput>;
 
 /** The row changed since the reviewer loaded it. */
 export class RowConflict extends Error {}
@@ -79,6 +94,81 @@ export async function correctImportedProductName(id: number, input: ProductNameC
       });
     }
     return { row: { ...summary, updatedAt: updatedAt.toISOString(), label, errorCount, warningCount }, parsed, issues: nextIssues };
+  });
+}
+
+/**
+ * Correct which markets a US/Canada or Mexico Incremental is offered in, and the title of each language, on the current import. The file's own
+ * values are kept on the request (`correction`), the issues are worked out again, and an accepted request keeps its acceptance.
+ */
+export async function correctImportedIncremental(id: number, input: IncrementalCorrectionInput, actorEmail: string) {
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.importRow.findUnique({ where: { id } });
+    if (!row) return null;
+    if (row.updatedAt.toISOString() !== input.expectedUpdatedAt) throw new RowConflict("This request changed. Refresh before editing it.");
+    if ((row.entityType !== INCREMENTAL_ENTITY && row.entityType !== INCREMENTAL_MX_ENTITY) || row.status === "REJECTED") {
+      throw new RowBlocked("Markets and titles can be corrected on staged or accepted US/Canada and Mexico Incrementals.");
+    }
+    if (await newerVersion(row, tx)) throw new RowBlocked("A newer version exists. Open it to make the correction.");
+
+    const parsed = JSON.parse(row.parsedJson) as IncrementalRequest;
+    if (parsed.cancelled) throw new RowBlocked("A cancelled Incremental has nothing to correct.");
+    const mexico = row.entityType === INCREMENTAL_MX_ENTITY;
+    const allowed = mexico ? ["MX"] : ["US", "CA"];
+    if (mexico && input.markets) throw new RowBlocked("A Mexico Incremental is offered in Mexico only.");
+    const summary = { id: row.id, status: row.status, updatedAt: row.updatedAt.toISOString(), label: row.entityLabel, errorCount: row.errorCount, warningCount: row.warningCount };
+    const issues = JSON.parse(row.issuesJson) as ParseIssue[];
+
+    const correction = { ...parsed.correction, updatedBy: actorEmail, updatedAt: "" };
+    const originalTitles = { ...correction.titles };
+    let changed = false;
+    const setTitle = (culture: IncrementalCulture, value: string) => {
+      const current = parsed.titles[culture] ?? "";
+      if (current === value) return;
+      originalTitles[culture] ??= current;
+      parsed.titles[culture] = value;
+      changed = true;
+    };
+
+    if (input.markets) {
+      const next = INCREMENTAL_MARKET_ORDER.filter((market) => input.markets!.includes(market as "US" | "CA") && allowed.includes(market));
+      if (next.join() !== parsed.markets.join()) {
+        correction.markets ??= [...parsed.markets];
+        for (const market of parsed.markets.filter((m) => !next.includes(m))) for (const culture of MARKET_CULTURES[market]) setTitle(culture, "");
+        parsed.markets = next as IncrementalMarket[];
+        changed = true;
+      }
+    }
+    for (const [culture, value] of Object.entries(input.titles ?? {}) as [IncrementalCulture, string][]) {
+      if (!offeredCultures(parsed).includes(culture)) throw new RowBlocked(`This request is not offered in ${culture}.`);
+      setTitle(culture, value);
+    }
+    if (!changed) return { row: summary, parsed, issues };
+
+    const updatedAt = new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1));
+    correction.updatedAt = updatedAt.toISOString();
+    if (Object.keys(originalTitles).length) correction.titles = originalTitles;
+    parsed.correction = correction;
+    // The amount a title states follows the title.
+    for (const [market, culture] of [["US", "enUS"], ["CA", "enCA"]] as const) {
+      if (!mexico) parsed.titleSavings[market] = parsed.markets.includes(market) ? titleSavingsAmount(parsed.titles[culture] ?? "") : null;
+    }
+
+    const nextIssues = validateIncremental(parsed, offeredCultures(parsed));
+    const errorCount = nextIssues.filter((found) => found.severity === "error").length;
+    const warningCount = nextIssues.filter((found) => found.severity === "warning").length;
+    const saved = await tx.importRow.updateMany({
+      where: { id, updatedAt: row.updatedAt },
+      data: { parsedJson: JSON.stringify(parsed), issuesJson: JSON.stringify(nextIssues), errorCount, warningCount, updatedAt },
+    });
+    if (!saved.count) throw new RowConflict("This request changed. Refresh before editing it.");
+    if (row.status === "ACCEPTED") {
+      await tx.importTracking.updateMany({
+        where: { entityType: row.entityType, entityKey: row.entityKey, sprintMonth: row.sprintMonth },
+        data: { version: { increment: 1 } },
+      });
+    }
+    return { row: { ...summary, updatedAt: updatedAt.toISOString(), errorCount, warningCount }, parsed, issues: nextIssues };
   });
 }
 

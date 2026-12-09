@@ -96,6 +96,27 @@ export interface IncrementalRequest {
   cancelled: boolean;
   /** Incrementals are hidden SKUs: the product detail page is switched off in the CMS. */
   hidden: true;
+  /** Set when a reviewer corrected the import: who and when, and what the uploaded file said for everything that was changed. */
+  correction?: IncrementalCorrection;
+}
+
+export interface IncrementalCorrection {
+  updatedBy: string;
+  updatedAt: string;
+  /** The markets the uploaded file offered, when the offered markets were changed. */
+  markets?: IncrementalMarket[];
+  /** The uploaded title of each language whose title was changed. */
+  titles?: Partial<Record<IncrementalCulture, string>>;
+}
+
+/** Why a title looks like a note to the requester rather than text for customers, or null when it reads like a title. */
+export function suspiciousTitle(title: string | undefined): string | null {
+  const text = (title ?? "").trim();
+  if (!text) return null;
+  if (onlyMarketNote(text)) return "reads like a note about where the SKU is sold";
+  if (/[A-Za-z]/.test(text) && text === text.toUpperCase() && text.split(/\s+/).length <= 3) return "is all capitals and very short, like a note";
+  if (text.length < 10) return "is very short";
+  return null;
 }
 
 export const MARKET_CULTURES: Record<IncrementalMarket, IncrementalCulture[]> = {
@@ -104,7 +125,6 @@ export const MARKET_CULTURES: Record<IncrementalMarket, IncrementalCulture[]> = 
 export const INCREMENTAL_MARKET_ORDER: IncrementalMarket[] = ["US", "CA", "MX", "UK", "EU", "PL"];
 const MARKET_ORDER = INCREMENTAL_MARKET_ORDER;
 
-/** The cultures an Incremental is offered in: every language of every market it has rows for. */
 /**
  * A programming sheet marks a SKU sold in one country by writing "CANADA ONLY" (or "US ONLY") in the other country's title cells instead of
  * leaving the rows out. The market a note points at is the only one offered; null when the text is a real title.
@@ -115,6 +135,7 @@ export const onlyMarketNote = (text: string): "US" | "CA" | null => {
   return match ? (match[1] ? "CA" : "US") : null;
 };
 
+/** The cultures an Incremental is offered in: every language of every market it has rows for. */
 export const offeredCultures = (request: Pick<IncrementalRequest, "markets">): IncrementalCulture[] =>
   MARKET_ORDER.filter((m) => request.markets.includes(m)).flatMap((m) => MARKET_CULTURES[m]);
 
@@ -287,7 +308,7 @@ export function validateIncremental(request: IncrementalRequest, presentCultures
   }
   if (request.markets.length === 1 && request.markets[0] !== "MX") {
     const missing = request.markets[0] === "US" ? "CA" : "US";
-    issues.push(issue("info", "markets", `${request.markets[0]} only: the workbook has no ${MARKET_NAME[missing]} rows for this SKU.`));
+    issues.push(issue("info", "markets", request.correction?.markets ? `${request.markets[0]} only, as corrected in the review. The uploaded file offered ${request.correction.markets.join(" and ")}.` : `${request.markets[0]} only: the workbook has no ${MARKET_NAME[missing]} rows for this SKU.`));
   }
   if (!request.markets.length) issues.push(issue("error", "markets", "No rows for this SKU."));
   for (const c of request.markets.flatMap((m) => MARKET_CULTURES[m])) {
@@ -295,6 +316,8 @@ export function validateIncremental(request: IncrementalRequest, presentCultures
     else if (!request.titles[c]) issues.push(issue("error", `title.${c}`, `No ${c === "esMX" ? "MX Spanish" : c} product title.`));
   }
   for (const c of request.markets.flatMap((m) => MARKET_CULTURES[m])) {
+    const suspicious = suspiciousTitle(request.titles[c]);
+    if (suspicious) issues.push(issue("warning", `title.${c}`, `The ${c === "esMX" ? "MX Spanish" : c} title "${request.titles[c]!.trim()}" ${suspicious}. Check it, and correct it here if it is not the title customers should see.`));
     const found = findPlaceholders(request.titles[c]);
     if (found.length) issues.push(issue("warning", `title.${c}`, `The ${c === "esMX" ? "MX Spanish" : c} title still has placeholder text: ${found.map((p) => `"${p}"`).join(", ")}.`));
   }

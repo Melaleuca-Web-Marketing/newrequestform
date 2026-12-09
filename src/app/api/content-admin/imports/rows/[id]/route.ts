@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "../../../../../../../lib/prisma";
 import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
 import { InvalidOriginalLink, originalLinks, setOriginalLink } from "@/lib/import/original.server";
-import { correctImportedProductName, ProductNameCorrectionInput, RowBlocked, RowConflict, RowStatusInput, setRowStatus } from "@/lib/import/review.server";
+import { correctImportedIncremental, correctImportedProductName, IncrementalCorrectionInput, ProductNameCorrectionInput, RowBlocked, RowConflict, RowStatusInput, setRowStatus } from "@/lib/import/review.server";
 
 const forbidden = () => NextResponse.json({ error: "Content Admin access is required." }, { status: 403 });
 const parseId = async (params: Promise<{ id: string }>) => {
@@ -50,6 +50,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     }
   }
   try {
+    if (body?.action === "correct-incremental") {
+      const input = IncrementalCorrectionInput.safeParse(body);
+      if (!input.success) return NextResponse.json({ error: input.error.issues[0]?.message ?? "Invalid correction." }, { status: 400 });
+      const result = await correctImportedIncremental(id, input.data, access.email);
+      if (!result) return NextResponse.json({ error: "Import row not found." }, { status: 404 });
+      return NextResponse.json(result);
+    }
     if (body?.action === "correct-product-name") {
       const input = ProductNameCorrectionInput.safeParse(body);
       if (!input.success) return NextResponse.json({ error: input.error.issues[0]?.message ?? "Invalid product name correction." }, { status: 400 });

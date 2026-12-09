@@ -64,7 +64,15 @@ const money = (value: number | null | undefined, market: IncrementalMarket) =>
   value == null ? "—" : market === "PL" ? `${value.toFixed(2)} zł` : `${CURRENCY_SYMBOL[market] ?? "$"}${value.toFixed(2)}`;
 
 /** What the review shows for an Incremental: the title customers see in each language, the savings, and the reference fields. */
-function IncrementalBody({ request, row, sourceRow }: { request: IncrementalRequest; row: ImportRowSummary; sourceRow: React.ReactNode }) {
+type IncrementalCorrect = (changes: { markets?: ("US" | "CA")[]; titles?: Partial<Record<IncrementalCulture, string>> }) => Promise<boolean>;
+
+function IncrementalBody({ request, row, sourceRow, canCorrect = false, busy = false, onCorrect }: {
+  request: IncrementalRequest; row: ImportRowSummary; sourceRow: React.ReactNode; canCorrect?: boolean; busy?: boolean; onCorrect?: IncrementalCorrect;
+}) {
+  const [editing, setEditing] = useState<IncrementalCulture | null>(null);
+  const [draft, setDraft] = useState("");
+  const [marketDraft, setMarketDraft] = useState<("US" | "CA")[] | null>(null);
+  const correction = request.correction;
   const list = (values: string[]) => (values.length ? values.join(", ") : "—");
   const mexico = request.markets.includes("MX");
   const europe = request.markets.some((m) => m === "UK" || m === "EU" || m === "PL");
@@ -91,9 +99,37 @@ function IncrementalBody({ request, row, sourceRow }: { request: IncrementalRequ
             <Row key={culture} label={label}>
               {!request.markets.includes(market)
                 ? <span className="text-muted-foreground">Not offered in {MARKET_INFO[market].label}</span>
-                : request.titles[culture] || <span className="text-red-700 dark:text-red-300">Missing</span>}
+                : editing === culture
+                  ? <form className="flex flex-wrap items-center gap-2" onSubmit={async (e) => { e.preventDefault(); if (await onCorrect?.({ titles: { [culture]: draft } })) setEditing(null); }}>
+                    <Input autoFocus aria-label={`${label} title`} className="h-8 min-w-64 flex-1" value={draft} maxLength={500} disabled={busy} onChange={(e) => setDraft(e.target.value)} />
+                    <Button type="submit" size="sm" className="h-8" disabled={busy || draft.trim() === (request.titles[culture] ?? "")}>Save</Button>
+                    <Button type="button" size="sm" variant="ghost" className="h-8" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button>
+                  </form>
+                  : <span className="flex flex-wrap items-baseline gap-x-2">
+                    <span>{request.titles[culture] || <span className="text-red-700 dark:text-red-300">Missing</span>}</span>
+                    {canCorrect && <button type="button" className="text-xs text-primaryCol underline" onClick={() => { setDraft(request.titles[culture] ?? ""); setEditing(culture); }} aria-label={`Edit ${label} title`}>Edit</button>}
+                    {correction?.titles && culture in correction.titles && <span className="basis-full text-xs text-muted-foreground">Corrected. The uploaded file said: {correction.titles[culture] ? `"${correction.titles[culture]}"` : "nothing"}</span>}
+                  </span>}
             </Row>
           ))}
+          {region === "na" && (canCorrect || correction?.markets) && (() => {
+            const offered = marketDraft ?? request.markets.filter((m): m is "US" | "CA" => m === "US" || m === "CA");
+            const changed = marketDraft !== null && marketDraft.join() !== request.markets.join();
+            return <Row label="Offered in">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {(["US", "CA"] as const).map((market) => <label key={market} className="inline-flex items-center gap-1.5">
+                  <input type="checkbox" disabled={!canCorrect || busy} checked={offered.includes(market)} onChange={(e) => setMarketDraft((["US", "CA"] as const).filter((m) => (m === market ? e.target.checked : offered.includes(m))))} />
+                  {MARKET_INFO[market].label}
+                </label>)}
+                {changed && <>
+                  <Button type="button" size="sm" className="h-8" disabled={busy || !marketDraft?.length} onClick={async () => { if (marketDraft && (await onCorrect?.({ markets: marketDraft }))) setMarketDraft(null); }}>Save markets</Button>
+                  <Button type="button" size="sm" variant="ghost" className="h-8" disabled={busy} onClick={() => setMarketDraft(null)}>Cancel</Button>
+                </>}
+              </div>
+              {correction?.markets && <span className="mt-0.5 block text-xs text-muted-foreground">Corrected. The uploaded file offered {correction.markets.map((m) => MARKET_INFO[m].label).join(" and ")}.</span>}
+              {canCorrect && !correction?.markets && <span className="mt-0.5 block text-xs text-muted-foreground">Untick a country this SKU is not sold in. A market added back needs its titles.</span>}
+            </Row>;
+          })()}
           {mexico && <Row label="English source"><span className="text-muted-foreground">{request.sourceTitle || "—"}</span><span className="mt-0.5 block text-xs text-muted-foreground">Not shown to customers; the text the Spanish title was written from.</span></Row>}
         </dl>
       </Group>
@@ -224,6 +260,29 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
     }
   }
 
+  async function correctIncremental(changes: Parameters<IncrementalCorrect>[0]): Promise<boolean> {
+    if (!detail || busy) return false;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/content-admin/imports/rows/${row.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "correct-incremental", expectedUpdatedAt: detail.updatedAt, ...changes }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to save the correction.");
+      setDetail({ ...detail, parsed: data.parsed, issues: data.issues, updatedAt: data.row.updatedAt });
+      onStatusChanged({ ...data.row, issues: data.issues });
+      toast.success("Correction saved.");
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Unable to save the correction.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveProductName(e: React.FormEvent, currentVariantId: string) {
     e.preventDefault();
     if (!detail || busy || nameDraft === null) return;
@@ -277,6 +336,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
   const shortText = variant?.shortDescription ?? "";
   const noSku = isProvisionalKey(row.entityKey);
   const canCorrectName = row.current && row.entityType === "SKU" && (status === "ACCEPTED" || status === "STAGED");
+  const canCorrectIncremental = row.current && (row.entityType === "INCREMENTAL" || row.entityType === "INCREMENTAL_MX") && (status === "ACCEPTED" || status === "STAGED") && !incremental?.cancelled;
   const heading = row.label || (noSku ? "Request with no SKU yet" : `SKU ${row.entityKey}`);
 
   return (
@@ -376,7 +436,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
               <Group title="Issues"><p className="text-sm text-muted-foreground">No issues found.</p></Group>
             )}
 
-            {incremental && <IncrementalBody request={incremental} row={row} sourceRow={sourceRow} />}
+            {incremental && <IncrementalBody request={incremental} row={row} sourceRow={sourceRow} canCorrect={canCorrectIncremental} busy={busy} onCorrect={correctIncremental} />}
             {p && <>
             <Group title="Savings" aside={marked("savings") ? <span className="text-xs text-muted-foreground">Highlighted in source {marked("savings")}</span> : undefined}>
               {p.savings.length ? (

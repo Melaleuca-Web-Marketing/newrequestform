@@ -20,6 +20,9 @@ test("API precheck reuses launch-window rules and maps conflicts without overwri
   const passed = await precheckSku(item(), "author@example.com", lookup());
   assert.equal(passed.status, "PASSED");
   assert.equal(passed.findings.filter((f) => f.outcome === "pass").length, 3);
+  // The Web channel rows are kept (by country, Web rows only) so the dashboard can say when each market opens.
+  assert.deepEqual(passed.web, { "United States": [{ startDate: "2027-01-01", endDate: "2027-12-31", available: true }] });
+  assert.deepEqual(readPrecheck(JSON.stringify(passed))?.web, passed.web);
   const failed = country(); failed.pricing = []; failed.productPoints = []; failed.webChannelAvailability[0].startDate = "2027-02-01";
   const precheck = await precheckSku(item(), "author@example.com", lookup([failed]));
   const view = { precheck, precheckStale: false, build: BuildDetailsInput.parse({ issueStatus: "CONFLICT", issueTypes: ["Kit Details"] }) };

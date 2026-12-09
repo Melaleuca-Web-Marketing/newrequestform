@@ -5,6 +5,8 @@ export const PrecheckSchema = z.object({
   status: z.enum(["PASSED", "CONFLICT", "INCOMPLETE"]),
   checkedAt: z.string().datetime(), actorEmail: z.string(), fingerprint: z.string(),
   findings: z.array(z.object({ checkId: z.string(), severity: z.enum(["info", "warning", "error"]), outcome: z.literal("pass").optional(), message: z.string(), detail: z.string().optional() })),
+  /** The Web sales channel rows the API returned, by country label. Absent on a precheck run before this was kept. */
+  web: z.record(z.string(), z.array(z.object({ startDate: z.string().nullable(), endDate: z.string().nullable(), available: z.boolean().nullable() }))).optional(),
 });
 export type SkuPrecheck = z.infer<typeof PrecheckSchema>;
 export function readPrecheck(json?: string | null): SkuPrecheck | null {

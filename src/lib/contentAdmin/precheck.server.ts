@@ -43,7 +43,11 @@ export async function runPrecheck(input: PrecheckInput, actorEmail: string, fing
   if (!cultures.length || unsupported.length) findings.push({ checkId: "contentAdmin.precheckScope", severity: "info", message: cultures.length ? `API validation is not available for: ${unsupported.join(", ")}.` : "No SKU markets were supplied." });
   const incomplete = !cultures.length || unsupported.length > 0 || findings.some((f) => f.outcome !== "pass" && f.severity === "info");
   const conflict = findings.some((f) => f.outcome !== "pass" && f.severity !== "info");
-  return { status: conflict ? "CONFLICT" : incomplete ? "INCOMPLETE" : "PASSED", checkedAt: new Date().toISOString(), actorEmail, fingerprint, findings };
+  // Kept so the dashboard can say when each market's Web channel opens (advice only; the Live SKU step stays a manual check).
+  const web = Object.fromEntries(setup.countries.filter((c) => c.found).map((c) => [c.label, c.webChannelAvailability
+    .filter((row) => (row.salesChannel ?? "").toLowerCase().includes("web"))
+    .map((row) => ({ startDate: row.startDate, endDate: row.endDate, available: row.available }))]));
+  return { status: conflict ? "CONFLICT" : incomplete ? "INCOMPLETE" : "PASSED", checkedAt: new Date().toISOString(), actorEmail, fingerprint, findings, web };
 }
 
 const day = (date: Date | null | undefined) => date?.toISOString().slice(0, 10) ?? null;

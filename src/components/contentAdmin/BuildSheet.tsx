@@ -9,8 +9,9 @@ import { COPY_LOCALES, DESCRIPTION_MODES, MARKET_DESCRIPTION_STEPS, categoryWarn
 import { stepLabel } from "@/lib/contentAdmin/stepLabels";
 import { canCmsCheck, cmsCheckCounts, cmsFindingReview } from "@/lib/contentAdmin/cmsCheck";
 import { categoryRows, type CategoryRow } from "@/lib/contentAdmin/categoryRows";
+import { displayDay, liveBeforeGoLive, webStartAdvice } from "@/lib/contentAdmin/webStart";
 import { requiredSteps, stepProgress, TRANSLATION_STATES, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
-import { hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/lib/contentAdmin/precheck";
+import { canPrecheck, hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/lib/contentAdmin/precheck";
 import { PrecheckNotes } from "./SkuPrecheckResults";
 import CmsThumbnail from "./CmsThumbnail";
 import CopyCell from "./CopyCell";
@@ -37,7 +38,13 @@ const SHOW_EMPTY_KEY = "_showEmpty";
 const AWAITING_WIDTH = 170;
 const LIVE_WIDTH = 96;
 const EDGE_SHADOW = "shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.35)]";
-const liveState = (item: ContentSku) => item.checkoffs.liveSku?.status === "DONE" ? <span className="font-medium text-emerald-700 dark:text-emerald-300">Live</span> : item.checkoffs.liveSku?.status === "NA" ? "N/A" : <span className="text-muted-foreground">Not live</span>;
+const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+/** Advice from the API, not a check-off: this SKU is already live on the web while its go-live date is ahead, so changes must wait. */
+const earlyLive = (item: ContentSku) => item.kind === "sku" && liveBeforeGoLive(webStartAdvice(item.precheck, todayLocal()), item.goLiveDate, todayLocal());
+const liveState = (item: ContentSku) => <>
+  {item.checkoffs.liveSku?.status === "DONE" ? <span className="font-medium text-emerald-700 dark:text-emerald-300">Live</span> : item.checkoffs.liveSku?.status === "NA" ? "N/A" : <span className="text-muted-foreground">Not live</span>}
+  {earlyLive(item) && <span className="mt-1 block rounded bg-red-100 px-1 py-0.5 font-semibold text-red-900 dark:bg-red-950 dark:text-red-200" title="The SKU API shows this SKU is already live on the web, before its go-live date. Do not change it in the CMS until just before go-live; changes show to customers at once.">Live on web</span>}
+</>;
 /** A run of related columns that can be collapsed to a single progress cell, so the sheet is not 4,800px of everything at once. */
 type Group = { id: string; label: string; columns: Column[]; steps: string[]; summary?: (item: ContentSku) => React.ReactNode; defaultOpen: boolean };
 const COLLAPSED_WIDTH = 130;
@@ -272,7 +279,21 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCmsCheck
     {
       id: "finish", label: "Go live", defaultOpen: false, steps: ["liveSku"],
       columns: [
-        simple("liveSku", "Live SKU", (i) => i.checkoffs.liveSku?.status === "DONE" ? "Yes" : i.checkoffs.liveSku?.status === "NA" ? "N/A" : "Not confirmed"),
+        simple("liveSku", "Live SKU", (i) => <>{i.checkoffs.liveSku?.status === "DONE" ? "Yes" : i.checkoffs.liveSku?.status === "NA" ? "N/A" : "Not confirmed"}{earlyLive(i) && <span className="mt-1 block font-semibold text-red-700 dark:text-red-300">⚠ Already live: hold changes</span>}</>),
+        { id: "webStart", label: "Web channel starts (advisory)", width: 210, render: (i) => {
+          if (i.kind !== "sku") return <span className="text-xs text-muted-foreground" title="Incrementals, coupons and VIP SKUs are hidden promotions, so the Web channel start does not apply">—</span>;
+          const advice = webStartAdvice(i.precheck, todayLocal());
+          if (!advice) return canPrecheck(i) ? <span className="text-xs text-muted-foreground">{i.precheck ? "Run the SKU precheck again to read the Web start dates." : "Run the SKU precheck to read the Web start dates."}</span> : <span className="text-xs text-muted-foreground" title="The SKU API does not cover this market">—</span>;
+          return <ul className="space-y-0.5 text-left text-xs" aria-label="Web sales channel start by market" title={i.precheckStale ? "The request changed since this precheck; run it again to refresh." : `Read from the SKU API on ${new Date(i.precheck!.checkedAt).toLocaleString()}. Advisory only: confirm Live SKU yourself.`}>
+            {advice.map((m) => <li key={m.market}><span className="font-medium">{m.market} · </span>{
+              m.state === "live" ? <span className="font-semibold text-red-700 dark:text-red-300">Live{m.start ? ` since ${displayDay(m.start)}` : ""}</span>
+              : m.state === "scheduled" ? <>Starts {displayDay(m.start!)}</>
+              : m.state === "expired" ? <span className="text-muted-foreground">Ended</span>
+              : m.state === "unavailable" ? <span className="text-amber-800 dark:text-amber-300">{m.start ? `${displayDay(m.start)} · ` : ""}marked unavailable</span>
+              : <span className="text-amber-800 dark:text-amber-300">No Web row</span>}</li>)}
+            {i.precheckStale && <li className="text-amber-800 dark:text-amber-300">Out of date: recheck</li>}
+          </ul>;
+        } },
         { id: "url", label: "URL / Sitecore Path", width: 320, render: (i) => editValue(i, i.build.urlPath, "Sitecore URL path") },
       ],
     },

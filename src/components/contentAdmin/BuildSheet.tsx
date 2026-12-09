@@ -192,7 +192,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCmsCheck
         { id: "issue", label: "Issue: Y/N", render: (i) => editValue(i, unreviewed(i) ? muted("—") : <span className={hasSkuConflict(i) ? "font-semibold text-red-700 dark:text-red-300" : ""}>{skuIssueLabel(i)}</span>, "SKU validation issue") },
         { id: "issueType", label: "Issue Type", width: 180, render: (i) => editValue(i, <div>{skuIssueTypes(i).join(", ") || (i.build.issueStatus === "PASSED" ? "Test Passed · manual" : "")}{!unreviewed(i) && <p className="mt-1 text-xs text-muted-foreground">{precheckLabel(i)}</p>}</div>, "issue type") },
         { id: "request", label: "Request #", width: 190, render: (i) => <div className="space-y-2 text-left text-xs"><AdoStory item={i} disabled={disabled} onSave={onSave} /><RequestLinks item={i} /></div> },
-        { id: "notes", label: "Notes", width: 300, render: (i) => editValue(i, <div>{i.tracking.notes}<PrecheckNotes item={i} /></div>, "notes") },
+        { id: "notes", label: "Notes", width: 280, render: (i) => <div className="text-left text-xs">{editValue(i, i.tracking.notes ? <span className="whitespace-pre-wrap text-sm">{i.tracking.notes}</span> : muted("Add note"), "notes")}<PrecheckNotes item={i} /></div> },
       ],
     },
     { id: "copy", label: "Copy & savings", defaultOpen: true, steps: copySteps, columns: copyColumns },

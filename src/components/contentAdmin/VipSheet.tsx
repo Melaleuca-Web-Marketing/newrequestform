@@ -5,6 +5,7 @@ import { Copy } from "lucide-react";
 import { toast } from "sonner";
 import AttentionBadge, { CmsLegend } from "./AttentionBadge";
 import EditableBuildCell from "./EditableBuildCell";
+import OwnerPicker from "./OwnerPicker";
 import { Progress, Step, useAuthorInitials } from "./BuildSheet";
 import { COPY_LOCALES, INCREMENTAL_STEPS, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
 import { stepProgress, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
@@ -71,7 +72,8 @@ export default function VipSheet({ items, disabled, onEdit, onCheckoff, onSave }
               <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">EU VIP</span><AttentionBadge item={item} onOpen={() => onEdit(item.key)} />
               {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
               
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}</span><Progress done={progress.done} total={progress.total} /></div>
+              <div className="mt-2"><OwnerPicker item={item} disabled={disabled} onSave={onSave} /></div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.sprintMonth || "No sprint"}</span><Progress done={progress.done} total={progress.total} /></div>
             </td>
             <td className={td}><Link className="text-xs text-primaryCol underline" href={`/content-admin/imports?row=${item.importInfo?.rowId}`}>Imported request v{item.importInfo?.version}</Link></td>
             <td className={`${td} text-left`}><EditableBuildCell item={item} label="notes" fields={["notes"]} disabled={disabled} onSave={onSave}>{item.tracking.notes}</EditableBuildCell></td>

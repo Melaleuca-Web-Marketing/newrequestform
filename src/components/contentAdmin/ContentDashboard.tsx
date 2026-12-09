@@ -10,6 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import OriginalActions from "./OriginalActions";
 import BuildSheet, { Progress, Step, useAuthorInitials, type Region } from "./BuildSheet";
 import IncrementalSheet from "./IncrementalSheet";
+import OwnerPicker from "./OwnerPicker";
+import { CONTENT_AUTHORS } from "@/lib/contentAdmin/authors";
 import VipSheet from "./VipSheet";
 import CouponSheet from "./CouponSheet";
 import SkuPrecheckResults from "./SkuPrecheckResults";
@@ -89,7 +91,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   };
   const selectedItem = items.find((i) => i.key === selected?.key);
   const openSku = (key: string, tab?: "checks") => setSelected({ key, tab });
-  const owners = [...new Set(items.map((i) => i.tracking.owner).filter(Boolean))].sort();
+  const owners = [...new Set([...CONTENT_AUTHORS, ...items.map((i) => i.tracking.owner).filter(Boolean)])].sort();
   const scoped = items.filter((item) =>
     (drafts || item.submissionStatus !== "DRAFT") &&
     (!month || (month === "unassigned" ? !item.sprintMonth : item.sprintMonth === month)) &&
@@ -262,7 +264,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
           <thead className="bg-muted/40 text-xs text-muted-foreground"><tr>{["SKU / request", "Sprint / author", "Go live", "Progress", "Content checks", "CMS build", "Translation", "Testing", ""].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
           <tbody className="divide-y">{filtered.map((item) => <tr key={item.key} className="align-top hover:bg-muted/20">
             <td className="max-w-80 px-4 py-4"><p className="font-semibold">{item.sku} <span className="ml-1 font-normal text-muted-foreground">{item.name}</span></p>{item.origin === "import" ? <Link className="mt-1 inline-block text-xs text-primaryCol hover:underline" href={`/content-admin/imports?row=${item.importInfo?.rowId}`}>Imported · {item.requestTitle}</Link> : <Link className="mt-1 inline-block text-xs text-primaryCol hover:underline" href={`/workRequest/${item.requestId}`}>#{item.requestId} · {item.requestTitle}</Link>}<p className="mt-1 text-xs text-muted-foreground">{item.markets.join(" · ")}{item.submissionStatus === "DRAFT" ? " · Request draft" : ""}</p>{item.tracking.blocker && <p className="mt-2 text-xs text-red-700 dark:text-red-300">Blocked: {item.tracking.blocker}</p>}</td>
-            <td className="whitespace-nowrap px-4 py-4"><p>{item.sprintMonth ?? "Unassigned sprint"}</p><p className="text-xs text-muted-foreground">{item.tracking.sprintOverride ? "SKU override" : "Inherited"}</p><p className="mt-1 text-xs text-muted-foreground">{item.tracking.owner || "Unassigned author"}</p></td>
+            <td className="whitespace-nowrap px-4 py-4"><p>{item.sprintMonth ?? "Unassigned sprint"}</p><p className="text-xs text-muted-foreground">{item.tracking.sprintOverride ? "SKU override" : "Inherited"}</p><div className="mt-1"><OwnerPicker item={item} disabled={working} onSave={update} /></div></td>
             <td className="whitespace-nowrap px-4 py-4 text-xs">{date(item.goLiveDate)}</td>
             <td className="whitespace-nowrap px-4 py-4"><Progress done={stepProgress(item).done} total={stepProgress(item).total} /></td>
             <td className="px-4 py-4"><p className="mb-2 text-xs">{precheckLabel(item)}</p><Pill tone={item.validationStale ? "amber" : item.validation?.errorCount ? "red" : item.validation?.warningCount ? "amber" : "neutral"}>{validationLabel(item)}</Pill></td>

@@ -16,6 +16,7 @@ import CmsThumbnail from "./CmsThumbnail";
 import CopyCell from "./CopyCell";
 import { jobBadge, jobSummary } from "@/lib/contentAdmin/translation";
 import AttentionBadge, { CmsLegend } from "./AttentionBadge";
+import OwnerPicker from "./OwnerPicker";
 
 export type Region = "NA" | "EU" | "MX" | "ALL";
 type Props = {
@@ -306,7 +307,8 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
               <AttentionBadge item={item} onOpen={() => onEdit(item.key)} />{mixed && item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}
               {item.importInfo?.aiExtracted && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">AI</span>}
               {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.tracking.owner || "Unassigned"} · {item.sprintMonth || "No sprint"}{item.tracking.sprintOverride ? " (override)" : ""}{item.submissionStatus === "DRAFT" ? " · Draft" : ""}</span><Progress done={progress.done} total={progress.total} /></div>
+              <div className="mt-2"><OwnerPicker item={item} disabled={disabled} onSave={onSave} /></div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.sprintMonth || "No sprint"}{item.tracking.sprintOverride ? " (override)" : ""}{item.submissionStatus === "DRAFT" ? " · Draft" : ""}</span><Progress done={progress.done} total={progress.total} /></div>
             </td>
             {shown.map((g) => isOpen(g)
               ? columnsOf(g).map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)

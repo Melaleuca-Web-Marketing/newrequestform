@@ -57,7 +57,7 @@ function CmsCategoryValues({ item, column }: { item: ContentSku; column: Categor
     CMS_MARKETS.filter(([key]) => { const m = row.markets[key]; return m && test(m); }).map(([, label]) => label);
   const shown = column === "defaultCategory" ? rows.filter((row) => marketsWhere(row, (m) => m.isDefault).length) : rows;
   const readMarkets = CMS_MARKETS.filter(([key]) => result[key]?.categories).map(([, label]) => label);
-  return <ul className="space-y-0.5 text-left" aria-label={`CMS ${CATEGORY_COLUMNS[column]}`}>
+  return <ul className={column === "categoryList" ? "flex flex-wrap gap-x-2.5 gap-y-1 text-left" : "space-y-0.5 text-left"} aria-label={`CMS ${CATEGORY_COLUMNS[column]}`}>
     {shown.map((row) => {
       if (column === "defaultCategory") return <li key={row.id} className="break-words"><span className="font-medium">{marketsWhere(row, (m) => m.isDefault).join(" · ")} · </span>{row.id}{row.name ? ` ${row.name}` : ""}</li>;
       if (column === "sortOrder") {
@@ -65,10 +65,12 @@ function CmsCategoryValues({ item, column }: { item: ContentSku; column: Categor
       }
       const where = marketsWhere(row, () => true);
       const isDefault = marketsWhere(row, (m) => m.isDefault).length > 0;
-      return <li key={row.id} className="break-words">
-        {isDefault && <span title="Default category" aria-label="Default category" className="mr-0.5 text-amber-600">★</span>}
-        <span className="font-medium tabular-nums">{row.id}</span>{row.name ? ` ${row.name}` : ""}
-        {where.length < readMarkets.length && <span className="ml-1 text-muted-foreground">{where.join(" · ")} only</span>}
+      // Only the id shows, so every category fits; the name and where it is assigned are on hover.
+      const hover = [`${row.id}${row.name ? ` ${row.name}` : ""}`, isDefault ? "default category" : "", where.length < readMarkets.length ? `${where.join(" · ")} only` : ""].filter(Boolean).join(" · ");
+      return <li key={row.id} title={hover} aria-label={hover} className="cursor-help whitespace-nowrap">
+        {isDefault && <span aria-hidden className="mr-0.5 text-amber-600">★</span>}
+        <span className="font-medium tabular-nums">{row.id}</span>
+        {where.length < readMarkets.length && <span aria-hidden className="ml-0.5 text-[10px] text-muted-foreground">{where.join("·")}</span>}
       </li>;
     })}
     {!shown.length && !notes.length && <li className="text-muted-foreground">{column === "defaultCategory" ? "No default" : "None"}</li>}

@@ -8,6 +8,7 @@ import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
 import { COPY_LOCALES, DESCRIPTION_MODES, MARKET_DESCRIPTION_STEPS, categoryWarning, descriptionSteps, type CheckoffAction } from "@/lib/contentAdmin/buildSheet";
 import { stepLabel } from "@/lib/contentAdmin/stepLabels";
 import { canCmsCheck, cmsCheckCounts, cmsFindingReview } from "@/lib/contentAdmin/cmsCheck";
+import { categoryRows, type CategoryRow } from "@/lib/contentAdmin/categoryRows";
 import { requiredSteps, stepProgress, TRANSLATION_STATES, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
 import { hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/lib/contentAdmin/precheck";
 import { PrecheckNotes } from "./SkuPrecheckResults";
@@ -51,21 +52,27 @@ type CategoryColumn = keyof typeof CATEGORY_COLUMNS;
 function CmsCategoryValues({ item, column }: { item: ContentSku; column: CategoryColumn }) {
   const result = item.cmsCheck?.familyCategories;
   if (!result) return null;
+  const { rows, notes } = categoryRows(result);
+  const marketsWhere = (row: CategoryRow, test: (m: { sortOrder: number | null; isDefault: boolean }) => boolean) =>
+    CMS_MARKETS.filter(([key]) => { const m = row.markets[key]; return m && test(m); }).map(([, label]) => label);
+  const shown = column === "defaultCategory" ? rows.filter((row) => marketsWhere(row, (m) => m.isDefault).length) : rows;
+  const readMarkets = CMS_MARKETS.filter(([key]) => result[key]?.categories).map(([, label]) => label);
   return <ul className="space-y-0.5 text-left" aria-label={`CMS ${CATEGORY_COLUMNS[column]}`}>
-    {CMS_MARKETS.map(([key, market]) => {
-      const read = result[key];
-      if (!read) return null;
-      const categories = column === "defaultCategory" ? read.categories?.filter((category) => category.isDefault) : read.categories;
-      const values = categories?.map((category) => column === "sortOrder"
-        ? `${category.id}: ${category.sortOrder ?? "—"}` : `${category.id}${category.name ? ` ${category.name}` : ""}`) ?? [];
-      const label = `${market} · `;
-      const empty = read.categories === null ? read.message === "No CMS family assigned." ? "No family" : "Unavailable" : column === "defaultCategory" ? "No default" : "None";
-      if (values.length < 3) return <li key={key} className="break-words" title={read.message}><span className="font-medium">{label}</span>{values.length ? values.join(" · ") : empty}</li>;
-      return <li key={key}><details>
-        <summary className="cursor-pointer"><span className="font-medium">{label}</span>{values[0]} <span className="whitespace-nowrap text-muted-foreground">+{values.length - 1}</span></summary>
-        <ul className="space-y-0.5 pl-3">{values.map((value, index) => <li key={`${value}-${index}`}>{value}</li>)}</ul>
-      </details></li>;
+    {shown.map((row) => {
+      if (column === "defaultCategory") return <li key={row.id} className="break-words"><span className="font-medium">{marketsWhere(row, (m) => m.isDefault).join(" · ")} · </span>{row.id}{row.name ? ` ${row.name}` : ""}</li>;
+      if (column === "sortOrder") {
+        return <li key={row.id} className="break-words"><span className="tabular-nums">{row.id}</span>: {CMS_MARKETS.filter(([key]) => row.markets[key]).map(([key, label]) => `${label} ${row.markets[key]!.sortOrder ?? "—"}`).join(" · ")}</li>;
+      }
+      const where = marketsWhere(row, () => true);
+      const isDefault = marketsWhere(row, (m) => m.isDefault).length > 0;
+      return <li key={row.id} className="break-words">
+        {isDefault && <span title="Default category" aria-label="Default category" className="mr-0.5 text-amber-600">★</span>}
+        <span className="font-medium tabular-nums">{row.id}</span>{row.name ? ` ${row.name}` : ""}
+        {where.length < readMarkets.length && <span className="ml-1 text-muted-foreground">{where.join(" · ")} only</span>}
+      </li>;
     })}
+    {!shown.length && !notes.length && <li className="text-muted-foreground">{column === "defaultCategory" ? "No default" : "None"}</li>}
+    {notes.map((note) => <li key={note} className="text-muted-foreground">{note}</li>)}
   </ul>;
 }
 

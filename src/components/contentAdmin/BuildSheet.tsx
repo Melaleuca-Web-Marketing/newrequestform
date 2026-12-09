@@ -308,7 +308,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
               {item.importInfo?.aiExtracted && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">AI</span>}
               {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
               <div className="mt-2"><OwnerPicker item={item} disabled={disabled} onSave={onSave} /></div>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{item.sprintMonth || "No sprint"}{item.tracking.sprintOverride ? " (override)" : ""}{item.submissionStatus === "DRAFT" ? " · Draft" : ""}</span><Progress done={progress.done} total={progress.total} /></div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">{(item.tracking.sprintOverride || item.submissionStatus === "DRAFT") && <span>{[item.tracking.sprintOverride ? `Sprint ${item.sprintMonth || "override"}` : "", item.submissionStatus === "DRAFT" ? "Draft" : ""].filter(Boolean).join(" · ")}</span>}<Progress done={progress.done} total={progress.total} /></div>
             </td>
             {shown.map((g) => isOpen(g)
               ? columnsOf(g).map((c) => <td key={c.id} className={td}>{c.render(item)}</td>)

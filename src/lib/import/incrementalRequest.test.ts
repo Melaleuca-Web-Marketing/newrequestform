@@ -5,7 +5,7 @@ import { incrementalFile, incrementalMxFile, type Block, type MxBlock } from "./
 import { detectFormat } from "./detect";
 import { parseImportFile } from "./parseFile";
 import { monthFromFileName } from "./profiles";
-import { describeIncrementalChanges, parseIncrementalWorkbook, titleSavingsAmount, type IncrementalRequest } from "./incrementalRequest";
+import { describeIncrementalChanges, onlyMarketNote, parseIncrementalWorkbook, titleSavingsAmount, type IncrementalRequest } from "./incrementalRequest";
 
 const parse = async (blocks: Block[]) => {
   const wb = new ExcelJS.Workbook();
@@ -165,4 +165,19 @@ test("an Incremental title with leftover placeholder text, or Canada savings bel
   assert.deepEqual(lower.map((i) => i.field), ["savings.CA", "savings.CA"], "the column and the amount the title states");
   assert.match(lower[0].message, /Canada savings \(\$15\.00\) is lower than US savings \(\$20\.00\)/);
   assert.equal((await issuesFor({ sku: "100", savings: [20, 20] })).entities[0].issues.filter((i) => /lower than US/.test(i.message)).length, 0);
+});
+
+test('a US title that says "CANADA ONLY" means the SKU is offered in Canada only, not that "CANADA ONLY" is its US title', async () => {
+  const [{ request, issues }] = await parse([{ sku: "79255", titles: ["CANADA ONLY", "CANADA ONLY", "Buy the set, get Serum Free!", "Achetez le set et obtenez le sérum gratuit !"] }]);
+  assert.deepEqual(request.markets, ["CA"]);
+  assert.equal(request.titles.enUS, "");
+  assert.equal(request.titles.esUS, "");
+  assert.equal(request.titles.enCA, "Buy the set, get Serum Free!");
+  assert.deepEqual(issues.map((i) => [i.severity, i.field]), [["info", "markets"]]);
+  const [{ request: usOnly }] = await parse([{ sku: "100", titles: ["Save $20.00 on X", "Ahorre $20.00 en X", "US only", "us ONLY."] }]);
+  assert.deepEqual(usOnly.markets, ["US"]);
+  // One real title in the market keeps it offered.
+  const [{ request: real }] = await parse([{ sku: "101", titles: ["CANADA ONLY", "Ahorre $20.00 en X", "Save $25.00 on X", "Économisez 25,00 $ sur X"] }]);
+  assert.deepEqual(real.markets, ["US", "CA"]);
+  assert.deepEqual(["Canada only", "CDN ONLY", "Save on Canada only items"].map((t) => onlyMarketNote(t)), ["CA", "CA", null]);
 });

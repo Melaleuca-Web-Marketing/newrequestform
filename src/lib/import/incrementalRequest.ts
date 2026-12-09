@@ -105,6 +105,16 @@ export const INCREMENTAL_MARKET_ORDER: IncrementalMarket[] = ["US", "CA", "MX", 
 const MARKET_ORDER = INCREMENTAL_MARKET_ORDER;
 
 /** The cultures an Incremental is offered in: every language of every market it has rows for. */
+/**
+ * A programming sheet marks a SKU sold in one country by writing "CANADA ONLY" (or "US ONLY") in the other country's title cells instead of
+ * leaving the rows out. The market a note points at is the only one offered; null when the text is a real title.
+ */
+const ONLY_NOTE = /^\s*(?:(canada|canadian|cdn|ca)|(us|usa|u\.s\.|united states))\s+only\s*[.!]?\s*$/i;
+export const onlyMarketNote = (text: string): "US" | "CA" | null => {
+  const match = ONLY_NOTE.exec(text);
+  return match ? (match[1] ? "CA" : "US") : null;
+};
+
 export const offeredCultures = (request: Pick<IncrementalRequest, "markets">): IncrementalCulture[] =>
   MARKET_ORDER.filter((m) => request.markets.includes(m)).flatMap((m) => MARKET_CULTURES[m]);
 
@@ -213,6 +223,20 @@ export function parseIncrementalWorkbook(workbook: Workbook, region: Incremental
       ? (block.rows.length ? ["MX"] : [])
       // A market with no rows at all is not offered there (a US-only incremental); a half-filled market is flagged by validation.
       : MARKET_ORDER.filter((m) => m !== "MX" && MARKET_CULTURES[m].some((c) => byKey.has(c)));
+    // Rows whose titles all say "<other country> ONLY" are placeholders: the SKU is not offered in that market.
+    const noted: IncrementalMarket[] = [];
+    if (region !== "MX") {
+      for (const market of ["US", "CA"] as const) {
+        const notes = MARKET_CULTURES[market].map((c) => titles[c]).filter(Boolean).map(onlyMarketNote);
+        if (notes.length && notes.every((note) => note && note !== market)) noted.push(market);
+      }
+      if (noted.length === 1) {
+        for (const market of noted) {
+          markets.splice(markets.indexOf(market), 1);
+          for (const c of MARKET_CULTURES[market]) { titles[c] = ""; programming[c] = ""; }
+        }
+      }
+    }
     const request: IncrementalRequest = {
       schemaVersion: 1,
       sku: block.sku.replace(/\.0+$/, ""),
@@ -235,7 +259,12 @@ export function parseIncrementalWorkbook(workbook: Workbook, region: Incremental
       cancelled: block.struck,
       hidden: true,
     };
-    return { request, issues: validateIncremental(request, block.rows.flatMap((r) => (r.key === "source" ? [] : [r.key]))) };
+    const issues = validateIncremental(request, block.rows.flatMap((r) => (r.key === "source" ? [] : [r.key]))).filter((found) => noted.length !== 1 || found.field !== "markets");
+    if (noted.length === 1) {
+      const other = noted[0] === "US" ? "Canada" : "the US";
+      issues.unshift(issue("info", "markets", `The ${noted[0]} rows say "${other.toUpperCase()} ONLY", so this SKU is imported for ${other} only.`));
+    }
+    return { request, issues };
   });
   if (!requests.length) {
     throw new Error(region === "MX"

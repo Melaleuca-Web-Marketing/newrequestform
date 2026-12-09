@@ -17,6 +17,7 @@ import CopyCell from "./CopyCell";
 import { jobBadge, jobSummary } from "@/lib/contentAdmin/translation";
 import AttentionBadge, { CmsLegend } from "./AttentionBadge";
 import OwnerPicker from "./OwnerPicker";
+import RequestLinks from "./RequestLinks";
 
 export type Region = "NA" | "EU" | "MX" | "ALL";
 type Props = {
@@ -178,7 +179,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
       columns: [
         { id: "issue", label: "Issue: Y/N", render: (i) => editValue(i, unreviewed(i) ? muted("—") : <span className={hasSkuConflict(i) ? "font-semibold text-red-700 dark:text-red-300" : ""}>{skuIssueLabel(i)}</span>, "SKU validation issue") },
         { id: "issueType", label: "Issue Type", width: 180, render: (i) => editValue(i, <div>{skuIssueTypes(i).join(", ") || (i.build.issueStatus === "PASSED" ? "Test Passed · manual" : "")}{!unreviewed(i) && <p className="mt-1 text-xs text-muted-foreground">{precheckLabel(i)}</p>}</div>, "issue type") },
-        { id: "request", label: "Request #", width: 150, render: (i) => <>{editValue(i, i.build.adoStory || i.source.adoStory || (i.origin === "import" ? "" : muted("ADO story not supplied")), "ADO user story")}{i.origin === "import" ? <Link className="text-xs text-primaryCol underline" href={`/content-admin/imports?row=${i.importInfo?.rowId}`}>Imported request v{i.importInfo?.version}</Link> : <Link className="text-xs text-primaryCol underline" href={`/workRequest/${i.requestId}`}>App request #{i.requestId}</Link>}</> },
+        { id: "request", label: "Request #", width: 150, render: (i) => <>{editValue(i, i.build.adoStory || i.source.adoStory || (i.origin === "import" ? "" : muted("ADO story not supplied")), "ADO user story")}{i.origin === "import" ? <Link className="text-xs text-primaryCol underline" href={`/content-admin/imports?row=${i.importInfo?.rowId}`}>Imported request v{i.importInfo?.version}</Link> : <Link className="text-xs text-primaryCol underline" href={`/workRequest/${i.requestId}`}>App request #{i.requestId}</Link>}<RequestLinks item={i} /></> },
         { id: "notes", label: "Notes", width: 300, render: (i) => editValue(i, <div>{i.tracking.notes}<PrecheckNotes item={i} /></div>, "notes") },
       ],
     },

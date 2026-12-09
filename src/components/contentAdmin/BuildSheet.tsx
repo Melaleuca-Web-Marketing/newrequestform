@@ -293,7 +293,9 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCmsCheck
     if (!g.steps.length || !items.length) return null;
     const all = items.map((item) => stepProgress(item, g.steps));
     const done = all.reduce((sum, p) => sum + p.done, 0), total = all.reduce((sum, p) => sum + p.total, 0);
-    return total ? <span className="ml-2 text-xs font-normal tabular-nums text-white/85" title={`${done} of ${total} steps checked off across the SKUs in view`}>{done}/{total}</span> : null;
+    // Rounded down, so a section only reads 100% when every step is done.
+    const percent = done === total ? 100 : Math.floor((done / total) * 100);
+    return total ? <span className="ml-2 text-xs font-normal tabular-nums text-white/85" title={`${done} of ${total} steps checked off across the SKUs in view`}>{percent}%</span> : null;
   };
 
   return <div>

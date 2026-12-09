@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import EditableBuildCell, { type CellField } from "./EditableBuildCell";
 import { useUserProfilePreferences } from "@/lib/useUserProfilePreferences";
@@ -22,6 +22,8 @@ import RequestLinks from "./RequestLinks";
 export type Region = "NA" | "EU" | "MX" | "ALL";
 type Props = {
   items: ContentSku[]; disabled: boolean; region: Region; onEdit: (key: string, tab?: "checks") => void;
+  /** Check one SKU against the CMS from its row, without opening it. */
+  onCmsCheck?: (item: ContentSku) => Promise<unknown>;
   onCheckoff: (item: ContentSku, action: CheckoffAction) => Promise<ContentSku | null>;
   onSave: (item: ContentSku, form: TrackingForm) => Promise<ContentSku | null>;
 };
@@ -136,7 +138,13 @@ export function Progress({ done, total, className = "", bar = true }: { done: nu
   </span>;
 }
 
-export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff, onSave }: Props) {
+export default function BuildSheet({ items, disabled, region, onEdit, onCmsCheck, onCheckoff, onSave }: Props) {
+  const [checking, setChecking] = useState<string | null>(null);
+  async function checkCms(item: ContentSku) {
+    if (!onCmsCheck || checking) return;
+    setChecking(item.key);
+    try { await onCmsCheck(item); } finally { setChecking(null); }
+  }
   const stored = useSyncExternalStore(subscribeSections, readSections, () => "{}");
   const open = useMemo<Record<string, boolean>>(() => { try { return JSON.parse(stored); } catch { return {}; } }, [stored]);
   const initials = useAuthorInitials();
@@ -308,7 +316,17 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCheckoff
               <AttentionBadge item={item} onOpen={() => onEdit(item.key)} />{mixed && item.origin === "import" && <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">Import</span>}
               {item.importInfo?.aiExtracted && <span className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">AI</span>}
               {item.importInfo?.pendingVersion && <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" title={`Changes: ${item.importInfo.pendingChanges.join(", ") || "none tracked"}`}>v{item.importInfo.pendingVersion} pending review</span>}
-              <div className="mt-2"><OwnerPicker item={item} disabled={disabled} onSave={onSave} /></div>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <OwnerPicker item={item} disabled={disabled} onSave={onSave} />
+                {onCmsCheck && canCmsCheck(item) && (() => {
+                  const running = checking === item.key;
+                  const when = item.cmsCheck ? `Last checked ${new Date(item.cmsCheck.checkedAt).toLocaleString()}${item.cmsCheckStale ? ", before the request changed" : ""}.` : "Not checked yet.";
+                  return <button type="button" disabled={disabled || checking !== null} onClick={() => void checkCms(item)} title={`Compare this SKU with the CMS now. ${when}`} aria-label={`Check SKU ${item.sku} against the CMS`}
+                    className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs transition-colors disabled:opacity-60 ${item.cmsCheckStale ? "border-amber-400 bg-amber-50 text-amber-900" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
+                    <RefreshCw aria-hidden className={`h-3 w-3 ${running ? "animate-spin" : ""}`} />{running ? "Checking…" : item.cmsCheckStale ? "Recheck CMS" : "Check CMS"}
+                  </button>;
+                })()}
+              </div>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">{(item.tracking.sprintOverride || item.submissionStatus === "DRAFT") && <span>{[item.tracking.sprintOverride ? `Sprint ${item.sprintMonth || "override"}` : "", item.submissionStatus === "DRAFT" ? "Draft" : ""].filter(Boolean).join(" · ")}</span>}<Progress done={progress.done} total={progress.total} /></div>
             </td>
             {shown.map((g) => isOpen(g)

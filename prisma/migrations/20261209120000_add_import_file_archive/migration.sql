@@ -1,0 +1,10 @@
+CREATE TABLE "ImportFileArchive" (
+  "fileHash" TEXT NOT NULL PRIMARY KEY,
+  "status" TEXT NOT NULL DEFAULT 'PENDING',
+  "attempts" INTEGER NOT NULL DEFAULT 0,
+  "lastError" TEXT NOT NULL DEFAULT '',
+  "webUrl" TEXT NOT NULL DEFAULT '',
+  "archivedAt" DATETIME,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL
+);

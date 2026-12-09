@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import prisma from "../../../../../../../lib/prisma";
 import { getCurrentRequestAccess } from "@/lib/workRequestAccess.server";
 import { InvalidOriginalLink, originalLinks, setOriginalLink } from "@/lib/import/original.server";
+import { archiveEnabled, archiveStatuses } from "@/lib/import/archive.server";
 import { correctImportedIncremental, correctImportedProductName, IncrementalCorrectionInput, ProductNameCorrectionInput, RowBlocked, RowConflict, RowStatusInput, setRowStatus } from "@/lib/import/review.server";
 
 const forbidden = () => NextResponse.json({ error: "Content Admin access is required." }, { status: 403 });
@@ -23,6 +24,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     ...summary,
     hasOriginal: Boolean(storagePath),
     originalUrl: (await originalLinks([row.fileHash])).get(row.fileHash) ?? "",
+    archive: archiveEnabled() ? { enabled: true, ...((await archiveStatuses([row.fileHash])).get(row.fileHash) ?? { status: "NOT_SENT" as const }) } : { enabled: false },
     createdAt: createdAt.toISOString(),
     updatedAt: updatedAt.toISOString(),
     parsed: JSON.parse(parsedJson),

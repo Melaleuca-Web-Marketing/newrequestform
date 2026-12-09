@@ -965,6 +965,19 @@ model ImportTracking {
 // Where an uploaded request file lives outside the app (SharePoint, OneDrive, a shared folder), so "Open original" can go there.
 // Keyed by the file's content hash rather than by an import row: every request in a workbook, and every re-upload of the same
 // file, shares one link, and setting it does not touch the rows' timestamps (build checkoffs depend on those).
+// Whether a copy of an uploaded request file has reached SharePoint (through a Power Automate flow), keyed by the file's content hash like
+// ImportFileLink. PENDING while the upload runs, ARCHIVED with the SharePoint link when it worked, FAILED with the reason when it did not.
+model ImportFileArchive {
+  fileHash   String    @id
+  status     String    @default("PENDING")
+  attempts   Int       @default(0)
+  lastError  String    @default("")
+  webUrl     String    @default("")
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
 model ImportFileLink {
   fileHash    String   @id
   originalUrl String

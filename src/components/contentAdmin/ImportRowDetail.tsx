@@ -12,12 +12,13 @@ import { isVipEntity } from "@/lib/import/skuModel";
 import { isCouponEntity, isIncrementalEntity, type IncrementalCulture, type IncrementalMarket, type IncrementalRequest } from "@/lib/import/incrementalRequest";
 import type { ImportRowSummary } from "@/lib/import/stage.server";
 import StatusDot from "./StatusDot";
-import OriginalActions from "./OriginalActions";
+import OriginalActions, { type ArchiveInfo } from "./OriginalActions";
 
 type RowDetail = {
   /** Whether the app kept a copy of the file, and where it is linked from outside the app. */
   hasOriginal: boolean;
   originalUrl: string;
+  archive?: ArchiveInfo;
   id: number;
   status: string;
   updatedAt: string;
@@ -318,7 +319,7 @@ export default function ImportRowDetail({ row, position, onClose, onStep, onAdva
       <span className="text-muted-foreground">{row.sourceFolder ? `${row.sourceFolder} / ` : ""}{row.sourceFile}</span>
       {detail && (
         <div className="mt-2">
-          <OriginalActions rowId={row.id} sourceFile={row.sourceFile} hasOriginal={detail.hasOriginal} url={detail.originalUrl} onLinkChanged={(originalUrl) => setDetail((d) => (d ? { ...d, originalUrl } : d))} />
+          <OriginalActions rowId={row.id} sourceFile={row.sourceFile} hasOriginal={detail.hasOriginal} url={detail.originalUrl} onLinkChanged={(originalUrl) => setDetail((d) => (d ? { ...d, originalUrl } : d))} archive={detail.archive} onArchiveChanged={(archive, originalUrl) => setDetail((d) => (d ? { ...d, archive, originalUrl: originalUrl ?? d.originalUrl } : d))} />
         </div>
       )}
     </Row>

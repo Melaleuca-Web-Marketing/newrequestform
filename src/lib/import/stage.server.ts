@@ -5,6 +5,7 @@ import prisma from "../../../lib/prisma";
 import { defaultSprintMonth, sprintMonthSchema } from "@/lib/contentAdmin/sprints";
 import { AUTO_PROFILE, getImportProfile, type BatchEntry, type ImportProfile } from "./profiles";
 import { parseImportFile } from "./parseFile";
+import { queueArchive, type ArchiveFile } from "./archive.server";
 import type { ParseIssue } from "./skuModel";
 
 export interface StageFile {
@@ -117,6 +118,7 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
   const storagePaths = new Map<string, string>();
   for (const item of parsed) if (!storagePaths.has(item.key)) storagePaths.set(item.key, await storeOriginal(root, item.hash, item.fileName, item.file.data));
 
+  const toArchive: ArchiveFile[] = [];
   const batch = await prisma
     .$transaction(async (tx) => {
       const created = await tx.importBatch.create({
@@ -166,6 +168,7 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
             warningCount: entity.issues.filter((i) => i.severity === "warning").length,
           },
         });
+        toArchive.push({ fileHash: item.hash, fileName: item.fileName, data: item.file.data, sprintMonth, entityType: item.profile.entityType, sourceModifiedAt: item.modifiedAt ?? null, uploadedBy: options.uploadedBy });
         record(item.key, { fileName: item.fileName, status: "staged", rowId: row.id, entityKey: entity.entityKey, version, sprintMonth, changes, issues: entity.issues });
       }
       return created;
@@ -175,6 +178,10 @@ export async function stageImportFiles(files: StageFile[], options: StageOptions
       if ((error as { code?: string }).code === "P2002") throw new StageConflict("Another import staged one of these SKUs at the same time. Try again.");
       throw error;
     });
+
+  // A copy goes to SharePoint in the background (when the archive is set up); the import does not wait for it or depend on it.
+  const uploading = await queueArchive(toArchive).catch(() => null);
+  uploading?.done.catch(() => undefined);
 
   return { batchId: batch.id, outcomes: files.flatMap((f) => outcomes.get(`${f.folder ?? ""}/${f.fileName}`) ?? []) };
 }

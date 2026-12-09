@@ -44,7 +44,13 @@ export interface ArchiveStatus {
 
 const FlowResponse = z.object({ webUrl: z.string().min(1), itemId: z.union([z.string(), z.number()]).optional() });
 
-const message = (error: unknown) => (error instanceof Error ? error.message : "The upload failed.").slice(0, 300);
+/** The reason an upload failed. Node's fetch says only "fetch failed" and keeps the real reason (a refused connection, a certificate problem) in `cause`. */
+const message = (error: unknown) => {
+  if (!(error instanceof Error)) return "The upload failed.";
+  const cause = error.cause as { code?: string; message?: string } | undefined;
+  const detail = cause?.code || cause?.message;
+  return (detail && !error.message.includes(detail) ? `${error.message} (${detail})` : error.message).slice(0, 300);
+};
 
 function present(record: { status: string; attempts: number; lastError: string; webUrl: string; archivedAt: Date | null; updatedAt: Date }): ArchiveStatus {
   const stalled = record.status === "PENDING" && Date.now() - record.updatedAt.getTime() > STALLED_MS;

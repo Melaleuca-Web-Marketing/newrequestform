@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Download, ExternalLink, Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { openableOriginalLink } from "@/lib/import/originalLink";
 
 /** Where the SharePoint copy of the file stands. "NOT_SENT": the archive is on but this file was never sent (imported before it was set up). */
 export type ArchiveInfo =
@@ -107,7 +108,7 @@ export default function OriginalActions({ rowId, sourceFile, hasOriginal, url, o
         {hasOriginal
           ? <Button type="button" size="sm" variant="outline" onClick={() => void downloadOriginal(rowId, sourceFile)}><Download className="mr-2 h-4 w-4" />Download original</Button>
           : <span className="text-xs text-muted-foreground">No copy of this file was kept.</span>}
-        {url && <Button asChild size="sm" variant="outline"><a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-2 h-4 w-4" />Open original</a></Button>}
+        {url && <Button asChild size="sm" variant="outline"><a href={openableOriginalLink(url)} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-2 h-4 w-4" />Open original</a></Button>}
         <Button type="button" size="sm" variant="ghost" onClick={() => { setDraft(url); setError(""); setEditing((v) => !v); }}><Link2 className="mr-2 h-4 w-4" />{url ? "Change link" : "Add link to original"}</Button>
       </div>
       {archive?.enabled && (

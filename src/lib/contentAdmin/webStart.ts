@@ -42,11 +42,37 @@ export function webStartAdvice(precheck: SkuPrecheck | null | undefined, today: 
   });
 }
 
-/** Whether the SKU is already live on the web in any market while its go-live date is still ahead: changes should wait until just before it. */
-export function liveBeforeGoLive(advice: WebStart[] | null, goLiveDate: string | null, today: string): boolean {
-  if (!advice || !goLiveDate) return false;
-  return goLiveDate.slice(0, 10) > today && advice.some((market) => market.state === "live");
+export interface EarlyOpening {
+  market: string;
+  start: string;
+  /** Whole days between the Web channel start and the go-live date. */
+  daysEarly: number;
+  /** The channel is already open today. */
+  live: boolean;
 }
+
+const dayNumber = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
+
+/** Today as YYYY-MM-DD in the viewer's time zone. */
+export const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+/**
+ * The markets whose Web sales channel starts before the go-live date. Customers can reach the SKU from that start, so the CMS changes made
+ * for the launch would show up early; the start should be the go-live date. A start after the go-live date is the SKU API's own conflict,
+ * so it is not repeated here.
+ */
+export function earlyOpenings(advice: WebStart[] | null, goLiveDate: string | null): EarlyOpening[] {
+  if (!advice || !goLiveDate) return [];
+  const goLive = goLiveDate.slice(0, 10);
+  return advice.flatMap((market) => {
+    if (!market.start || market.state === "expired" || market.state === "none" || market.start >= goLive) return [];
+    return [{ market: market.market, start: market.start, daysEarly: dayNumber(goLive) - dayNumber(market.start), live: market.state === "live" }];
+  });
+}
+
+/** "US opens Dec 31, 2026, 2 days before go-live" */
+export const earlyOpeningText = (e: EarlyOpening, goLiveDate: string) =>
+  `${e.market} ${e.live ? "is open since" : "opens"} ${displayDay(e.start)}, ${e.daysEarly} ${e.daysEarly === 1 ? "day" : "days"} before go-live (${displayDay(goLiveDate.slice(0, 10))})`;
 
 /** "Jan 2, 2027" for a YYYY-MM-DD date. */
 export const displayDay = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });

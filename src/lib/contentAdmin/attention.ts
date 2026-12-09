@@ -1,6 +1,7 @@
 import { cmsCheckCounts, cmsFindingReview } from "./cmsCheck";
 import { hasSkuConflict, skuIssueTypes } from "./precheck";
 import { stepLabel } from "./stepLabels";
+import { earlyOpeningText, earlyOpenings, todayLocal, webStartAdvice } from "./webStart";
 import { isOverdue, jobTime } from "./translation";
 import type { ContentSku } from "./types";
 
@@ -26,6 +27,12 @@ export function attentionItems(item: ContentSku): AttentionItem[] {
     out.push({ level: "red", text: `SKU API: ${types.length ? types.join(", ") : "setup"} does not cover the go-live date.` });
   } else if (item.precheck && item.precheckStale) out.push({ level: "amber", text: "The SKU API result is out of date. Run the precheck again." });
   else if (item.precheck?.status === "INCOMPLETE") out.push({ level: "amber", text: "The SKU API check was incomplete." });
+
+  // The Web sales channel must not open before go-live: customers would see the launch changes early. (Hidden promotions have no such channel.)
+  if (item.kind === "sku" && item.goLiveDate) {
+    const early = earlyOpenings(webStartAdvice(item.precheck, todayLocal()), item.goLiveDate);
+    if (early.length) out.push({ level: early.some((e) => e.live) ? "red" : "amber", text: `Web sales channel starts before go-live: ${early.map((e) => earlyOpeningText(e, item.goLiveDate!)).join("; ")}.` });
+  }
 
   if (item.validation && !item.validationStale) {
     if (item.validation.errorCount) out.push({ level: "red", text: `${item.validation.errorCount} ${item.validation.errorCount === 1 ? "error" : "errors"} in the request.` });

@@ -9,7 +9,7 @@ import { COPY_LOCALES, DESCRIPTION_MODES, MARKET_DESCRIPTION_STEPS, categoryWarn
 import { stepLabel } from "@/lib/contentAdmin/stepLabels";
 import { canCmsCheck, cmsCheckCounts, cmsFindingReview } from "@/lib/contentAdmin/cmsCheck";
 import { categoryRows, type CategoryRow } from "@/lib/contentAdmin/categoryRows";
-import { displayDay, liveBeforeGoLive, webStartAdvice } from "@/lib/contentAdmin/webStart";
+import { displayDay, earlyOpeningText, earlyOpenings, todayLocal, webStartAdvice } from "@/lib/contentAdmin/webStart";
 import { requiredSteps, stepProgress, TRANSLATION_STATES, type ContentSku, type TrackingForm } from "@/lib/contentAdmin/types";
 import { canPrecheck, hasSkuConflict, precheckLabel, skuIssueLabel, skuIssueTypes } from "@/lib/contentAdmin/precheck";
 import { PrecheckNotes } from "./SkuPrecheckResults";
@@ -38,12 +38,12 @@ const SHOW_EMPTY_KEY = "_showEmpty";
 const AWAITING_WIDTH = 170;
 const LIVE_WIDTH = 96;
 const EDGE_SHADOW = "shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.35)]";
-const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-/** Advice from the API, not a check-off: this SKU is already live on the web while its go-live date is ahead, so changes must wait. */
-const earlyLive = (item: ContentSku) => item.kind === "sku" && liveBeforeGoLive(webStartAdvice(item.precheck, todayLocal()), item.goLiveDate, todayLocal());
+/** Advice from the API, not a check-off: the Web sales channel starts before the go-live date (or is already open), so changes would show to customers early. */
+const earlyOpening = (item: ContentSku) => item.kind === "sku" && item.goLiveDate ? earlyOpenings(webStartAdvice(item.precheck, todayLocal()), item.goLiveDate) : [];
+const earlyNote = (item: ContentSku) => { const e = earlyOpening(item); return { e, live: e.some((x) => x.live), text: item.goLiveDate ? e.map((x) => earlyOpeningText(x, item.goLiveDate!)).join("\n") : "" }; };
 const liveState = (item: ContentSku) => <>
   {item.checkoffs.liveSku?.status === "DONE" ? <span className="font-medium text-emerald-700 dark:text-emerald-300">Live</span> : item.checkoffs.liveSku?.status === "NA" ? "N/A" : <span className="text-muted-foreground">Not live</span>}
-  {earlyLive(item) && <span className="mt-1 block rounded bg-red-100 px-1 py-0.5 font-semibold text-red-900 dark:bg-red-950 dark:text-red-200" title="The SKU API shows this SKU is already live on the web, before its go-live date. Do not change it in the CMS until just before go-live; changes show to customers at once.">Live on web</span>}
+  {(() => { const n = earlyNote(item); return n.e.length ? <span className={`mt-1 block rounded px-1 py-0.5 font-semibold ${n.live ? "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200" : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"}`} title={`${n.text}\nThe Web sales channel is open to customers before go-live, so CMS changes made for the launch would show early. Hold changes until just before go-live, or move the Web start to the go-live date.`}>{n.live ? "Live on web" : "Web opens early"}</span> : null; })()}
 </>;
 /** A run of related columns that can be collapsed to a single progress cell, so the sheet is not 4,800px of everything at once. */
 type Group = { id: string; label: string; columns: Column[]; steps: string[]; summary?: (item: ContentSku) => React.ReactNode; defaultOpen: boolean };
@@ -279,7 +279,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCmsCheck
     {
       id: "finish", label: "Go live", defaultOpen: false, steps: ["liveSku"],
       columns: [
-        simple("liveSku", "Live SKU", (i) => <>{i.checkoffs.liveSku?.status === "DONE" ? "Yes" : i.checkoffs.liveSku?.status === "NA" ? "N/A" : "Not confirmed"}{earlyLive(i) && <span className="mt-1 block font-semibold text-red-700 dark:text-red-300">⚠ Already live: hold changes</span>}</>),
+        simple("liveSku", "Live SKU", (i) => <>{i.checkoffs.liveSku?.status === "DONE" ? "Yes" : i.checkoffs.liveSku?.status === "NA" ? "N/A" : "Not confirmed"}{(() => { const n = earlyNote(i); return n.e.length ? <span className={`mt-1 block font-semibold ${n.live ? "text-red-700 dark:text-red-300" : "text-amber-800 dark:text-amber-300"}`}>{n.live ? "⚠ Already live: hold changes" : "⚠ Web opens before go-live: hold changes"}</span> : null; })()}</>),
         { id: "webStart", label: "Web channel starts (advisory)", width: 210, render: (i) => {
           if (i.kind !== "sku") return <span className="text-xs text-muted-foreground" title="Incrementals, coupons and VIP SKUs are hidden promotions, so the Web channel start does not apply">—</span>;
           const advice = webStartAdvice(i.precheck, todayLocal());
@@ -291,6 +291,7 @@ export default function BuildSheet({ items, disabled, region, onEdit, onCmsCheck
               : m.state === "expired" ? <span className="text-muted-foreground">Ended</span>
               : m.state === "unavailable" ? <span className="text-amber-800 dark:text-amber-300">{m.start ? `${displayDay(m.start)} · ` : ""}marked unavailable</span>
               : <span className="text-amber-800 dark:text-amber-300">No Web row</span>}</li>)}
+            {earlyOpenings(advice, i.goLiveDate).filter((e) => !e.live).map((e) => <li key={`early-${e.market}`} className="font-semibold text-amber-800 dark:text-amber-300" title="Customers can reach the SKU from the Web start date, so launch changes would show early.">⚠ {e.market}: {e.daysEarly} {e.daysEarly === 1 ? "day" : "days"} before go-live</li>)}
             {i.precheckStale && <li className="text-amber-800 dark:text-amber-300">Out of date: recheck</li>}
           </ul>;
         } },

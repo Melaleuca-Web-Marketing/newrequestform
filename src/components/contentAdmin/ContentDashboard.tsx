@@ -143,6 +143,7 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
     finally { setBusy(null); }
   }
 
+  const unreachable = useRef("");
   async function update(item: ContentSku, payload: TrackingUpdate, quiet = false) {
     setBusy(item.key);
     try {
@@ -150,12 +151,15 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to update tracking.");
+      if (!response.ok) throw Object.assign(new Error(data.error || "Unable to update tracking."), { unreachable: data.unreachable === true });
       replace(data.item);
       if (!quiet) toast.success("action" in payload ? payload.action === "checkoff" ? "Build checkoff saved." : payload.action === "precheck" ? precheckLabel(data.item) : payload.action === "cms-check" ? cmsCheckLabel(data.item) : payload.action === "cms-review" ? "CMS finding review saved." : "Content checks completed." : "Tracking saved.");
       return data.item as ContentSku;
-    } catch (e) { if (!quiet) toast.error(e instanceof Error ? e.message : "Unable to update tracking."); return null; }
-    finally { setBusy(null); }
+    } catch (e) {
+      if (e instanceof Error && "unreachable" in e && e.unreachable === true) unreachable.current = e.message;
+      if (!quiet) toast.error(e instanceof Error ? e.message : "Unable to update tracking.");
+      return null;
+    } finally { setBusy(null); }
   }
 
   /**
@@ -166,12 +170,15 @@ export default function ContentDashboard({ initialItems }: { initialItems: Conte
   async function validateView(action: "validate" | "precheck" | "cms-check" = "validate") {
     setBatchRunning(true);
     let checked = 0;
+    unreachable.current = "";
     try {
       const applies = (i: ContentSku) => (action === "precheck" ? canPrecheck(i) && !i.cancelled : action === "cms-check" ? canCmsCheck(i) : i.origin === "form");
       const targets = filtered.filter(applies);
       const skipped = filtered.length - targets.length;
       for (const item of targets) {
         if (await update(item, { action, version: item.tracking.version }, true)) checked++;
+        // With no route to the CMS every remaining SKU would fail the same way, so say so once and stop.
+        else if (unreachable.current) { toast.error(unreachable.current); return; }
       }
       const note = skipped && action !== "validate" ? ` ${skipped} in markets the API does not cover (or cancelled) ${skipped === 1 ? "was" : "were"} skipped.` : "";
       if (checked === targets.length) toast.success(`${action === "precheck" ? "SKU API results" : action === "cms-check" ? "CMS results" : "Results"} saved for ${checked} ${checked === 1 ? "request" : "requests"}. Review conflicts and incomplete checks in the table.${note}`);

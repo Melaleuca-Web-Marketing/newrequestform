@@ -502,6 +502,9 @@ export async function recordImportCmsReview(trackingId: number, input: CmsReview
  * Compare the built content in the CMS with an imported request and save the result on its tracking row. "fresh" skips the short-lived
  * cache of CMS reads, for a person who has just fixed something. "read" is the CMS reader, replaceable in tests.
  */
+/** The CMS could not be read at all (no network or VPN, a DNS failure, the service down). The last check is kept. */
+export class CmsUnreachable extends Error {}
+
 export async function runImportCmsCheck(
   trackingId: number, version: number, actorEmail: string,
   { fresh = false, read = getCmsSnapshot, jobs = getTranslationJobs }: { fresh?: boolean; read?: (sku: string, markets: string[], options: { fresh?: boolean; family?: boolean }) => Promise<CmsSnapshot>; jobs?: (sku: string, options: { fresh?: boolean }) => Promise<TranslationJob[]> } = {}
@@ -518,6 +521,8 @@ export async function runImportCmsCheck(
   const expected = importCmsExpectation(row, { translation: tracking.translationStatus !== "NOT_REQUIRED", stampOverride: build.stampOverride });
   if (!expected) throw new CmsCheckNotApplicable();
   const snapshot = await read(expected.sku, cmsMarkets(expected), { fresh, family: Boolean(expected.images) });
+  // A read that failed outright says nothing about what the CMS holds, so it must not replace the last result (its pictures, ticks and findings).
+  if (!snapshot.content && snapshot.errors.content) throw new CmsUnreachable(snapshot.errors.content);
   const check = buildCmsCheck(expected, snapshot, actorEmail);
   const previous = readCmsCheck(tracking.cmsCheckJson);
   const reviews = Object.fromEntries(Object.entries(previous?.reviews ?? {}).filter(([key, review]) =>

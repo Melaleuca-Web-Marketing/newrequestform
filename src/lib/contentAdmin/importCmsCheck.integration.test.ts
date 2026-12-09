@@ -72,7 +72,7 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
   const { default: prisma } = await import("../../../lib/prisma");
   const { stageImportFiles, getBatchRows } = await import("../import/stage.server");
   const { correctImportedProductName, ProductNameCorrectionInput, RowConflict, setRowStatus } = await import("../import/review.server");
-  const { getImportBuildItems, runImportCmsCheck, recordImportCheckoff, recordImportCmsReview, saveImportTracking, ImportTrackingConflict, CmsCheckNotApplicable, CmsFindingChanged } = await import("./importBuild.server");
+  const { getImportBuildItems, runImportCmsCheck, recordImportCheckoff, recordImportCmsReview, saveImportTracking, ImportTrackingConflict, CmsCheckNotApplicable, CmsFindingChanged, CmsUnreachable } = await import("./importBuild.server");
   const { CheckoffInput } = await import("./buildSheet");
   const options = { profile: "AUTO", uploadedBy: "tester@example.com", uploadsDir: join(dir, "uploads"), sprintMonth: "2026-12" };
   const stage = async (data: Buffer, fileName: string) => (await getBatchRows((await stageImportFiles([{ fileName, data }], options)).batchId))!;
@@ -259,6 +259,14 @@ test("the CMS check runs on an imported request, is saved on its row, goes stale
     assert.notEqual(refreshed.checkoffs["copy.enUS"].sourceUpdatedAt, refreshed.sourceUpdatedAt);
     assert.equal(refreshed.checkoffs["copy.enCA"].sourceUpdatedAt, refreshed.sourceUpdatedAt);
     assert.equal(importCmsExpectation(stored)?.copy.enUS.title, "Test™ Chews");
+
+    // A read that fails outright (no VPN, a DNS failure) leaves the last result, with its pictures and ticks, as it was.
+    const lastResult = await current("701");
+    assert.ok(lastResult.cmsCheck);
+    const offline = async () => ({ sku: "701", content: null, family: null, familyIds: [], errors: { content: "getaddrinfo ENOTFOUND cms.example" } }) as CmsSnapshot;
+    await assert.rejects(runImportCmsCheck(lastResult.id, lastResult.tracking.version, "tester@example.com", { read: offline }), CmsUnreachable);
+    const keptResult = await current("701");
+    assert.deepEqual([keptResult.cmsCheck, keptResult.tracking.version], [lastResult.cmsCheck, lastResult.tracking.version]);
 
     // Nothing to compare for a cancelled coupon or a request in markets the service does not cover.
     await coupons([{ sku: 200, code: "CANCEL", struck: true }]);

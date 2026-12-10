@@ -73,19 +73,34 @@ npm run dev:3001
 ## Production Deploy
 
 Production uses PostgreSQL, while the checked-in Prisma migration history was
-created for SQLite. Use the PostgreSQL generated schema and `db push` for
-production deploys; do not run `prisma migrate deploy` on prod.
+created for SQLite. The release script generates the PostgreSQL client without
+changing the database. Handle schema changes separately with a reviewed change,
+a database backup, and a compatibility/rollback plan. Do not apply the SQLite
+migration history to production.
 
-On the production server:
+The December 2026 release adds `ImportTracking.translationJson` and the
+`ImportFileArchive` table. A database owner must back up the production
+database and apply [the PostgreSQL migration](prisma/postgresql/20261210_import_tracking_archive.sql)
+using the approved connection profile. The migration is transactional and is
+not run by the deploy script. Verify both additions and confirm the previous
+app build works against the migrated database before activating:
+
+```bash
+bash scripts/deploy-release.sh activate <printed-release-path> --apply \
+  --migration-applied --rollback-compatible
+```
+
+These flags are operator confirmations, not database checks. For a rollback
+across a schema change, pass `--rollback-compatible` only after confirming the
+target build works with the database as it exists now.
+
+On `USIFHQTSAGRQT01` as `brand`, run the following from the existing checkout.
+Use the reviewed commit hash from remote `master`:
 
 ```bash
 cd /home/brand/apps/newrequestform
-git pull origin master
-npm install
-npm run prisma:generate:postgres
-npm run prisma:db-push:postgres
-npm run build
-npm run deploy:pm2:xvfb
+bash scripts/deploy-release.sh prepare <approved-commit>
+bash scripts/deploy-release.sh activate <printed-release-path> --apply
 ```
 
 Production environment must include:
@@ -94,6 +109,30 @@ Production environment must include:
 PRISMA_DB_PROVIDER=postgresql
 DATABASE_URL=postgresql://...
 ```
+
+The new release links to a stable production environment file (the existing
+checkout's `.env` by default, or set `REQUEST_FORM_ENV_FILE` to an approved
+absolute path). Confirm it matches the live app's environment before deploying,
+including any settings currently supplied by local override files. Do not copy
+production secrets into Git. If `IMPORT_UPLOADS_DIR` is set, use an absolute
+path so imports also survive a release change.
+
+Uploads use the original checkout's existing `uploads/` directory by default.
+Keep that directory and its existing paths, even after switching builds,
+because older database entries can refer to absolute attachment paths. If
+the app already uses a different shared directory, set
+`REQUEST_FORM_SHARED_UPLOADS_DIR` to that existing absolute path. Back up the
+database and uploads separately; neither is part of a release artifact.
+
+Prepare does not restart anything. Run activation in a maintenance window
+from a session that will stay connected while the app restarts. Activate briefly replaces only
+`newrequestform` in PM2 and restores the prior build if the loopback check
+does not reach HTTP 200. After activation, verify the form over HTTPS and
+confirm the complete PM2 list before running `pm2 save` as `brand`. To
+switch back after a successful activation, use
+`bash scripts/deploy-release.sh rollback <previous-path> --apply` (only if
+that build is compatible with the current database). The script does not
+change NGINX or save any PM2 state automatically.
 
 Optional work request update policy:
 

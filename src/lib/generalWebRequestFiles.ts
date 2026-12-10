@@ -1,6 +1,7 @@
 import type { GeneralWebRequest, GeneralWebRequestAttachment } from "@prisma/client";
 import { promises as fs } from "fs";
 import path from "path";
+import { requestFormUploadsRoot } from "./requestFormUploads.server";
 import { extractRichTextImages, richTextToPlainText, sanitizeRichTextHtml } from "@/lib/richText";
 
 export type StoredGeneralWebAttachment = {
@@ -26,7 +27,7 @@ export async function storeGeneralWebAttachment({
   workRequestId: number;
   file: File;
 }): Promise<StoredGeneralWebAttachment> {
-  const uploadDir = path.join(process.cwd(), "uploads", "general-web-requests", String(workRequestId));
+  const uploadDir = path.join(requestFormUploadsRoot(), "general-web-requests", String(workRequestId));
   await fs.mkdir(uploadDir, { recursive: true });
 
   const arrayBuffer = await file.arrayBuffer();

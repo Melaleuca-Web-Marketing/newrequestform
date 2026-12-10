@@ -4,6 +4,7 @@ import type {
 } from "@prisma/client";
 import { promises as fs } from "fs";
 import path from "path";
+import { requestFormUploadsRoot } from "./requestFormUploads.server";
 
 export type StoredWhatsappRequestFile = {
   fileName: string;
@@ -31,8 +32,7 @@ export async function storeWhatsappSendListAttachment({
   file: File;
 }): Promise<StoredWhatsappRequestFile> {
   const uploadDir = path.join(
-    process.cwd(),
-    "uploads",
+    requestFormUploadsRoot(),
     "whatsapp-requests",
     String(workRequestId)
   );

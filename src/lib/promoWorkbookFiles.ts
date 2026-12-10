@@ -1,6 +1,7 @@
 import type { PromotionKind, PromotionUpload } from "@prisma/client";
 import { promises as fs } from "fs";
 import path from "path";
+import { requestFormUploadsRoot } from "./requestFormUploads.server";
 
 const WORKBOOK_EXTENSIONS = new Set([".xls", ".xlsx", ".xlsm"]);
 
@@ -34,7 +35,7 @@ export async function storePromoWorkbookFile({
 }): Promise<StoredPromoWorkbook> {
   assertPromoWorkbookFile(file);
 
-  const uploadDir = path.join(process.cwd(), "uploads", "promo-workbooks", String(workRequestId));
+  const uploadDir = path.join(requestFormUploadsRoot(), "promo-workbooks", String(workRequestId));
   await fs.mkdir(uploadDir, { recursive: true });
 
   const arrayBuffer = await file.arrayBuffer();

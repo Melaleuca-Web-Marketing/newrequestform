@@ -5,6 +5,7 @@ import type {
 } from "@prisma/client";
 import { promises as fs } from "fs";
 import path from "path";
+import { requestFormUploadsRoot } from "./requestFormUploads.server";
 
 export type StoredSmsNotificationFile = {
   fileName: string;
@@ -33,8 +34,7 @@ export async function storeSmsSendListAttachment({
   file: File;
 }): Promise<StoredSmsNotificationFile> {
   const uploadDir = path.join(
-    process.cwd(),
-    "uploads",
+    requestFormUploadsRoot(),
     "sms-notifications",
     String(workRequestId)
   );

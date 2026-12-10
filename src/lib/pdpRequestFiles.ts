@@ -1,6 +1,7 @@
 import type { PdpRequest, PdpRequestAttachment } from "@prisma/client";
 import { promises as fs } from "fs";
 import path from "path";
+import { requestFormUploadsRoot } from "./requestFormUploads.server";
 import { extractRichTextImages, richTextToPlainText, sanitizeRichTextHtml } from "@/lib/richText";
 
 export type StoredPdpAttachment = {
@@ -26,7 +27,7 @@ export async function storePdpAttachment({
   workRequestId: number;
   file: File;
 }): Promise<StoredPdpAttachment> {
-  const uploadDir = path.join(process.cwd(), "uploads", "pdp-requests", String(workRequestId));
+  const uploadDir = path.join(requestFormUploadsRoot(), "pdp-requests", String(workRequestId));
   await fs.mkdir(uploadDir, { recursive: true });
 
   const buffer = Buffer.from(await file.arrayBuffer());

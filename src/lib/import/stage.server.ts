@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import prisma from "../../../lib/prisma";
+import { requestFormUploadsRoot } from "../requestFormUploads.server";
 import { defaultSprintMonth, sprintMonthSchema } from "@/lib/contentAdmin/sprints";
 import { AUTO_PROFILE, getImportProfile, type BatchEntry, type ImportProfile } from "./profiles";
 import { parseImportFile } from "./parseFile";
@@ -40,7 +41,7 @@ export class UnknownImportProfile extends Error {}
 export class StageConflict extends Error {}
 
 /** Where uploaded request files are kept: IMPORT_UPLOADS_DIR when set (so it can be a shared or backed-up drive), otherwise uploads/imports. */
-export const importUploadsRoot = () => (process.env.IMPORT_UPLOADS_DIR ? path.resolve(process.env.IMPORT_UPLOADS_DIR) : path.join(process.cwd(), "uploads", "imports"));
+export const importUploadsRoot = () => (process.env.IMPORT_UPLOADS_DIR ? path.resolve(process.env.IMPORT_UPLOADS_DIR) : path.join(requestFormUploadsRoot(), "imports"));
 
 export const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 

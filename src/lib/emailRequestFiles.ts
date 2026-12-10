@@ -1,6 +1,7 @@
 import type { EmailRequest, EmailRequestSendListAttachment } from "@prisma/client";
 import { promises as fs } from "fs";
 import path from "path";
+import { requestFormUploadsRoot } from "./requestFormUploads.server";
 import { extractRichTextImages, richTextToPlainText, sanitizeRichTextHtml } from "@/lib/richText";
 
 export type StoredEmailRequestFile = {
@@ -29,7 +30,7 @@ export async function storeEmailSendListAttachment({
   workRequestId: number;
   file: File;
 }): Promise<StoredEmailRequestFile> {
-  const uploadDir = path.join(process.cwd(), "uploads", "email-requests", String(workRequestId));
+  const uploadDir = path.join(requestFormUploadsRoot(), "email-requests", String(workRequestId));
   await fs.mkdir(uploadDir, { recursive: true });
 
   const arrayBuffer = await file.arrayBuffer();

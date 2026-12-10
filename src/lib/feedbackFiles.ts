@@ -1,5 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { requestFormUploadsRoot } from "./requestFormUploads.server";
 
 export type StoredFeedbackScreenshot = {
   fileName: string;
@@ -16,7 +17,7 @@ export function cleanFeedbackScreenshotFileName(fileName: string) {
 export async function storeFeedbackScreenshot(
   file: File
 ): Promise<StoredFeedbackScreenshot> {
-  const uploadDir = path.join(process.cwd(), "uploads", "feedback");
+  const uploadDir = path.join(requestFormUploadsRoot(), "feedback");
   await fs.mkdir(uploadDir, { recursive: true });
 
   const arrayBuffer = await file.arrayBuffer();
